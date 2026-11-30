@@ -354,3 +354,74 @@ async fn a_second_source_fills_unknown_places_and_salary() {
         Some("USD 4,000 / month")
     );
 }
+
+#[tokio::test]
+async fn filters_by_country_region_and_published_eligibility() {
+    let store = Store::in_memory().await.unwrap();
+    let mut cusco = opp("https://jobs.example/cusco", "Cusco dev", Category::Job);
+    cusco.location = Some("Cusco, Perú".into());
+    let mut berlin = opp("https://jobs.example/berlin", "Berlin dev", Category::Job);
+    berlin.location = Some("Berlin, Germany".into());
+    let mut latam = opp("https://jobs.example/latam", "LATAM remote", Category::Job);
+    latam.modality = Modality::Online;
+    latam.work_from = vec!["LATAM".into()];
+    let mut usa = opp("https://jobs.example/usa", "USA remote", Category::Job);
+    usa.modality = Modality::Online;
+    usa.work_from = vec!["USA".into()];
+    for o in [&cusco, &berlin, &latam, &usa] {
+        store.upsert_opportunity(o).await.unwrap();
+    }
+    let titles = |items: Vec<sentri_core::FeedItem>| {
+        let mut t: Vec<String> = items.into_iter().map(|i| i.opportunity.title).collect();
+        t.sort();
+        t
+    };
+
+    let peru = FeedQuery {
+        countries: vec!["PE".into()],
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(store.list(&peru, now()).await.unwrap()),
+        ["Cusco dev", "LATAM remote"]
+    );
+
+    let europe = FeedQuery {
+        regions: vec![sentri_core::Region::Europe],
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(store.list(&europe, now()).await.unwrap()),
+        ["Berlin dev"]
+    );
+
+    let open = FeedQuery {
+        open_to_country: true,
+        home_country: Some("PE".into()),
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(store.list(&open, now()).await.unwrap()),
+        ["LATAM remote"],
+        "USA-only is excluded and unknown places are not assumed open"
+    );
+
+    let remote = FeedQuery {
+        modalities: vec![Modality::Online],
+        ..FeedQuery::default()
+    };
+    assert_eq!(store.list(&remote, now()).await.unwrap().len(), 2);
+
+    let world = FeedQuery::default();
+    assert_eq!(store.list(&world, now()).await.unwrap().len(), 4);
+
+    let limited = FeedQuery {
+        limit: Some(1),
+        ..peru
+    };
+    assert_eq!(
+        store.list(&limited, now()).await.unwrap().len(),
+        1,
+        "the limit applies after the geographic filter"
+    );
+}

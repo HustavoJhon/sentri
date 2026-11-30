@@ -125,11 +125,21 @@ impl Store {
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
         push_order(&mut qb, query);
-        if let Some(limit) = query.limit {
+        // Countries, regions and published candidate locations are read in
+        // Rust (see `sentri_core::geo`), so the limit applies afterwards.
+        let geography = query.filters_geography();
+        if let Some(limit) = query.limit.filter(|_| !geography) {
             qb.push(" LIMIT ").push_bind(i64::from(limit));
         }
         let rows = qb.build().fetch_all(&self.pool).await?;
-        rows.iter().map(feed_item).collect()
+        let mut items = rows.iter().map(feed_item).collect::<Result<Vec<_>, _>>()?;
+        if geography {
+            items.retain(|item| query.geo_matches(&item.opportunity));
+            if let Some(limit) = query.limit {
+                items.truncate(limit as usize);
+            }
+        }
+        Ok(items)
     }
 
     /// Number of stored opportunities.
@@ -500,7 +510,8 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
         qb.push(" AND (o.travel_covered = 1 OR o.accommodation_covered = 1)");
     }
     if q.open_to_country {
-        qb.push(" AND o.eligibility = 'open'");
+        // Candidates; `FeedQuery::geo_matches` decides the unknown ones.
+        qb.push(" AND (o.eligibility = 'open' OR (o.eligibility = 'unknown' AND o.work_from IS NOT NULL))");
     }
     if let Some(before) = q.deadline_before {
         qb.push(" AND o.deadline <= ").push_bind(to_db(before));

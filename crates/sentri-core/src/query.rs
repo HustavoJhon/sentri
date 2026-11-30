@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{Category, Flag, Modality, SourceKind};
+use crate::{Category, Flag, Modality, Region, SourceKind};
 
 /// A named slice of the feed. Category views include every non-dismissed item
 /// of those categories; flag views include items with that flag set.
@@ -161,11 +161,18 @@ pub struct FeedQuery {
     pub categories: Vec<Category>,
     pub modalities: Vec<Modality>,
     pub location: Option<String>,
+    /// ISO alpha-2 codes: items in, or open to, one of these countries.
+    pub countries: Vec<String>,
+    /// Items in, or open to, one of these regions.
+    pub regions: Vec<Region>,
     pub price: Option<PriceFilter>,
     pub with_certificate: bool,
     pub with_prizes: bool,
     pub with_travel: bool,
     pub open_to_country: bool,
+    /// The user's country (ISO alpha-2), filled in by the application so
+    /// `open_to_country` also honors published candidate locations.
+    pub home_country: Option<String>,
     pub deadline_before: Option<DateTime<Utc>>,
     /// Hide items whose deadline already passed.
     pub only_upcoming: bool,
@@ -182,6 +189,23 @@ impl FeedQuery {
             view,
             ..Self::default()
         }
+    }
+
+    /// Whether the query filters by place in a way storage cannot express
+    /// in SQL (countries, regions, eligibility read from `work_from`).
+    pub fn filters_geography(&self) -> bool {
+        !self.countries.is_empty() || !self.regions.is_empty() || self.open_to_country
+    }
+
+    /// Geographic part of the filter, applied to one item.
+    pub fn geo_matches(&self, o: &crate::Opportunity) -> bool {
+        if self.open_to_country
+            && crate::geo::effective_eligibility(o, self.home_country.as_deref())
+                != crate::Eligibility::Open
+        {
+            return false;
+        }
+        crate::geo::matches(o, &self.countries, &self.regions)
     }
 
     /// Lowercased search words.
@@ -219,6 +243,39 @@ mod tests {
             Some(&[Category::CallForSpeakers][..])
         );
         assert_eq!(FeedView::Discover.categories(), None);
+    }
+
+    #[test]
+    fn geography_filters_use_published_locations() {
+        let url = crate::CanonicalUrl::parse("https://jobs.example/1").unwrap();
+        let mut o = crate::Opportunity::new(
+            SourceKind::Manual,
+            "m",
+            url.as_str(),
+            &url,
+            "Remote engineer",
+            chrono::Utc::now(),
+        );
+        o.work_from = vec!["LATAM".into()];
+        let open = FeedQuery {
+            open_to_country: true,
+            home_country: Some("PE".into()),
+            ..FeedQuery::default()
+        };
+        assert!(open.filters_geography());
+        assert!(open.geo_matches(&o));
+        let elsewhere = FeedQuery {
+            home_country: Some("DE".into()),
+            ..open.clone()
+        };
+        assert!(!elsewhere.geo_matches(&o));
+        let europe = FeedQuery {
+            regions: vec![Region::Europe],
+            ..FeedQuery::default()
+        };
+        assert!(!europe.geo_matches(&o));
+        assert!(!FeedQuery::default().filters_geography());
+        assert!(FeedQuery::default().geo_matches(&o), "the whole world");
     }
 
     #[test]

@@ -94,6 +94,12 @@ pub fn details(r: &Ranked) -> String {
     if let Some(country) = &o.country {
         field("Country", country.clone());
     }
+    if !o.work_from.is_empty() {
+        field("Open to", o.work_from.join(", "));
+    }
+    if let Some(pay) = o.salary.as_ref().and_then(sentri_core::Salary::label) {
+        field("Salary", pay);
+    }
     field("Cost", o.cost.label());
     field("Published", date(o.dates.published_at));
     field("Discovered", date(Some(o.discovered_at)));
