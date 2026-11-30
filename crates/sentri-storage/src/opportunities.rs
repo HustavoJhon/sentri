@@ -7,7 +7,7 @@ use sentri_core::{
 };
 use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::rows::{FEED_COLUMNS, FEED_FROM, cost_to_db, feed_item};
+use crate::rows::{FEED_COLUMNS, FEED_FROM, cost_to_db, feed_item, salary_to_db, work_from_to_db};
 use crate::time::{opt_to_db, to_db};
 use crate::{StorageError, Store};
 
@@ -234,6 +234,7 @@ async fn insert(
     now: i64,
 ) -> Result<i64, StorageError> {
     let (cost_kind, cost_detail) = cost_to_db(&o.cost);
+    let salary = salary_to_db(o.salary.as_ref());
     let id = sqlx::query_scalar(
         "INSERT INTO opportunities (
             fingerprint, canonical_url, original_url, source_kind, source_name, external_id,
@@ -241,9 +242,10 @@ async fn insert(
             starts_at, ends_at, deadline, cost_kind, cost_detail, requirements, eligibility,
             certificate, prizes, benefits, travel_covered, accommodation_covered,
             discovered_at, updated_at, author_name, author_handle, author_url, author_avatar,
-            content_kind, stance, news_key)
+            content_kind, stance, news_key, work_from, salary_min, salary_max, salary_currency,
+            salary_period)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?, ?)
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING id",
     )
     .bind(&o.fingerprint)
@@ -285,6 +287,11 @@ async fn insert(
             .then(|| sentri_core::classify::news_key(&o.title, o.source))
             .flatten(),
     )
+    .bind(work_from_to_db(&o.work_from))
+    .bind(salary.0)
+    .bind(salary.1)
+    .bind(salary.2)
+    .bind(salary.3)
     .fetch_one(&mut *conn)
     .await?;
     Ok(id)
@@ -297,6 +304,7 @@ pub(crate) async fn write_effective(
     o: &Opportunity,
 ) -> Result<(), StorageError> {
     let (cost_kind, cost_detail) = cost_to_db(&o.cost);
+    let salary = salary_to_db(o.salary.as_ref());
     let result = sqlx::query(
         "UPDATE opportunities SET
             title = ?, summary = ?, image_url = ?, category = ?, location = ?, country = ?,
@@ -305,6 +313,7 @@ pub(crate) async fn write_effective(
             certificate = ?, prizes = ?, benefits = ?, travel_covered = ?,
             accommodation_covered = ?, author_name = ?, author_handle = ?, author_url = ?,
             author_avatar = ?, content_kind = ?, stance = ?, source_kind = ?, original_url = ?,
+            work_from = ?, salary_min = ?, salary_max = ?, salary_currency = ?, salary_period = ?,
             updated_at = ?
          WHERE id = ?",
     )
@@ -336,6 +345,11 @@ pub(crate) async fn write_effective(
     .bind(o.stance.map(sentri_core::Stance::as_str))
     .bind(o.source.as_str())
     .bind(&o.original_url)
+    .bind(work_from_to_db(&o.work_from))
+    .bind(salary.0)
+    .bind(salary.1)
+    .bind(salary.2)
+    .bind(salary.3)
     .bind(to_db(Utc::now()))
     .bind(id)
     .execute(&mut *conn)

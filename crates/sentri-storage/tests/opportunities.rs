@@ -28,6 +28,13 @@ async fn round_trips_every_field() {
     };
     o.content = sentri_core::ContentKind::News;
     o.stance = Some(sentri_core::Stance::Opinion);
+    o.work_from = vec!["LATAM".into(), "Canada".into()];
+    o.salary = Some(sentri_core::Salary {
+        min: Some(57_000),
+        max: Some(67_000),
+        currency: Some("USD".into()),
+        period: Some(sentri_core::SalaryPeriod::Year),
+    });
 
     let id = store.upsert_opportunity(&o).await.unwrap();
     assert!(id.is_new());
@@ -319,5 +326,31 @@ async fn the_same_event_from_two_directories_is_stored_once() {
             .await
             .unwrap()
             .is_new()
+    );
+}
+
+#[tokio::test]
+async fn a_second_source_fills_unknown_places_and_salary() {
+    let store = Store::in_memory().await.unwrap();
+    let mut first = opp("https://jobs.example/rust", "Rust Engineer", Category::Job);
+    first.modality = Modality::Online;
+    let id = store.upsert_opportunity(&first).await.unwrap().id();
+
+    let mut second = opp(
+        "https://jobs.example/rust?ref=feed",
+        "Rust Engineer",
+        Category::Job,
+    );
+    second.source_name = "other".into();
+    second.work_from = vec!["Worldwide".into()];
+    second.salary = sentri_core::Salary::parse("USD 4000 / month", None);
+    let merged = store.upsert_opportunity(&second).await.unwrap();
+    assert_eq!(merged.id(), id, "same canonical URL");
+
+    let stored = store.get(id).await.unwrap().opportunity;
+    assert_eq!(stored.work_from, ["Worldwide"]);
+    assert_eq!(
+        stored.salary.and_then(|s| s.label()).as_deref(),
+        Some("USD 4,000 / month")
     );
 }

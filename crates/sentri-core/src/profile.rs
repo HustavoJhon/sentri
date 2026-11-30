@@ -102,6 +102,19 @@ impl Profile {
         terms
     }
 
+    /// ISO alpha-2 code of the user's country: `country_code`, or the code of
+    /// `country` written by name.
+    pub fn home_code(&self) -> Option<&'static str> {
+        self.country_code
+            .as_deref()
+            .and_then(crate::country::normalize_code)
+            .or_else(|| {
+                self.country
+                    .as_deref()
+                    .and_then(crate::country::code_for_name)
+            })
+    }
+
     /// Names of the user's country only (no city or region), lowercased.
     pub fn country_terms(&self) -> Vec<String> {
         let mut terms: Vec<String> = self
@@ -183,5 +196,12 @@ mod tests {
             ..Profile::default()
         };
         assert_eq!(unknown.location_terms(), Vec::<String>::new());
+        assert_eq!(unknown.home_code(), None);
+        assert_eq!(p.home_code(), Some("PE"));
+        let by_name = Profile {
+            country: Some("Perú".into()),
+            ..Profile::default()
+        };
+        assert_eq!(by_name.home_code(), Some("PE"));
     }
 }
