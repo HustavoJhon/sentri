@@ -148,6 +148,8 @@ fn active_filters(state: &State) -> Vec<String> {
     if let Some(location) = q.location.as_deref().filter(|l| !l.trim().is_empty()) {
         chips.push(location.to_owned());
     }
+    chips.extend(q.countries.iter().cloned());
+    chips.extend(q.regions.iter().map(|r| r.label().to_owned()));
     chips
 }
 

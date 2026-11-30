@@ -148,6 +148,8 @@ actions! {
     FilterCertificate => "filter_certificate", "C", "Filter: certificate";
     FilterModality => "filter_modality", "M", "Filter: modality";
     FilterCity => "filter_city", "L", "Filter: city";
+    FilterCountry => "filter_country", "N", "Filter: country (in or open to)";
+    FilterRegion => "filter_region", "W", "Filter: world region";
 }
 
 impl KeyAction {

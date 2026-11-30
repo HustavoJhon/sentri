@@ -15,7 +15,7 @@ use sentri_app::{
     Stats, Thumbnail,
 };
 use sentri_core::{
-    Action, FeedQuery, FeedView, Flag, InteractionState, Modality, OpportunityId, Profile,
+    Action, FeedQuery, FeedView, Flag, InteractionState, Modality, OpportunityId, Profile, Region,
     SortOrder,
 };
 
@@ -182,6 +182,8 @@ pub enum QuickFilter {
     Certificate,
     Modality,
     City,
+    Country,
+    Region,
 }
 
 impl QuickFilter {
@@ -195,6 +197,8 @@ impl QuickFilter {
             Self::Certificate => "certificate",
             Self::Modality => "modality",
             Self::City => "city",
+            Self::Country => "country",
+            Self::Region => "region",
         }
     }
 }
@@ -205,6 +209,10 @@ pub enum Command {
     GoTo(Section),
     Sort(SortOrder),
     Toggle(QuickFilter),
+    /// Clears every place filter: the whole world.
+    Worldwide,
+    /// Only remote opportunities.
+    OnlyRemote,
     Search,
     AddLink,
     Collect,
@@ -221,6 +229,8 @@ impl Command {
             Self::Sort(SortOrder::Newest) => "Sort by newest".into(),
             Self::Sort(SortOrder::Deadline) => "Sort by deadline".into(),
             Self::Toggle(filter) => format!("Toggle filter: {}", filter.label()),
+            Self::Worldwide => "Show the whole world (clear place filters)".into(),
+            Self::OnlyRemote => "Only remote".into(),
             Self::Search => "Search…".into(),
             Self::AddLink => "Add link…".into(),
             Self::Collect => "Collect from sources now".into(),
@@ -245,6 +255,10 @@ impl Command {
             Self::Toggle(QuickFilter::Certificate),
             Self::Toggle(QuickFilter::Modality),
             Self::Toggle(QuickFilter::City),
+            Self::Toggle(QuickFilter::Country),
+            Self::Toggle(QuickFilter::Region),
+            Self::Worldwide,
+            Self::OnlyRemote,
             Self::Reload,
             Self::Help,
             Self::Quit,
@@ -309,6 +323,11 @@ pub fn fuzzy_match(needle: &str, haystack: &str) -> bool {
 }
 
 /// Cycles the city filter: all → home city → Lima → Cusco → Arequipa … → all.
+/// `Peru (PE)` for a country code.
+fn place_label(code: &str) -> String {
+    sentri_core::country::name(code).map_or_else(|| code.to_owned(), |n| format!("{n} ({code})"))
+}
+
 fn next_city(current: Option<&str>, home: Option<&str>) -> Option<String> {
     let mut cities: Vec<String> = Vec::new();
     for city in home
@@ -326,6 +345,51 @@ fn next_city(current: Option<&str>, home: Option<&str>) -> Option<String> {
             .position(|c| c.eq_ignore_ascii_case(value))
             .and_then(|i| cities.get(i + 1).cloned()),
     }
+}
+
+/// Next value of a cycling filter over `options`: none → first → … → none.
+fn next_in<T: Clone + PartialEq>(current: &[T], options: &[T]) -> Vec<T> {
+    match current {
+        [] => options.first().cloned().into_iter().collect(),
+        [value] => options
+            .iter()
+            .position(|o| o == value)
+            .and_then(|i| options.get(i + 1).cloned())
+            .into_iter()
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Countries offered by the country filter: home first, then followed ones.
+fn country_options(home: Option<&str>, followed: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for code in home
+        .into_iter()
+        .chain(followed.iter().map(String::as_str))
+        .filter_map(sentri_core::country::normalize_code)
+    {
+        if !out.iter().any(|c| c == code) {
+            out.push(code.to_owned());
+        }
+    }
+    out
+}
+
+/// Regions offered by the region filter: home region, followed ones, then
+/// the rest of the world.
+fn region_options(home: Option<Region>, followed: &[Region]) -> Vec<Region> {
+    let mut out: Vec<Region> = Vec::new();
+    for region in home
+        .into_iter()
+        .chain(followed.iter().copied())
+        .chain(Region::ALL)
+    {
+        if !out.contains(&region) {
+            out.push(region);
+        }
+    }
+    out
 }
 
 /// Modal overlays.
@@ -805,6 +869,12 @@ impl State {
             .home_city
             .clone()
             .filter(|city| !city.trim().is_empty());
+        let config = &self.overview.config;
+        let countries = country_options(config.profile.home_code(), &config.discovery.countries);
+        let regions = region_options(
+            config.profile.home_code().and_then(Region::of),
+            &config.discovery.regions,
+        );
         let (slot, detail) = {
             let q = &mut self.query;
             match filter {
@@ -859,6 +929,22 @@ impl State {
                     let detail = q.location.clone().unwrap_or_else(|| "all".into());
                     (q.location.is_some(), Some(detail))
                 }
+                QuickFilter::Country => {
+                    q.countries = next_in(&q.countries, &countries);
+                    let detail = q
+                        .countries
+                        .first()
+                        .map_or_else(|| "whole world".to_owned(), |c| place_label(c));
+                    (!q.countries.is_empty(), Some(detail))
+                }
+                QuickFilter::Region => {
+                    q.regions = next_in(&q.regions, &regions);
+                    let detail = q
+                        .regions
+                        .first()
+                        .map_or_else(|| "whole world".to_owned(), |r| r.label().to_owned());
+                    (!q.regions.is_empty(), Some(detail))
+                }
             }
         };
         let verb = if slot { "on" } else { "off" };
@@ -902,6 +988,22 @@ impl State {
                 self.reload()
             }
             Command::Toggle(filter) => self.toggle_filter(filter),
+            Command::Worldwide => {
+                let q = &mut self.query;
+                q.countries.clear();
+                q.regions.clear();
+                q.location = None;
+                q.open_to_country = false;
+                self.info("Showing the whole world", Level::Info);
+                self.selected = 0;
+                self.reload()
+            }
+            Command::OnlyRemote => {
+                self.query.modalities = vec![Modality::Online];
+                self.info("Filter modality: on (remote)", Level::Info);
+                self.selected = 0;
+                self.reload()
+            }
             Command::Search => {
                 self.mode = Mode::Search(LineInput::with_value(
                     self.query.text.as_deref().unwrap_or_default(),
@@ -1289,6 +1391,8 @@ impl State {
             KeyAction::FilterCertificate => self.toggle_filter(QuickFilter::Certificate),
             KeyAction::FilterModality => self.toggle_filter(QuickFilter::Modality),
             KeyAction::FilterCity => self.toggle_filter(QuickFilter::City),
+            KeyAction::FilterCountry => self.toggle_filter(QuickFilter::Country),
+            KeyAction::FilterRegion => self.toggle_filter(QuickFilter::Region),
         }
     }
 
@@ -2053,6 +2157,41 @@ mod tests {
         // The automatic order stays in Call for Speakers.
         s.go_to(communities);
         assert_eq!(s.query.sort, SortOrder::Relevance);
+    }
+
+    #[test]
+    fn country_and_region_filters_start_at_home_and_return_to_the_world() {
+        let mut s = loaded(0);
+        s.overview.config.profile.country_code = Some("PE".into());
+        s.overview.config.discovery.countries = vec!["mx".into(), "PE".into()];
+        s.overview.config.discovery.regions = vec![Region::Europe];
+
+        assert_eq!(s.on_key(key(KeyCode::Char('N'))), vec![Effect::Load]);
+        assert_eq!(s.query.countries, ["PE"]);
+        s.on_key(key(KeyCode::Char('N')));
+        assert_eq!(s.query.countries, ["MX"], "followed countries, no repeats");
+        s.on_key(key(KeyCode::Char('N')));
+        assert!(s.query.countries.is_empty(), "back to the whole world");
+
+        s.on_key(key(KeyCode::Char('W')));
+        assert_eq!(s.query.regions, [Region::LatinAmerica], "home region first");
+        s.on_key(key(KeyCode::Char('W')));
+        assert_eq!(s.query.regions, [Region::Europe], "then followed regions");
+        for _ in 0..Region::ALL.len() - 1 {
+            s.on_key(key(KeyCode::Char('W')));
+        }
+        assert!(s.query.regions.is_empty(), "every region, then the world");
+
+        s.on_key(key(KeyCode::Char('N')));
+        s.on_key(key(KeyCode::Char('W')));
+        s.on_key(key(KeyCode::Char('P')));
+        s.run_command(Command::Worldwide);
+        assert!(s.query.countries.is_empty() && s.query.regions.is_empty());
+        assert!(!s.query.open_to_country && s.query.location.is_none());
+
+        s.run_command(Command::OnlyRemote);
+        assert_eq!(s.query.modalities, [Modality::Online]);
+        assert!(Command::all().contains(&Command::Worldwide));
     }
 
     #[test]

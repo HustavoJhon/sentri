@@ -20,6 +20,8 @@
 //!   but quieter than the title.
 //! - **Title**, then per-kind **facts** (dates, organizer, place, salary…).
 
+use std::borrow::Cow;
+
 use chrono::{DateTime, Duration, Local, Timelike, Utc};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -303,14 +305,32 @@ pub fn short_date(at: DateTime<Utc>, now: DateTime<Utc>) -> String {
     out
 }
 
-/// A salary as published (`USD 1200–1800 / month`, `S/ 3000`, `$90k`).
-pub fn salary(o: &Opportunity) -> Option<&str> {
+/// A salary: the normalized one when the source published amounts
+/// (`USD 57,000–67,000`), else the text as published (`S/ 3000`, `$90k`).
+pub fn salary(o: &Opportunity) -> Option<Cow<'_, str>> {
+    if let Some(label) = o.salary.as_ref().and_then(sentri_core::Salary::label)
+        && o.category.is_job()
+    {
+        return Some(Cow::Owned(label));
+    }
     let text = o.perks.benefits.as_deref()?.trim();
     let currency = text.split_whitespace().next().unwrap_or("");
     let is_code = currency.len() == 3 && currency.chars().all(|c| c.is_ascii_uppercase());
     let is_symbol = ["S/", "$", "€", "£"].iter().any(|s| text.starts_with(s));
     (o.category.is_job() && (is_code || is_symbol) && text.chars().any(|c| c.is_ascii_digit()))
-        .then_some(text)
+        .then_some(Cow::Borrowed(text))
+}
+
+/// Where candidates may apply from, as published: `open to LATAM, Canada`.
+/// Time-zone notes are kept out of the short form.
+pub fn open_to(o: &Opportunity) -> Option<String> {
+    let places: Vec<&str> = o
+        .work_from
+        .iter()
+        .map(String::as_str)
+        .filter(|p| !sentri_core::Reach::parse([*p]).is_empty())
+        .collect();
+    (!places.is_empty()).then(|| format!("open to {}", places.join(", ")))
 }
 
 pub const fn modality(m: Modality) -> &'static str {
@@ -504,8 +524,9 @@ struct Ctx<'t, 'a> {
     prefs: &'t CardPrefs,
     /// Organizer, unless it only repeats the title.
     org: Option<&'a str>,
-    /// Location, unless it only says "remote" next to the remote marker.
-    place: Option<&'a str>,
+    /// Location, unless it only says "remote" next to the remote marker;
+    /// for remote work without one, who may apply ("open to LATAM").
+    place: Option<Cow<'a, str>>,
 }
 
 type Facts<'a> = Vec<(Fact, Span<'a>)>;
@@ -526,8 +547,8 @@ impl<'a> Ctx<'_, 'a> {
     }
 
     fn place(&self, f: &mut Facts<'a>) {
-        if let Some(place) = self.place {
-            f.push((Fact::Place, Span::styled(place, self.theme.dim())));
+        if let Some(place) = &self.place {
+            f.push((Fact::Place, Span::styled(place.clone(), self.theme.dim())));
         }
     }
 
@@ -701,7 +722,7 @@ impl<'a> Ctx<'_, 'a> {
     fn community(&self) -> Facts<'a> {
         let (o, now) = (self.o, self.now);
         let mut f = Vec::new();
-        if let Some(place) = self.place {
+        if let Some(place) = &self.place {
             f.push((
                 Fact::Place,
                 Span::styled(format!("⌂ {place}"), self.theme.dim()),
@@ -780,7 +801,9 @@ pub fn facts<'a>(
         place: o
             .location
             .as_deref()
-            .filter(|p| !(o.modality == Modality::Online && same(p, "remote"))),
+            .filter(|p| !(o.modality == Modality::Online && same(p, "remote")))
+            .map(Cow::Borrowed)
+            .or_else(|| open_to(o).map(Cow::Owned)),
     };
     let all = match family(o) {
         Family::News => ctx.news(),
@@ -1140,6 +1163,32 @@ mod tests {
         assert!(rows[1].contains("Senior Rust Engineer · Acme"));
         assert!(rows[2].contains("USD 3500–4000 / month · ◎ remote · Peru"));
         assert!(rows.iter().all(|r| r.width() <= 70), "{rows:#?}");
+    }
+
+    #[test]
+    fn remote_job_cards_show_normalized_pay_and_who_may_apply() {
+        let mut r = ranked("Rust Engineer", Category::Job);
+        let o = &mut r.item.opportunity;
+        o.modality = Modality::Online;
+        o.work_from = vec!["Americas".into(), "LATAM".into(), "USA timezones".into()];
+        o.salary = sentri_core::Salary::parse("$60k - $80k", Some("USD"));
+        let rows = text(&lines(
+            &Theme::default(),
+            &r,
+            layout(Density::Comfortable, 90),
+        ));
+        assert!(
+            rows[2].contains("USD 60,000–80,000 · ◎ remote · open to Americas, LATAM"),
+            "time zones stay in Details: {rows:#?}"
+        );
+
+        r.item.opportunity.location = Some("Lima, Peru".into());
+        let rows = text(&lines(
+            &Theme::default(),
+            &r,
+            layout(Density::Comfortable, 90),
+        ));
+        assert!(rows[2].contains("Lima, Peru"), "a stated location wins");
     }
 
     #[test]
