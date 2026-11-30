@@ -21,7 +21,7 @@ country = "Peru"
 country_code = "PE"       # ISO 3166-1 alpha-2; adds "Peru" and "Perú" to matching
 # region = "Cusco"
 # timezone = "America/Lima"   # default: your system time zone
-location_aliases = ["Perú", "Cusco, Peru", "Lima", "Latin America", "LATAM", "Latinoamérica"]
+location_aliases = ["Perú", "Cusco, Peru", "Lima"]  # Latin America is [discovery] regional
 preferred_modalities = ["online", "hybrid"]
 avoid_keywords = ["senior", "10+ years", "unpaid"]
 
@@ -61,13 +61,20 @@ keywords = ["gdg", "meetup", "community", "comunidad", "devfest", "conference"]
 categories = ["meetup", "conference", "workshop"]
 priority = "medium"
 
-# How far from home opportunities may be. Turning one off only withholds
-# its bonus; nothing is hidden. Remote, hybrid and in-person preferences are
-# `profile.preferred_modalities` above.
+# How far from home opportunities may be. SENTRI shows the whole world:
+# these only decide which places earn a relevance bonus, from closest to
+# farthest (city > country > region > remote open to you > abroad). Turning
+# one off withholds its bonus; nothing is hidden. Remote, hybrid and in-person
+# preferences are `profile.preferred_modalities` above.
 [discovery]
-local = true
-national = true
-international = true
+local = true          # your city (profile.home_city)
+national = true       # your country (profile.country_code)
+regional = true       # your region, e.g. Latin America for Peru
+remote = true         # remote work whose published locations include you
+international = true  # anywhere else that is open to you
+# Other places to follow (extra bonus, never a filter):
+countries = []        # ISO codes, e.g. ["MX", "ES", "CA"]
+regions = []          # latam, north_america, europe, asia, africa, oceania
 # Topics that matter most: events, courses, hackathons, scholarships,
 # competitions, communities, open_source, cfps, news, jobs
 topics = []
