@@ -92,7 +92,7 @@ deciding **which opportunity deserves your time**.
 | **Learned affinity** | Likes, saves, dismissals and applications adjust recommendations by category, tag and kind of opportunity. |
 | **Clear interactions** | Like, save, dismiss, interesting, applied, enrolled and completed, with an append-only history. |
 | **Add any link** | `sentri add URL` detects the platform, reads public metadata (Open Graph / JSON-LD), and keeps the URL even when the page blocks reading. |
-| **Connectors** | RSS/Atom (including Google News, Mastodon, Bluesky and YouTube feeds), iCalendar (Luma, Meetup), GitHub (repositories and *good first issues*), Hacker News, GDG, Devpost, Kaggle, Peruanos.dev, hack0.dev, dev.events and Get on Board. |
+| **Connectors** | RSS/Atom (including Google News, Mastodon, Bluesky and YouTube feeds), iCalendar (Luma, Meetup), GitHub (repositories and *good first issues*), Hacker News, GDG, Devpost, Kaggle, Peruanos.dev, hack0.dev, dev.events, Get on Board and Remotive (remote jobs worldwide). Ranking favors your city, country and region without hiding the rest of the world; LinkedIn, Indeed, Glassdoor, Wellfound and Jooble stay pending authorization (see `docs/sources.md`). |
 | **Cards per kind** | Jobs show salary, modality and skills; events show date, organizer and place; communities show city and links; news shows topic, author and classification. What cards show is configurable. |
 | **Rich details** | Description with its paragraphs and lists, key facts, image (with a full-screen viewer), author, notes, edit history and custom fields. |
 | **Configurable dashboard** | Choose which widgets and metrics appear, their order, and a detailed or compact layout. |

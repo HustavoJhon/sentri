@@ -54,11 +54,27 @@ Añadir un interés nuevo no requiere tocar código: basta un bloque más.
 |---|---|
 | `local` | Suma `scoring.home_city` a lo que ocurre en tu ciudad. |
 | `national` | Suma `scoring.home_country` a lo que ocurre en tu país (o región). |
+| `regional` | Suma `scoring.home_region` a lo que ocurre en otro país de tu región (Latinoamérica para Perú). |
+| `remote` | Suma `scoring.remote_open` al trabajo remoto cuyos lugares publicados (`work_from`) te incluyen. |
 | `international` | Suma `scoring.international` a lo que ocurre en otro país y no te excluye. |
+| `countries` | Otros países a seguir (códigos ISO: `["MX", "ES"]`). Suma `scoring.preferred_country`. |
+| `regions` | Otras regiones a seguir: `latam`, `north_america`, `europe`, `asia`, `africa`, `oceania`. Suma `scoring.preferred_region`. |
 | `topics` | Intereses elegidos: `events`, `courses`, `hackathons`, `scholarships`, `competitions`, `communities`, `open_source`, `cfps`, `news`, `jobs`. Cada uno agrupa categorías existentes y suma `scoring.topic`. |
 
-Todo vale `true` (y `topics = []`) por defecto. Desactivar un ámbito solo
-retira su bonificación: **nada se oculta**. Remoto, híbrido y presencial son
+Todo vale `true` (y las listas vacías) por defecto. Desactivar un ámbito solo
+retira su bonificación: **nada se oculta**; SENTRI muestra el mundo entero y
+la ubicación solo ordena. Solo se aplica el ámbito más cercano: ciudad (15) >
+país (8) > región (6) > remoto abierto a ti (5) > extranjero (4).
+
+**Dónde se puede postular.** Una oferta distingue el lugar del puesto
+(`location`/`country`), los lugares desde donde se puede trabajar
+(`work_from`, tal como lo publica la fuente: "LATAM", "USA", "Worldwide") y la
+empresa. Un remoto que exige residir en EE. UU. **no** es global: si tu país
+no está en `work_from` (directamente, por su región o por "Worldwide"), la
+oferta resta `not_eligible` ("Only open to USA") y queda abajo, sin ocultarse.
+Las menciones de husos horarios ("USA timezones") no cuentan como requisito
+de residencia. Sin lugares publicados, la elegibilidad queda desconocida: una
+oferta sin ubicación no se asume remota ni abierta. Remoto, híbrido y presencial son
 `profile.preferred_modalities` (`online`, `hybrid`, `in_person`).
 
 ## `[scoring]`
@@ -70,7 +86,8 @@ Pesos de cada regla (valores por defecto entre paréntesis):
 `certificate` (4), `prizes` (5), `travel` (12), `deadline_soon` (10),
 `deadline_passed` (-40), `avoid_keyword` (-20), `affinity_unit` (3),
 `affinity_cap` (24), `deadline_soon_days` (14), `topic` (8, interés elegido
-en `[discovery]`), `international` (4).
+en `[discovery]`), `international` (4), `home_region` (6), `remote_open`
+(5), `preferred_country` (6), `preferred_region` (4).
 
 La afinidad aprendida suma señales de tus interacciones por categoría,
 etiqueta y "ofrece viaje": like +2, guardado +3, interesante +1,
@@ -186,7 +203,8 @@ Atajos remapeables: `acción = "tecla"`. Teclas: un carácter (`l`, `S`, `?`),
 `dismiss`, `interesting`, `applied`, `enrolled`, `completed`, `schedule`,
 `edit`, `open`, `view_image`, `add_link`, `search`, `palette`, `density`, `sort`, `collect`,
 `reload`, `help`, `quit`, `filter_free`, `filter_travel`, `filter_upcoming`,
-`filter_eligible`, `filter_certificate`.
+`filter_past`, `filter_eligible`, `filter_certificate`, `filter_modality`,
+`filter_city`, `filter_country`, `filter_region`.
 
 ```toml
 [keys]

@@ -61,6 +61,9 @@ terminal: van a `sentri.log`, junto a la base de datos (permisos `600`).
 | `:` `Ctrl-p` | paleta de comandos |
 | `S` | cambiar orden (relevancia → recientes → deadline) |
 | `F` `T` `U` `P` `C` | filtros: gratis, viaje, próximos, abierto a tu país, certificado |
+| `M` `L` | filtros: modalidad (remoto → híbrido → presencial), ciudad |
+| `N` | filtro de país: tu país, luego los de `discovery.countries`, luego todo el mundo. Incluye lo que está en ese país **o** está abierto a él |
+| `W` | filtro de región: la tuya, las de `discovery.regions`, el resto, luego todo el mundo |
 | `E` | editar todos los campos, notas y campos personalizados |
 | `v` | densidad de cards: compact / comfortable / detailed |
 | `r` | recargar |
@@ -187,3 +190,14 @@ la muestra.
 Los atajos de acciones se cambian en **Settings › Shortcuts** o en `[keys]`
 ([configuration.md](configuration.md)); `?` muestra siempre las teclas
 efectivas. `ascii_icons = true` dibuja toda la interfaz en ASCII.
+
+## Descubrimiento global
+
+SENTRI muestra oportunidades de todo el mundo; Cusco y Perú solo suben en el
+ranking. En la paleta (`:`), **Show the whole world** quita los filtros de
+lugar (país, región, ciudad, "abierto a tu país") y **Only remote** deja solo
+el trabajo remoto. Las tarjetas de empleo muestran el salario normalizado
+(`USD 60,000–80,000`, periodo solo si la fuente lo indica) y, en remotos sin
+oficina, a quién está abierto (`open to Americas, LATAM`). Details añade
+**Open to** con la lista publicada completa (incluidos husos horarios) y la
+plataforma de origen.

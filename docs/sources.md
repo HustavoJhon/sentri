@@ -36,8 +36,11 @@ Fuentes: [TechRepublic](https://www.techrepublic.com/article/news-reddit-rss-pub
 | RSS | No disponible. |
 | Scraping | Prohibido por el User Agreement; riesgo real de bloqueo de cuenta. |
 
-**Decisión:** sin conector. Alternativas: `sentri add` con el enlace de la oferta
-(solo metadatos públicos `og:*`), y fuentes alternativas de empleo (ver abajo).
+**Decisión:** sin conector; pendiente de una vía oficial autorizada (revisado
+el 2026-11-29: la *Job Posting API* solo publica ofertas y no acepta nuevos
+partners). Alternativas: `sentri add` con el enlace de la oferta (solo
+metadatos públicos `og:*`), y fuentes de empleo autorizadas (ver *Empleo
+global*).
 Nunca se usan cookies de sesión ni credenciales de la cuenta personal.
 
 ### X / Twitter — 🟡 (de pago, desactivado por defecto)
@@ -92,7 +95,7 @@ Fuentes: [Firecrawl](https://www.firecrawl.dev/blog/google-search-json-api-alter
 | **Google Cloud Skills Boost** | Sin API pública *(verificar)* | — | ❌ | Blog RSS de Google Cloud. |
 | **Portales de becas** | RSS (WordPress) en muchos casos | No | ✅ | Configurables como fuentes RSS. PRONABEC/CONCYTEC: revisar si publican feeds; si no, `sentri add`. |
 | **Voluntariados** | Variable (UN Volunteers, Idealist…) *(verificar)* | — | 🟡 | Evaluar caso por caso. |
-| **Empleo remoto** | Remotive API, RemoteOK API, We Work Remotely RSS, Arbeitnow API *(verificar ToS: exigen atribución/enlace)* | No | ✅ | Buen sustituto de LinkedIn para empleos remotos desde Perú. |
+| **Empleo remoto** | Remotive API (✅ integrada), Arbeitnow API (🟡 en evaluación), RemoteOK API, We Work Remotely RSS *(verificar ToS)* | No | ✅ | Ver *Empleo global*. |
 | **Empleo por empresa** | Greenhouse / Lever / Ashby job board APIs públicas | No | ✅ | Seguir empresas concretas. |
 | **Empleo Perú** (Computrabajo, Bumeran) | Sin API pública *(verificar)* | — | ❌ | `sentri add`. |
 
@@ -208,6 +211,94 @@ referencias en `opportunity_sightings` (fuente, URL original, identificador y
 fechas de primera/última vez), y la vista de detalles muestra cada fuente. Las
 correcciones manuales viven en `opportunity_overrides` y ninguna recolección las
 sobrescribe.
+
+## Empleo global (revisión 2026-11-29)
+
+SENTRI busca empleo, prácticas y remoto en todo el mundo. Perú y Cusco suben
+en el ranking pero no son filtros obligatorios (ver `[discovery]` en
+`docs/configuration.md`). Solo se integran fuentes cuyo acceso y condiciones
+permiten el uso de SENTRI: una app personal, no comercial, que guarda
+referencias en SQLite y enlaza siempre a la oferta original. **Nunca** se usan
+endpoints privados, navegadores simulados, cookies, proxies ni evasión de
+bloqueos o límites.
+
+| Fuente | Cobertura | Acceso | Condiciones verificadas | Atribución | Limitaciones | Estado |
+|---|---|---|---|---|---|---|
+| **Get on Board** | Latinoamérica; remoto o presencial abierto a un país (`country_code`) | API JSON pública sin clave | Ver sección Get on Board; `robots.txt`: `use=reference`, `ai-train=no` | Enlace a la oferta | Una categoría por fuente | ✅ Activa (`kind = "getonboard"`) |
+| **Remotive** | Remoto mundial; cada oferta publica dónde se puede residir | API JSON pública sin clave (`remotive.com/api/remote-jobs`) | README oficial y aviso legal en cada respuesta: el acceso existe "so that developers can share our jobs further"; máx. ~4 peticiones/día; no reenviar a otros portales (Jooble, Google Jobs, LinkedIn…); no usar las ofertas para captar registros | **Enlazar a la URL de Remotive y mencionar Remotive** (SENTRI abre esa URL y muestra la plataforma) | Retraso de 24 h; la API gratuita devolvió 16 ofertas e ignoró `limit` y `category` (2026-11-29); sin ubicación de oficina | ✅ Activa (`kind = "remotive"`), 1 petición cada 6 h como mínimo |
+| **Arbeitnow** | Europa (sobre todo Alemania) | API JSON pública sin clave | Pide enlazar a Arbeitnow; uso comercial con tarifa. Sus términos generales licencian solo "transitory viewing" y prohíben copiar o espejar el contenido | Enlace a Arbeitnow | Ambigüedad sobre guardar ofertas localmente | 🟡 En evaluación: pendiente de confirmación escrita; no implementado |
+| **Jooble** | Por país (`pe.jooble.org`, …) | REST `POST jooble.org/api/{clave}`, clave por país, 100 peticiones/día gratis | Los *API Terms of Use* no están publicados donde se pudo leer; los términos del sitio prohíben bots y copiar para republicar | No documentada | Cobertura real de Perú sin confirmar | ⏸ Pendiente de autorización escrita (uso personal, almacenamiento local y visualización) |
+| **LinkedIn** | Mundial | Solo *Job Posting API* (para **publicar**, partners aprobados) | "We are currently not accepting new partnerships"; el User Agreement §8.2 prohíbe scraping y bots; `robots.txt` prohíbe el acceso automatizado sin permiso expreso | — | Sin API de lectura | ⏸ Pendiente de una vía oficial autorizada |
+| **Indeed** | Mundial (incl. `pe.indeed.com`) | Sin API pública de búsqueda conocida; la documentación de desarrolladores respondió 403 | Términos (2026-09-29): uso personal de búsqueda de empleo; `apis.indeed.com/robots.txt` = `Disallow: /`; `/viewjob` y `/jobs/PE/` prohibidos | — | — | ⏸ Pendiente de una vía oficial autorizada |
+| **Glassdoor** | Mundial | Página de desarrolladores respondió 403; no se encontró API abierta | `robots.txt` prohíbe `/api/`, `/graph`, `/search/` | — | Términos no verificados | ⏸ Pendiente de una vía oficial autorizada |
+| **Wellfound** | Startups, mundial | Sin API pública (`/api` → 404); solo integraciones ATS para reclutadores | Términos: prohíben copiar contenido "including through… scraping" sin permiso escrito | — | — | ⏸ Pendiente de autorización |
+| **JobSpy** | — | Biblioteca Python de scraping | Ver abajo | — | — | ❌ Descartado |
+| **Careerjet** | Por país | API v4 para *publishers* web | Prohíbe "Build or maintain an independent job database"; exige IP fija declarada y enviar IP/user-agent del usuario | — | — | ❌ Descartado |
+
+Las plataformas pendientes aparecen como `SourceKind` (`linkedin`, `indeed`,
+`glassdoor`, `wellfound`, `jooble`): `sentri add URL` reconoce sus enlaces y,
+si se configuran como `[[sources]]`, la recolección informa "pending
+authorization" sin hacer ninguna petición. Cuando exista una vía autorizada se
+añade un módulo en `sentri-sources` y una rama en `Connector::from_spec`, y se
+quita la plataforma de `SourceKind::pending_authorization`; el modelo,
+almacenamiento, ranking y TUI no cambian.
+
+### Remotive
+
+```toml
+[[sources]]
+name = "remotive"
+kind = "remotive"
+max_items = 50
+# target = "software-development"   # categoría (opcional)
+# query = "rust"                    # búsqueda (opcional)
+```
+
+- **Límite:** SENTRI no pide más de una vez cada 6 h, aunque pulses `u` o
+  ejecutes `sentri collect --source remotive`; un fallo también cuenta, para
+  que los errores no se conviertan en ráfagas. Mientras tanto se muestran las
+  ofertas ya guardadas (la base de datos es la caché).
+- **Mapeo:** título, empresa y logo, descripción (HTML → texto), URL original,
+  fecha de publicación (sin zona horaria en la fuente: se asume UTC), tipo
+  (`full-time`, `contract`… como etiqueta; `internship` → prácticas), etiquetas
+  y categoría, modalidad remota y `candidate_required_location` →
+  `work_from`. El salario se normaliza (`$57K - $67K` → USD 57 000–67 000): la
+  moneda se toma de la documentación de Remotive ("in USD"), el periodo solo si
+  está escrito.
+- **Elegibilidad:** "Americas, LATAM" está abierta a Perú; "USA" no (resta
+  relevancia: "Only open to USA"); "Worldwide" está abierta a todos; una lista
+  vacía queda desconocida.
+
+### JobSpy — descartado
+
+[JobSpy](https://github.com/speedyapply/JobSpy) (MIT) se evaluó el
+2026-11-29 (versión 1.5.0) y se descartó. Su recolector de Indeed llama a la
+API GraphQL privada `apis.indeed.com/graphql` haciéndose pasar por la app de
+iOS (clave de API embebida y cabecera `indeed-app-info`); el de LinkedIn usa el
+endpoint de invitado `/jobs-guest/...` con user-agent de navegador, rotación de
+sesiones y borrado de cookies, y el README recomienda proxies "to bypass
+blocking". Eso contradice los términos de ambas plataformas y las reglas de
+SENTRI. **La licencia MIT cubre el código de JobSpy, no la autorización para
+recopilar contenido de plataformas externas.** Tampoco hacía falta un puente
+Python: las fuentes autorizadas son APIs JSON que encajan en el trait
+`Connector` en Rust.
+
+### Careerjet — descartado
+
+La API de Careerjet es para *partners* que integran la búsqueda en su sitio web.
+Sus condiciones prohíben construir una base de datos o índice propio con sus
+datos (lo que hace SENTRI al guardar en SQLite), exigen declarar IPs fijas
+("Dynamic IP addresses… are not supported") y enviar la IP y el user-agent del
+usuario final en cada llamada. No se implementa.
+
+### Jooble — pendiente de autorización escrita
+
+Técnicamente encaja (una petición JSON por búsqueda, campos `title`,
+`location`, `snippet`, `salary`, `source`, `type`, `link`, `company`,
+`updated`), pero la clave es por país y no se encontraron condiciones propias
+de la API. No se implementará hasta recibir confirmación escrita de Jooble
+(formulario en `pe.jooble.org/api/about` o `compliance@jooble.com`) de que una
+app personal puede guardar y mostrar los resultados localmente.
 
 ## Orden de implementación propuesto
 
