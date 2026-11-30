@@ -54,6 +54,12 @@ pub enum SourceError {
     Config(String),
     #[error("{0} is not supported as an automatic source (see docs/sources.md)")]
     Unsupported(SourceKind),
+    #[error(
+        "{0} has no authorized way to read listings automatically yet, so SENTRI does not \
+         collect from it (pending authorization, see docs/sources.md); add its links with \
+         `sentri add URL`"
+    )]
+    PendingAuthorization(SourceKind),
 }
 
 /// Result of an incremental fetch.
@@ -105,6 +111,9 @@ impl Connector {
             // Calendar feeds (`.ics`, `webcal://`).
             SourceKind::ICal | SourceKind::Luma | SourceKind::Meetup => {
                 Calendar::new(spec).map(Self::Calendar)
+            }
+            pending if pending.pending_authorization() => {
+                Err(SourceError::PendingAuthorization(pending))
             }
             other => Err(SourceError::Unsupported(other)),
         }
@@ -227,4 +236,62 @@ fn finish(mut o: Opportunity, spec: &SourceSpec) -> Opportunity {
         o.category = category;
     }
     o.sanitized()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(kind: SourceKind) -> SourceSpec {
+        SourceSpec {
+            name: kind.as_str().into(),
+            kind,
+            url: None,
+            query: Some("rust".into()),
+            target: None,
+            category: None,
+            tags: Vec::new(),
+            max_items: 10,
+            token: None,
+            content: ContentKind::Opportunity,
+            stance: None,
+        }
+    }
+
+    #[test]
+    fn platforms_without_authorized_access_never_get_a_connector() {
+        for kind in SourceKind::ALL
+            .into_iter()
+            .filter(|k| k.pending_authorization())
+        {
+            let error = Connector::from_spec(spec(kind)).unwrap_err();
+            assert!(
+                matches!(error, SourceError::PendingAuthorization(k) if k == kind),
+                "{kind:?}"
+            );
+            let message = error.to_string();
+            assert!(message.contains("pending authorization"), "{message}");
+            assert!(message.contains("sentri add URL"), "{message}");
+        }
+    }
+
+    #[test]
+    fn existing_connectors_still_build_from_their_defaults() {
+        for kind in [
+            SourceKind::GetOnBoard,
+            SourceKind::Remotive,
+            SourceKind::Peruanos,
+            SourceKind::HackerNews,
+        ] {
+            let spec = SourceSpec {
+                query: (kind == SourceKind::HackerNews).then(|| "rust".into()),
+                ..spec(kind)
+            };
+            assert!(Connector::from_spec(spec).is_ok(), "{kind:?}");
+        }
+        assert!(matches!(
+            Connector::from_spec(spec(SourceKind::Reddit)),
+            Err(SourceError::Unsupported(SourceKind::Reddit))
+        ));
+    }
 }

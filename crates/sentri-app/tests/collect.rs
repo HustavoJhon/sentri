@@ -73,7 +73,7 @@ async fn collects_each_source_independently() {
             .result
             .as_ref()
             .unwrap_err()
-            .contains("not supported")
+            .contains("pending authorization")
     );
 
     let feed = app.feed(&FeedQuery::default()).await.unwrap();

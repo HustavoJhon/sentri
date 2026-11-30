@@ -59,10 +59,14 @@ pub enum SourceKind {
     #[serde(rename = "getonboard")]
     GetOnBoard,
     Remotive,
+    Indeed,
+    Glassdoor,
+    Wellfound,
+    Jooble,
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 33] = [
         Self::Manual,
         Self::Rss,
         Self::ICal,
@@ -92,6 +96,10 @@ impl SourceKind {
         Self::DevEvents,
         Self::GetOnBoard,
         Self::Remotive,
+        Self::Indeed,
+        Self::Glassdoor,
+        Self::Wellfound,
+        Self::Jooble,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -125,6 +133,10 @@ impl SourceKind {
             Self::DevEvents => "devevents",
             Self::GetOnBoard => "getonboard",
             Self::Remotive => "remotive",
+            Self::Indeed => "indeed",
+            Self::Glassdoor => "glassdoor",
+            Self::Wellfound => "wellfound",
+            Self::Jooble => "jooble",
         }
     }
 
@@ -159,6 +171,10 @@ impl SourceKind {
             Self::DevEvents => "dev.events",
             Self::GetOnBoard => "Get on Board",
             Self::Remotive => "Remotive",
+            Self::Indeed => "Indeed",
+            Self::Glassdoor => "Glassdoor",
+            Self::Wellfound => "Wellfound",
+            Self::Jooble => "Jooble",
         }
     }
 
@@ -194,6 +210,10 @@ impl SourceKind {
             Self::DevEvents => "DE",
             Self::GetOnBoard => "GB",
             Self::Remotive => "RM",
+            Self::Indeed => "ID",
+            Self::Glassdoor => "GD",
+            Self::Wellfound => "WF",
+            Self::Jooble => "JB",
         }
     }
 
@@ -251,6 +271,14 @@ impl SourceKind {
             Self::GetOnBoard
         } else if matches("remotive.com") {
             Self::Remotive
+        } else if matches("indeed.com") || host.starts_with("indeed.") {
+            Self::Indeed
+        } else if matches("glassdoor.com") || host.starts_with("glassdoor.") {
+            Self::Glassdoor
+        } else if matches("wellfound.com") || matches("angel.co") {
+            Self::Wellfound
+        } else if matches("jooble.org") {
+            Self::Jooble
         } else {
             return None;
         };
@@ -288,6 +316,19 @@ impl SourceKind {
 }
 
 impl SourceKind {
+    /// Job platforms without an authorized way for SENTRI to read listings
+    /// automatically (see docs/sources.md). They are recognized in links
+    /// added by hand, and configuring one as a source fails with an
+    /// explanation instead of scraping. An authorized integration is added
+    /// as a connector in `sentri-sources` and removed from this list; the
+    /// rest of SENTRI needs no change.
+    pub const fn pending_authorization(self) -> bool {
+        matches!(
+            self,
+            Self::LinkedIn | Self::Indeed | Self::Glassdoor | Self::Wellfound | Self::Jooble
+        )
+    }
+
     /// Shortest time between two requests the platform asks for, in
     /// minutes. Collection honors it even when a refresh is forced.
     pub const fn min_interval_minutes(self) -> Option<i64> {
@@ -353,6 +394,24 @@ mod tests {
             SourceKind::from_host("remotive.com"),
             Some(SourceKind::Remotive)
         );
+        assert_eq!(
+            SourceKind::from_host("pe.indeed.com"),
+            Some(SourceKind::Indeed)
+        );
+        assert_eq!(
+            SourceKind::from_host("www.glassdoor.com.ar"),
+            Some(SourceKind::Glassdoor)
+        );
+        assert_eq!(
+            SourceKind::from_host("wellfound.com"),
+            Some(SourceKind::Wellfound)
+        );
+        assert_eq!(
+            SourceKind::from_host("pe.jooble.org"),
+            Some(SourceKind::Jooble)
+        );
+        assert!(SourceKind::Indeed.pending_authorization());
+        assert!(!SourceKind::Remotive.pending_authorization());
         assert_eq!(SourceKind::from_host("notgithub.com"), None);
     }
 
