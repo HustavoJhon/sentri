@@ -294,6 +294,13 @@ fn place<'a>(out: &mut Vec<Line<'a>>, theme: &Theme, o: &'a Opportunity) {
     if !where_.is_empty() {
         out.push(field(theme, "Where", where_.join(", ")));
     }
+    if !o.work_from.is_empty() {
+        out.push(field(
+            theme,
+            "Open to",
+            Span::styled(o.work_from.join(", "), Style::new().fg(theme.p.aqua)),
+        ));
+    }
     if o.modality != Modality::Unknown {
         let text = if o.category.is_job() {
             card::modality(o.modality)

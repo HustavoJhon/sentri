@@ -9,7 +9,7 @@ Las fases son incrementales; cada una termina con funcionalidad probada.
 | 2 | Normalización, deduplicación, búsqueda, filtros | ✅ |
 | 3 | Likes, guardados, descartes, historial, `sentri add`, `sentri edit` | ✅ (formulario de edición en la TUI pendiente) |
 | 4 | TUI: Gruvbox, dashboard, feed, detalles, atajos, command palette | ✅ |
-| 5 | Conectores: RSS/Atom ✅, GitHub ✅, Peruanos.dev, hack0.dev y dev.events ✅, Get on Board ✅, GDG ✅, Hacker News, iCalendar (Reddit descartado, ver sources.md) | 🚧 |
+| 5 | Conectores: RSS/Atom ✅, GitHub ✅, Peruanos.dev, hack0.dev y dev.events ✅, Get on Board ✅, Remotive ✅ (empleo global, 2026-11-29), GDG ✅, Hacker News, iCalendar (Reddit descartado, ver sources.md) | 🚧 |
 | 6 | Intereses, scoring, explicaciones, personalización | 🚧 (base hecha en fase 1) |
 | 7 | Eventos y Google Calendar (OAuth2) | 🚧 calendario local completo; Google sin conectar |
 | 8 | Cursos, certificados, proyectos open source, aprendizaje | ⏳ |

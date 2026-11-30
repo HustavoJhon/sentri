@@ -15,7 +15,9 @@
 //! Nothing is ever sent back: SENTRI never applies on your behalf.
 
 use chrono::{DateTime, Utc};
-use sentri_core::{CanonicalUrl, Category, Eligibility, Modality, Opportunity, SourceKind};
+use sentri_core::{
+    CanonicalUrl, Category, Eligibility, Modality, Opportunity, Salary, SalaryPeriod, SourceKind,
+};
 use serde_json::Value;
 use url::Url;
 
@@ -145,6 +147,21 @@ pub fn parse_jobs(
         .collect())
 }
 
+/// Get on Board publishes salaries as gross USD per month.
+fn monthly_usd(attributes: &Value) -> Option<Salary> {
+    let min = attributes.get("min_salary").and_then(Value::as_u64);
+    let max = attributes.get("max_salary").and_then(Value::as_u64);
+    if min.is_none() && max.is_none() {
+        return None;
+    }
+    Some(Salary {
+        min: min.or(max),
+        max: max.filter(|m| min.is_some_and(|n| n != *m)),
+        currency: Some("USD".into()),
+        period: Some(SalaryPeriod::Month),
+    })
+}
+
 fn job(
     item: &Value,
     source_name: &str,
@@ -237,6 +254,7 @@ fn job(
         (None, None) => None,
     };
     o.perks.benefits = salary;
+    o.salary = monthly_usd(a);
     o.tags = vec!["getonboard".into()];
     if let Some(category) = text(a, "category_name") {
         o.tags.push(category.to_lowercase());
@@ -351,6 +369,10 @@ mod tests {
         assert_eq!(j.country.as_deref(), Some("Peru"));
         assert_eq!(j.eligibility, Eligibility::Open);
         assert_eq!(j.perks.benefits.as_deref(), Some("USD 1500–2200 / month"));
+        assert_eq!(
+            j.salary.as_ref().and_then(Salary::label).as_deref(),
+            Some("USD 1,500–2,200 / month")
+        );
         let summary = j.summary.as_deref().unwrap();
         assert!(
             summary.contains("Who you are:\n\n• Rust & Postgres"),
@@ -366,6 +388,7 @@ mod tests {
             "https://www.getonbrd.com/jobs/practicante-de-datos-beta-remote"
         );
         assert!(intern.country.is_none());
+        assert_eq!(intern.salary, None);
     }
 
     #[test]

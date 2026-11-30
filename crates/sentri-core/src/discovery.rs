@@ -9,7 +9,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Category, ContentKind, Opportunity, ParseError};
+use crate::{Category, ContentKind, Opportunity, ParseError, Region};
 
 /// An area of interest offered by onboarding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -129,6 +129,8 @@ impl FromStr for Topic {
 /// hybrid and in-person preferences live in `profile.preferred_modalities`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+// Each scope is an independent on/off switch written as-is in `config.toml`.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Discovery {
     /// Boost opportunities in your city.
     pub local: bool,
@@ -136,6 +138,15 @@ pub struct Discovery {
     pub national: bool,
     /// Boost opportunities abroad that are open to you.
     pub international: bool,
+    /// Boost opportunities elsewhere in your region (e.g. Latin America).
+    pub regional: bool,
+    /// Boost remote opportunities whose published locations include you.
+    pub remote: bool,
+    /// Other countries to follow (ISO alpha-2 codes such as `MX`, `ES`).
+    pub countries: Vec<String>,
+    /// Other regions to follow: `latam`, `north_america`, `europe`, `asia`,
+    /// `africa`, `oceania`.
+    pub regions: Vec<Region>,
     /// Topics chosen during onboarding. Empty means no preference.
     pub topics: Vec<Topic>,
 }
@@ -146,6 +157,10 @@ impl Default for Discovery {
             local: true,
             national: true,
             international: true,
+            regional: true,
+            remote: true,
+            countries: Vec::new(),
+            regions: Vec::new(),
             topics: Vec::new(),
         }
     }
@@ -209,7 +224,8 @@ mod tests {
     #[test]
     fn defaults_keep_every_scope_and_no_topics() {
         let d: Discovery = serde_json::from_str("{}").unwrap();
-        assert!(d.local && d.national && d.international);
+        assert!(d.local && d.national && d.international && d.regional && d.remote);
+        assert!(d.countries.is_empty() && d.regions.is_empty());
         let d = Discovery {
             topics: vec![Topic::Jobs, Topic::Hackathons],
             ..Discovery::default()

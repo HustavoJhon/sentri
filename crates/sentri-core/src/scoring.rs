@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::geo::{self, Region};
 use crate::profile::contains_term;
 use crate::{Category, Discovery, Eligibility, InteractionState, Modality, Opportunity, Profile};
 
@@ -46,6 +47,16 @@ pub struct Weights {
     pub topic: i32,
     /// Opportunities abroad that are open to you (`discovery.international`).
     pub international: i32,
+    /// Opportunities elsewhere in your region, e.g. Latin America
+    /// (`discovery.regional`).
+    pub home_region: i32,
+    /// Remote opportunities whose published locations include you
+    /// (`discovery.remote`).
+    pub remote_open: i32,
+    /// In, or open to, one of `discovery.countries`.
+    pub preferred_country: i32,
+    /// In, or open to, one of `discovery.regions`.
+    pub preferred_region: i32,
 }
 
 impl Default for Weights {
@@ -72,6 +83,10 @@ impl Default for Weights {
             news_stale: -15,
             topic: 8,
             international: 4,
+            home_region: 6,
+            remote_open: 5,
+            preferred_country: 6,
+            preferred_region: 4,
         }
     }
 }
@@ -219,8 +234,10 @@ impl Scorer<'_> {
         }
     }
 
-    /// Local, national and international scope. Scope only adds points:
-    /// switching one off withholds its bonus but never hides an item.
+    /// Geographic scope, from closest to farthest: your city, your country,
+    /// your region, remote work open to you, then anywhere else open to you.
+    /// Only one of those applies. Scope only adds points: switching one off
+    /// withholds its bonus but never hides an item.
     fn location(&self, o: &Opportunity, r: &mut Relevance) {
         let w = self.weights;
         let d = self.discovery;
@@ -230,6 +247,8 @@ impl Scorer<'_> {
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
+        let home = self.profile.home_code();
+        let here = geo::located(o);
         let in_city = self
             .profile
             .home_city
@@ -240,19 +259,34 @@ impl Scorer<'_> {
                 .profile
                 .location_terms()
                 .iter()
-                .any(|t| contains_term(&place, t));
+                .any(|t| contains_term(&place, t))
+            || home.is_some_and(|h| here.countries.contains(&h));
+        let home_region = home.and_then(Region::of);
+        let in_region = !in_country
+            && home_region.is_some_and(|region| here.touches(region) && !here.worldwide);
+        let eligibility = geo::effective_eligibility(o, home);
         if in_city && d.local {
             r.add(w.home_city, "Takes place in your city");
         } else if in_country && d.national {
             r.add(w.home_country, "Takes place in your country");
+        } else if in_region && d.regional {
+            let region = home_region.map_or("your region", Region::label);
+            r.add(w.home_region, format!("Takes place in {region}"));
+        } else if !in_country
+            && d.remote
+            && o.modality == Modality::Online
+            && eligibility == Eligibility::Open
+        {
+            r.add(w.remote_open, "Remote and open to where you live");
         } else if !in_country
             && d.international
             && is_abroad(&place, o.modality)
-            && o.eligibility != Eligibility::NotEligible
+            && eligibility != Eligibility::NotEligible
             && !self.profile.location_terms().is_empty()
         {
             r.add(w.international, "International opportunity open to you");
         }
+        self.preferred_places(o, &here, r);
         if o.modality != Modality::Unknown
             && self.profile.preferred_modalities.contains(&o.modality)
         {
@@ -263,12 +297,53 @@ impl Scorer<'_> {
         }
     }
 
+    /// Countries and regions the user follows besides home.
+    fn preferred_places(&self, o: &Opportunity, here: &geo::Reach, r: &mut Relevance) {
+        let d = self.discovery;
+        let open = geo::work_reach(o);
+        let country = d.countries.iter().find_map(|c| {
+            let code = crate::country::normalize_code(c)?;
+            (here.countries.contains(&code) || (!open.worldwide && open.countries.contains(&code)))
+                .then_some(code)
+        });
+        if let Some(code) = country {
+            let name = crate::country::name(code).unwrap_or(code);
+            r.add(
+                self.weights.preferred_country,
+                format!("In or open to {name}, a country you follow"),
+            );
+            return;
+        }
+        let region = d.regions.iter().find(|region| {
+            (here.touches(**region) && !here.worldwide)
+                || (!open.worldwide && open.touches(**region))
+        });
+        if let Some(region) = region {
+            r.add(
+                self.weights.preferred_region,
+                format!("In or open to {region}, a region you follow"),
+            );
+        }
+    }
+
     fn conditions(&self, o: &Opportunity, r: &mut Relevance) {
         let w = self.weights;
+        // Eligibility stated by the source earns the bonus. One read from the
+        // published locations only penalizes a mismatch: a match is already
+        // rewarded as "remote and open to where you live".
         match o.eligibility {
             Eligibility::Open => r.add(w.eligible, "Open to participants from your country"),
             Eligibility::NotEligible => r.add(w.not_eligible, "Not open to your country"),
-            Eligibility::Unknown => {}
+            Eligibility::Unknown => {
+                if geo::effective_eligibility(o, self.profile.home_code())
+                    == Eligibility::NotEligible
+                {
+                    r.add(
+                        w.not_eligible,
+                        format!("Only open to {}", o.work_from.join(", ")),
+                    );
+                }
+            }
         }
         if o.cost.is_free() {
             r.add(w.free, "Free");
@@ -471,7 +546,9 @@ mod tests {
             local: false,
             national: false,
             international: false,
-            topics: Vec::new(),
+            regional: false,
+            remote: false,
+            ..Discovery::default()
         };
         assert_eq!(score_with(&local, &base, &nothing).score, 0);
 
@@ -482,6 +559,125 @@ mod tests {
                 .reasons
                 .iter()
                 .any(|r| r.text.contains("International"))
+        );
+    }
+
+    fn job(location: Option<&str>, modality: Modality, work_from: &[&str]) -> Opportunity {
+        let mut o = opp(
+            &format!("Engineer {location:?} {work_from:?}"),
+            Category::Other,
+        );
+        o.location = location.map(str::to_owned);
+        o.modality = modality;
+        o.work_from = work_from.iter().map(|w| (*w).to_owned()).collect();
+        o
+    }
+
+    /// Scores without modality preferences, so only geography differs.
+    fn geo_score(o: &Opportunity, discovery: &Discovery) -> i32 {
+        let p = Profile {
+            preferred_modalities: Vec::new(),
+            ..profile()
+        };
+        let w = Weights::default();
+        Scorer {
+            profile: &p,
+            discovery,
+            weights: &w,
+            affinity: &Affinity::default(),
+            now: now(),
+        }
+        .score(o)
+        .score
+    }
+
+    #[test]
+    fn cusco_and_peru_come_first_without_hiding_the_world() {
+        let d = Discovery::default();
+        let cusco = job(Some("Cusco, Perú"), Modality::InPerson, &[]);
+        let lima = job(Some("Lima, Peru"), Modality::InPerson, &[]);
+        let bogota = job(Some("Bogotá, Colombia"), Modality::InPerson, &[]);
+        let remote = job(None, Modality::Online, &["Americas", "LATAM"]);
+        let berlin = job(Some("Berlin, Germany"), Modality::Hybrid, &[]);
+        let scores: Vec<i32> = [&cusco, &lima, &bogota, &remote, &berlin]
+            .iter()
+            .map(|o| geo_score(o, &d))
+            .collect();
+        assert!(
+            scores.windows(2).all(|w| w[0] > w[1]),
+            "Cusco > Peru > Latin America > remote open to you > abroad: {scores:?}"
+        );
+        assert!(scores.iter().all(|s| *s > 0), "{scores:?}");
+    }
+
+    #[test]
+    fn remote_jobs_restricted_to_other_countries_are_not_global() {
+        let d = Discovery::default();
+        let usa_only = job(None, Modality::Online, &["USA"]);
+        let r = score_with(&usa_only, &Affinity::default(), &d);
+        assert!(r.reasons.iter().any(|x| x.text == "Only open to USA"));
+        assert!(!r.reasons.iter().any(|x| x.text.contains("Remote and open")));
+        assert!(r.score < 0);
+
+        let worldwide = job(None, Modality::Online, &["Worldwide"]);
+        let r = score_with(&worldwide, &Affinity::default(), &d);
+        assert!(r.reasons.iter().any(|x| x.text.contains("Remote and open")));
+
+        let unknown = job(None, Modality::Online, &[]);
+        let r = score_with(&unknown, &Affinity::default(), &d);
+        assert!(
+            !r.reasons.iter().any(|x| x.text.contains("Remote and open")),
+            "no published locations: eligibility stays unknown"
+        );
+
+        let no_location = job(None, Modality::Unknown, &["LATAM"]);
+        assert!(
+            !score_with(&no_location, &Affinity::default(), &d)
+                .reasons
+                .iter()
+                .any(|x| x.text.contains("Remote")),
+            "missing location does not make a job remote"
+        );
+    }
+
+    #[test]
+    fn region_and_remote_scopes_can_be_switched_off() {
+        let bogota = job(Some("Bogotá, Colombia"), Modality::InPerson, &[]);
+        let remote = job(None, Modality::Online, &["LATAM"]);
+        let off = Discovery {
+            regional: false,
+            remote: false,
+            international: false,
+            ..Discovery::default()
+        };
+        assert_eq!(geo_score(&bogota, &off), 0);
+        assert_eq!(geo_score(&remote, &off), 0);
+        assert!(geo_score(&bogota, &Discovery::default()) > 0);
+    }
+
+    #[test]
+    fn followed_countries_and_regions_add_points() {
+        let madrid = job(Some("Madrid, España"), Modality::InPerson, &[]);
+        let tokyo = job(Some("Tokyo, Japan"), Modality::InPerson, &[]);
+        let base = geo_score(&madrid, &Discovery::default());
+        let follow = Discovery {
+            countries: vec!["es".into()],
+            regions: vec![Region::Asia],
+            ..Discovery::default()
+        };
+        assert_eq!(
+            geo_score(&madrid, &follow),
+            base + Weights::default().preferred_country
+        );
+        assert_eq!(
+            geo_score(&tokyo, &follow),
+            geo_score(&tokyo, &Discovery::default()) + Weights::default().preferred_region
+        );
+        let world = job(None, Modality::Online, &["Worldwide"]);
+        assert_eq!(
+            geo_score(&world, &follow),
+            geo_score(&world, &Discovery::default()),
+            "worldwide is not a followed place"
         );
     }
 

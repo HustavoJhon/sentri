@@ -152,11 +152,13 @@ impl Theme {
         use SourceKind as K;
         match kind {
             K::Reddit | K::Devpost | K::HackerNews | K::Eventbrite => self.p.orange,
-            K::LinkedIn | K::MicrosoftLearn | K::Meetup | K::Facebook | K::Bluesky => self.p.blue,
+            K::LinkedIn | K::MicrosoftLearn | K::Meetup | K::Facebook | K::Bluesky | K::Indeed => {
+                self.p.blue
+            }
             K::GitHub | K::X | K::Threads | K::TikTok | K::Web => self.p.fg4,
-            K::Luma | K::Kaggle | K::DevEvents => self.p.aqua,
-            K::Gdg | K::GoogleNews | K::GetOnBoard => self.p.green,
-            K::Rss | K::ICal | K::Hack0 => self.p.yellow,
+            K::Luma | K::Kaggle | K::DevEvents | K::Remotive => self.p.aqua,
+            K::Gdg | K::GoogleNews | K::GetOnBoard | K::Glassdoor | K::Jooble => self.p.green,
+            K::Rss | K::ICal | K::Hack0 | K::Wellfound => self.p.yellow,
             K::Manual | K::Instagram | K::Mastodon | K::Peruanos => self.p.purple,
             K::YouTube => self.p.red,
         }

@@ -4,7 +4,7 @@ use std::str::FromStr;
 
 use sentri_core::{
     Author, Category, ContentKind, Cost, Dates, Eligibility, FeedItem, InteractionState, Modality,
-    Opportunity, OpportunityId, Perks, Stance,
+    Opportunity, OpportunityId, Perks, Salary, SalaryPeriod, Stance,
 };
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -24,6 +24,7 @@ pub(crate) const FEED_COLUMNS: &str = "
     o.cost_detail, o.requirements, o.eligibility, o.certificate, o.prizes, o.benefits,
     o.travel_covered, o.accommodation_covered, o.discovered_at,
     o.author_name, o.author_handle, o.author_url, o.author_avatar, o.content_kind, o.stance,
+    o.work_from, o.salary_min, o.salary_max, o.salary_currency, o.salary_period,
     (SELECT GROUP_CONCAT(t.tag, char(31)) FROM opportunity_tags t WHERE t.opportunity_id = o.id)
         AS tags,
     COALESCE(i.liked, 0) AS liked, COALESCE(i.saved, 0) AS saved,
@@ -66,6 +67,44 @@ fn cost_from_db(kind: &str, detail: Option<String>) -> Result<Cost, StorageError
     })
 }
 
+/// Places joined for the `work_from` column; `None` when not stated.
+pub(crate) fn work_from_to_db(places: &[String]) -> Option<String> {
+    (!places.is_empty()).then(|| places.join(TAG_SEPARATOR))
+}
+
+/// `(min, max, currency, period)` columns of a salary.
+pub(crate) fn salary_to_db(
+    salary: Option<&Salary>,
+) -> (Option<i64>, Option<i64>, Option<&str>, Option<&'static str>) {
+    let amount = |v: Option<u64>| v.and_then(|v| i64::try_from(v).ok());
+    salary.map_or((None, None, None, None), |s| {
+        (
+            amount(s.min),
+            amount(s.max),
+            s.currency.as_deref(),
+            s.period.map(SalaryPeriod::as_str),
+        )
+    })
+}
+
+fn salary_from_db(row: &SqliteRow) -> Result<Option<Salary>, StorageError> {
+    let amount = |v: Option<i64>| v.and_then(|v| u64::try_from(v).ok());
+    let min = amount(row.try_get("salary_min")?);
+    let max = amount(row.try_get("salary_max")?);
+    if min.is_none() && max.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(Salary {
+        min,
+        max,
+        currency: row.try_get("salary_currency")?,
+        period: row
+            .try_get::<Option<String>, _>("salary_period")?
+            .as_deref()
+            .and_then(SalaryPeriod::from_db),
+    }))
+}
+
 pub(crate) fn feed_item(row: &SqliteRow) -> Result<FeedItem, StorageError> {
     let tags: Option<String> = row.try_get("tags")?;
     let opportunity = Opportunity {
@@ -84,6 +123,10 @@ pub(crate) fn feed_item(row: &SqliteRow) -> Result<FeedItem, StorageError> {
             .unwrap_or_default(),
         location: row.try_get("location")?,
         country: row.try_get("country")?,
+        work_from: row
+            .try_get::<Option<String>, _>("work_from")?
+            .map(|w| w.split(TAG_SEPARATOR).map(str::to_owned).collect())
+            .unwrap_or_default(),
         modality: parse::<Modality>("modality", row.try_get("modality")?)?,
         dates: Dates {
             published_at: opt_from_db(row.try_get("published_at")?, "published_at")?,
@@ -101,6 +144,7 @@ pub(crate) fn feed_item(row: &SqliteRow) -> Result<FeedItem, StorageError> {
             travel_covered: row.try_get("travel_covered")?,
             accommodation_covered: row.try_get("accommodation_covered")?,
         },
+        salary: salary_from_db(row)?,
         author: Author {
             name: row.try_get("author_name")?,
             handle: row.try_get("author_handle")?,

@@ -281,6 +281,11 @@ const LOCAL_NAMES: &[(&str, &[&str])] = &[
     ("GB", &["UK"]),
 ];
 
+/// Every assigned ISO alpha-2 code, in alphabetical order.
+pub fn codes() -> impl Iterator<Item = &'static str> {
+    COUNTRIES.iter().map(|(code, _)| *code)
+}
+
 /// Normalizes a code (`pe` → `PE`) when it is an assigned ISO alpha-2 code.
 pub fn normalize_code(code: &str) -> Option<&'static str> {
     let code = code.trim();

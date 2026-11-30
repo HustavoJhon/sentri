@@ -7,7 +7,7 @@ use sentri_core::{
 };
 use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqliteConnection};
 
-use crate::rows::{FEED_COLUMNS, FEED_FROM, cost_to_db, feed_item};
+use crate::rows::{FEED_COLUMNS, FEED_FROM, cost_to_db, feed_item, salary_to_db, work_from_to_db};
 use crate::time::{opt_to_db, to_db};
 use crate::{StorageError, Store};
 
@@ -125,11 +125,21 @@ impl Store {
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
         push_order(&mut qb, query);
-        if let Some(limit) = query.limit {
+        // Countries, regions and published candidate locations are read in
+        // Rust (see `sentri_core::geo`), so the limit applies afterwards.
+        let geography = query.filters_geography();
+        if let Some(limit) = query.limit.filter(|_| !geography) {
             qb.push(" LIMIT ").push_bind(i64::from(limit));
         }
         let rows = qb.build().fetch_all(&self.pool).await?;
-        rows.iter().map(feed_item).collect()
+        let mut items = rows.iter().map(feed_item).collect::<Result<Vec<_>, _>>()?;
+        if geography {
+            items.retain(|item| query.geo_matches(&item.opportunity));
+            if let Some(limit) = query.limit {
+                items.truncate(limit as usize);
+            }
+        }
+        Ok(items)
     }
 
     /// Number of stored opportunities.
@@ -234,6 +244,7 @@ async fn insert(
     now: i64,
 ) -> Result<i64, StorageError> {
     let (cost_kind, cost_detail) = cost_to_db(&o.cost);
+    let salary = salary_to_db(o.salary.as_ref());
     let id = sqlx::query_scalar(
         "INSERT INTO opportunities (
             fingerprint, canonical_url, original_url, source_kind, source_name, external_id,
@@ -241,9 +252,10 @@ async fn insert(
             starts_at, ends_at, deadline, cost_kind, cost_detail, requirements, eligibility,
             certificate, prizes, benefits, travel_covered, accommodation_covered,
             discovered_at, updated_at, author_name, author_handle, author_url, author_avatar,
-            content_kind, stance, news_key)
+            content_kind, stance, news_key, work_from, salary_min, salary_max, salary_currency,
+            salary_period)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                 ?, ?, ?, ?, ?, ?, ?)
+                 ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          RETURNING id",
     )
     .bind(&o.fingerprint)
@@ -285,6 +297,11 @@ async fn insert(
             .then(|| sentri_core::classify::news_key(&o.title, o.source))
             .flatten(),
     )
+    .bind(work_from_to_db(&o.work_from))
+    .bind(salary.0)
+    .bind(salary.1)
+    .bind(salary.2)
+    .bind(salary.3)
     .fetch_one(&mut *conn)
     .await?;
     Ok(id)
@@ -297,6 +314,7 @@ pub(crate) async fn write_effective(
     o: &Opportunity,
 ) -> Result<(), StorageError> {
     let (cost_kind, cost_detail) = cost_to_db(&o.cost);
+    let salary = salary_to_db(o.salary.as_ref());
     let result = sqlx::query(
         "UPDATE opportunities SET
             title = ?, summary = ?, image_url = ?, category = ?, location = ?, country = ?,
@@ -305,6 +323,7 @@ pub(crate) async fn write_effective(
             certificate = ?, prizes = ?, benefits = ?, travel_covered = ?,
             accommodation_covered = ?, author_name = ?, author_handle = ?, author_url = ?,
             author_avatar = ?, content_kind = ?, stance = ?, source_kind = ?, original_url = ?,
+            work_from = ?, salary_min = ?, salary_max = ?, salary_currency = ?, salary_period = ?,
             updated_at = ?
          WHERE id = ?",
     )
@@ -336,6 +355,11 @@ pub(crate) async fn write_effective(
     .bind(o.stance.map(sentri_core::Stance::as_str))
     .bind(o.source.as_str())
     .bind(&o.original_url)
+    .bind(work_from_to_db(&o.work_from))
+    .bind(salary.0)
+    .bind(salary.1)
+    .bind(salary.2)
+    .bind(salary.3)
     .bind(to_db(Utc::now()))
     .bind(id)
     .execute(&mut *conn)
@@ -486,7 +510,8 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
         qb.push(" AND (o.travel_covered = 1 OR o.accommodation_covered = 1)");
     }
     if q.open_to_country {
-        qb.push(" AND o.eligibility = 'open'");
+        // Candidates; `FeedQuery::geo_matches` decides the unknown ones.
+        qb.push(" AND (o.eligibility = 'open' OR (o.eligibility = 'unknown' AND o.work_from IS NOT NULL))");
     }
     if let Some(before) = q.deadline_before {
         qb.push(" AND o.deadline <= ").push_bind(to_db(before));

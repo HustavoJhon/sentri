@@ -28,6 +28,13 @@ async fn round_trips_every_field() {
     };
     o.content = sentri_core::ContentKind::News;
     o.stance = Some(sentri_core::Stance::Opinion);
+    o.work_from = vec!["LATAM".into(), "Canada".into()];
+    o.salary = Some(sentri_core::Salary {
+        min: Some(57_000),
+        max: Some(67_000),
+        currency: Some("USD".into()),
+        period: Some(sentri_core::SalaryPeriod::Year),
+    });
 
     let id = store.upsert_opportunity(&o).await.unwrap();
     assert!(id.is_new());
@@ -319,5 +326,102 @@ async fn the_same_event_from_two_directories_is_stored_once() {
             .await
             .unwrap()
             .is_new()
+    );
+}
+
+#[tokio::test]
+async fn a_second_source_fills_unknown_places_and_salary() {
+    let store = Store::in_memory().await.unwrap();
+    let mut first = opp("https://jobs.example/rust", "Rust Engineer", Category::Job);
+    first.modality = Modality::Online;
+    let id = store.upsert_opportunity(&first).await.unwrap().id();
+
+    let mut second = opp(
+        "https://jobs.example/rust?ref=feed",
+        "Rust Engineer",
+        Category::Job,
+    );
+    second.source_name = "other".into();
+    second.work_from = vec!["Worldwide".into()];
+    second.salary = sentri_core::Salary::parse("USD 4000 / month", None);
+    let merged = store.upsert_opportunity(&second).await.unwrap();
+    assert_eq!(merged.id(), id, "same canonical URL");
+
+    let stored = store.get(id).await.unwrap().opportunity;
+    assert_eq!(stored.work_from, ["Worldwide"]);
+    assert_eq!(
+        stored.salary.and_then(|s| s.label()).as_deref(),
+        Some("USD 4,000 / month")
+    );
+}
+
+#[tokio::test]
+async fn filters_by_country_region_and_published_eligibility() {
+    let store = Store::in_memory().await.unwrap();
+    let mut cusco = opp("https://jobs.example/cusco", "Cusco dev", Category::Job);
+    cusco.location = Some("Cusco, Perú".into());
+    let mut berlin = opp("https://jobs.example/berlin", "Berlin dev", Category::Job);
+    berlin.location = Some("Berlin, Germany".into());
+    let mut latam = opp("https://jobs.example/latam", "LATAM remote", Category::Job);
+    latam.modality = Modality::Online;
+    latam.work_from = vec!["LATAM".into()];
+    let mut usa = opp("https://jobs.example/usa", "USA remote", Category::Job);
+    usa.modality = Modality::Online;
+    usa.work_from = vec!["USA".into()];
+    for o in [&cusco, &berlin, &latam, &usa] {
+        store.upsert_opportunity(o).await.unwrap();
+    }
+    let titles = |items: Vec<sentri_core::FeedItem>| {
+        let mut t: Vec<String> = items.into_iter().map(|i| i.opportunity.title).collect();
+        t.sort();
+        t
+    };
+
+    let peru = FeedQuery {
+        countries: vec!["PE".into()],
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(store.list(&peru, now()).await.unwrap()),
+        ["Cusco dev", "LATAM remote"]
+    );
+
+    let europe = FeedQuery {
+        regions: vec![sentri_core::Region::Europe],
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(store.list(&europe, now()).await.unwrap()),
+        ["Berlin dev"]
+    );
+
+    let open = FeedQuery {
+        open_to_country: true,
+        home_country: Some("PE".into()),
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(store.list(&open, now()).await.unwrap()),
+        ["LATAM remote"],
+        "USA-only is excluded and unknown places are not assumed open"
+    );
+
+    let remote = FeedQuery {
+        modalities: vec![Modality::Online],
+        ..FeedQuery::default()
+    };
+    assert_eq!(store.list(&remote, now()).await.unwrap().len(), 2);
+
+    let world = FeedQuery::default();
+    assert_eq!(store.list(&world, now()).await.unwrap().len(), 4);
+
+    let limited = FeedQuery {
+        limit: Some(1),
+        ..peru
+    };
+    assert_eq!(
+        store.list(&limited, now()).await.unwrap().len(),
+        1,
+        "the limit applies after the geographic filter"
     );
 }

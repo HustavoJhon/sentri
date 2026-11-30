@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::text::{clean, clean_block_opt, clean_opt};
-use crate::{CanonicalUrl, Category, Modality, SourceKind};
+use crate::{CanonicalUrl, Category, Modality, Salary, SourceKind};
 
 /// Maximum lengths applied to untrusted text fields.
 pub mod limits {
@@ -247,14 +247,23 @@ pub struct Opportunity {
     pub image_url: Option<String>,
     pub category: Category,
     pub tags: Vec<String>,
+    /// Where the job or event takes place, as published.
     pub location: Option<String>,
     pub country: Option<String>,
+    /// Places candidates may live and work from, as published ("LATAM",
+    /// "USA", "Worldwide"). Empty means not stated, never "anywhere". See
+    /// [`crate::geo`] for how it is read.
+    #[serde(default)]
+    pub work_from: Vec<String>,
     pub modality: Modality,
     pub dates: Dates,
     pub cost: Cost,
     pub requirements: Option<String>,
     pub eligibility: Eligibility,
     pub perks: Perks,
+    /// Published pay, when the source states it.
+    #[serde(default)]
+    pub salary: Option<Salary>,
     pub author: Author,
     pub content: ContentKind,
     /// Only meaningful for news.
@@ -286,12 +295,14 @@ impl Opportunity {
             tags: Vec::new(),
             location: None,
             country: None,
+            work_from: Vec::new(),
             modality: Modality::Unknown,
             dates: Dates::default(),
             cost: Cost::Unknown,
             requirements: None,
             eligibility: Eligibility::Unknown,
             perks: Perks::default(),
+            salary: None,
             author: Author::default(),
             content: ContentKind::Opportunity,
             stance: None,
@@ -315,6 +326,15 @@ impl Opportunity {
             .filter(|u| u.starts_with("https://") && u.len() < 2_048);
         self.location = clean_opt(self.location.as_deref(), limits::SHORT);
         self.country = clean_opt(self.country.as_deref(), limits::SHORT);
+        self.work_from = normalize_places(self.work_from);
+        if let Some(salary) = &mut self.salary {
+            salary.currency = salary
+                .currency
+                .as_deref()
+                .and_then(crate::salary::currency_code)
+                .map(str::to_owned);
+        }
+        self.salary = self.salary.filter(|s| s.min.is_some() || s.max.is_some());
         self.requirements = clean_block_opt(self.requirements.as_deref(), limits::LONG);
         self.perks.prizes = clean_block_opt(self.perks.prizes.as_deref(), limits::LONG);
         self.perks.benefits = clean_block_opt(self.perks.benefits.as_deref(), limits::LONG);
@@ -370,6 +390,21 @@ pub struct FeedItem {
     pub state: crate::InteractionState,
 }
 
+/// Cleans, deduplicates (ignoring case) and caps published places.
+pub fn normalize_places(places: Vec<String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(places.len().min(limits::MAX_TAGS));
+    for place in places {
+        let place = clean(&place, limits::SHORT);
+        if !place.is_empty() && !out.iter().any(|p| p.eq_ignore_ascii_case(&place)) {
+            out.push(place);
+        }
+        if out.len() == limits::MAX_TAGS {
+            break;
+        }
+    }
+    out
+}
+
 /// Lowercases, trims, deduplicates and caps tags.
 pub fn normalize_tags(tags: Vec<String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::with_capacity(tags.len().min(limits::MAX_TAGS));
@@ -407,6 +442,8 @@ mod tests {
         assert_eq!(o.cost, Cost::Unknown);
         assert_eq!(o.eligibility, Eligibility::Unknown);
         assert_eq!(o.perks.certificate, None);
+        assert_eq!(o.work_from, Vec::<String>::new());
+        assert_eq!(o.salary, None);
         assert_eq!(o.fingerprint.len(), 64);
     }
 
@@ -446,6 +483,40 @@ mod tests {
         assert_eq!(a.profile_url, None);
         assert_eq!(a.avatar_url, None);
         assert_eq!(a.display(), Some("Ana [1m"));
+    }
+
+    #[test]
+    fn places_and_salary_are_sanitized() {
+        let mut o = sample();
+        o.work_from = vec![
+            " LATAM ".into(),
+            "latam".into(),
+            "\u{1b}".into(),
+            "USA".into(),
+        ];
+        o.salary = Some(Salary {
+            min: Some(10),
+            currency: Some("usd".into()),
+            ..Salary::default()
+        });
+        let o = o.sanitized();
+        assert_eq!(o.work_from, ["LATAM", "USA"]);
+        assert_eq!(o.salary.unwrap().currency.as_deref(), Some("USD"));
+
+        let mut empty = sample();
+        empty.salary = Some(Salary::default());
+        assert_eq!(empty.sanitized().salary, None);
+    }
+
+    #[test]
+    fn snapshots_without_the_new_fields_still_load() {
+        let mut json = serde_json::to_value(sample()).unwrap();
+        let map = json.as_object_mut().unwrap();
+        map.remove("work_from");
+        map.remove("salary");
+        let o: Opportunity = serde_json::from_value(json).unwrap();
+        assert_eq!(o.work_from, Vec::<String>::new());
+        assert_eq!(o.salary, None);
     }
 
     #[test]

@@ -493,6 +493,13 @@ impl Config {
                 "profile.timezone {zone:?} is not a time zone name like America/Lima"
             )));
         }
+        for code in &self.discovery.countries {
+            if sentri_core::country::normalize_code(code).is_none() {
+                return Err(ConfigError::Invalid(format!(
+                    "discovery.countries: {code:?} is not an ISO 3166-1 alpha-2 code (e.g. MX, ES, US)"
+                )));
+            }
+        }
         for (key, value) in [("home_city", &p.home_city), ("region", &p.region)] {
             if value.as_deref().is_some_and(|v| v.chars().count() > 80) {
                 return Err(ConfigError::Invalid(format!(
@@ -668,6 +675,8 @@ mod tests {
             "[onboarding]\nstep = 9",
             "[onboarding]\nnope = true",
             "[discovery]\ntopics = [\"cooking\"]",
+            "[discovery]\ncountries = [\"Mexico\"]",
+            "[discovery]\nregions = [\"atlantis\"]",
         ];
         for text in bad {
             assert!(
@@ -675,6 +684,25 @@ mod tests {
                 "accepted: {text}"
             );
         }
+    }
+
+    #[test]
+    fn follows_countries_and_regions() {
+        let config = Config::parse(
+            "[discovery]\nregional = false\ncountries = [\"mx\", \"ES\"]\nregions = [\"europe\", \"north_america\"]",
+            Path::new("x"),
+        )
+        .unwrap();
+        let d = &config.discovery;
+        assert!(!d.regional && d.remote);
+        assert_eq!(d.countries, ["mx", "ES"]);
+        assert_eq!(
+            d.regions,
+            [
+                sentri_core::Region::Europe,
+                sentri_core::Region::NorthAmerica
+            ]
+        );
     }
 
     #[test]

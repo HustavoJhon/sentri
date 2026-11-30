@@ -17,6 +17,7 @@ pub mod kaggle;
 pub mod metadata;
 pub mod net;
 pub mod peruanos;
+pub mod remotive;
 pub mod rss;
 
 pub use connector::{Connector, Incremental, SourceError, SourceSpec};

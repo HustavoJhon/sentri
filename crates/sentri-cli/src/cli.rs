@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use sentri_core::{Category, FeedView, Flag, Modality, SortOrder, SourceKind};
+use sentri_core::{Category, FeedView, Flag, Modality, Region, SortOrder, SourceKind};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -205,6 +205,16 @@ pub struct FeedArgs {
     pub modality: Vec<Modality>,
     #[arg(long)]
     pub location: Option<String>,
+    /// In, or open to, this country (ISO code such as PE, MX; repeatable).
+    #[arg(long, value_parser = parse_country)]
+    pub country: Vec<String>,
+    /// In, or open to, this region: `latam`, `north_america`, `europe`, `asia`,
+    /// `africa`, `oceania` (repeatable).
+    #[arg(long, value_parser = parse_region)]
+    pub region: Vec<Region>,
+    /// Only remote opportunities (same as `--modality online`).
+    #[arg(long)]
+    pub remote: bool,
     /// Only free opportunities.
     #[arg(long, conflicts_with = "paid")]
     pub free: bool,
@@ -218,7 +228,8 @@ pub struct FeedArgs {
     /// Only opportunities covering travel or accommodation.
     #[arg(long)]
     pub travel: bool,
-    /// Only opportunities explicitly open to your country.
+    /// Only opportunities open to your country (stated by the source or read
+    /// from its published candidate locations).
     #[arg(long)]
     pub eligible: bool,
     /// Hide opportunities whose deadline passed.
@@ -329,6 +340,16 @@ fn parse_category(s: &str) -> Result<Category, String> {
 }
 
 fn parse_modality(s: &str) -> Result<Modality, String> {
+    s.parse().map_err(|e| format!("{e}"))
+}
+
+fn parse_country(s: &str) -> Result<String, String> {
+    sentri_core::country::normalize_code(s)
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{s:?} is not an ISO 3166-1 alpha-2 code (PE, MX, US…)"))
+}
+
+fn parse_region(s: &str) -> Result<Region, String> {
     s.parse().map_err(|e| format!("{e}"))
 }
 

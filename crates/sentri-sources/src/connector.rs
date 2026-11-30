@@ -20,6 +20,7 @@ use crate::http::Validators;
 use crate::ical::Calendar;
 use crate::kaggle::Kaggle;
 use crate::peruanos::Peruanos;
+use crate::remotive::Remotive;
 use crate::rss::Feed;
 
 /// Everything a connector needs, independent of the configuration format.
@@ -53,6 +54,12 @@ pub enum SourceError {
     Config(String),
     #[error("{0} is not supported as an automatic source (see docs/sources.md)")]
     Unsupported(SourceKind),
+    #[error(
+        "{0} has no authorized way to read listings automatically yet, so SENTRI does not \
+         collect from it (pending authorization, see docs/sources.md); add its links with \
+         `sentri add URL`"
+    )]
+    PendingAuthorization(SourceKind),
 }
 
 /// Result of an incremental fetch.
@@ -78,6 +85,7 @@ pub enum Connector {
     Hack0(Hack0),
     DevEvents(DevEvents),
     GetOnBoard(GetOnBoard),
+    Remotive(Remotive),
 }
 
 impl Connector {
@@ -99,9 +107,13 @@ impl Connector {
             SourceKind::Hack0 => Hack0::new(spec).map(Self::Hack0),
             SourceKind::DevEvents => DevEvents::new(spec).map(Self::DevEvents),
             SourceKind::GetOnBoard => GetOnBoard::new(spec).map(Self::GetOnBoard),
+            SourceKind::Remotive => Remotive::new(spec).map(Self::Remotive),
             // Calendar feeds (`.ics`, `webcal://`).
             SourceKind::ICal | SourceKind::Luma | SourceKind::Meetup => {
                 Calendar::new(spec).map(Self::Calendar)
+            }
+            pending if pending.pending_authorization() => {
+                Err(SourceError::PendingAuthorization(pending))
             }
             other => Err(SourceError::Unsupported(other)),
         }
@@ -120,6 +132,7 @@ impl Connector {
             Self::Hack0(c) => &c.spec,
             Self::DevEvents(c) => &c.spec,
             Self::GetOnBoard(c) => &c.spec,
+            Self::Remotive(c) => &c.spec,
         }
     }
 
@@ -203,6 +216,7 @@ impl Connector {
             Self::Hack0(c) => c.fetch(http, now).await?,
             Self::DevEvents(c) => c.fetch(http, now).await?,
             Self::GetOnBoard(c) => c.fetch(http, now).await?,
+            Self::Remotive(c) => c.fetch(http, now).await?,
         };
         Ok(self.finish_all(items))
     }
@@ -222,4 +236,62 @@ fn finish(mut o: Opportunity, spec: &SourceSpec) -> Opportunity {
         o.category = category;
     }
     o.sanitized()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(kind: SourceKind) -> SourceSpec {
+        SourceSpec {
+            name: kind.as_str().into(),
+            kind,
+            url: None,
+            query: Some("rust".into()),
+            target: None,
+            category: None,
+            tags: Vec::new(),
+            max_items: 10,
+            token: None,
+            content: ContentKind::Opportunity,
+            stance: None,
+        }
+    }
+
+    #[test]
+    fn platforms_without_authorized_access_never_get_a_connector() {
+        for kind in SourceKind::ALL
+            .into_iter()
+            .filter(|k| k.pending_authorization())
+        {
+            let error = Connector::from_spec(spec(kind)).unwrap_err();
+            assert!(
+                matches!(error, SourceError::PendingAuthorization(k) if k == kind),
+                "{kind:?}"
+            );
+            let message = error.to_string();
+            assert!(message.contains("pending authorization"), "{message}");
+            assert!(message.contains("sentri add URL"), "{message}");
+        }
+    }
+
+    #[test]
+    fn existing_connectors_still_build_from_their_defaults() {
+        for kind in [
+            SourceKind::GetOnBoard,
+            SourceKind::Remotive,
+            SourceKind::Peruanos,
+            SourceKind::HackerNews,
+        ] {
+            let spec = SourceSpec {
+                query: (kind == SourceKind::HackerNews).then(|| "rust".into()),
+                ..spec(kind)
+            };
+            assert!(Connector::from_spec(spec).is_ok(), "{kind:?}");
+        }
+        assert!(matches!(
+            Connector::from_spec(spec(SourceKind::Reddit)),
+            Err(SourceError::Unsupported(SourceKind::Reddit))
+        ));
+    }
 }

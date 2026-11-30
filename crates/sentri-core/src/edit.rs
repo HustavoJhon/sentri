@@ -450,6 +450,10 @@ pub fn merge_detected(base: &mut Opportunity, new: &Opportunity) {
     fill(&mut base.image_url, new.image_url.as_ref());
     fill(&mut base.location, new.location.as_ref());
     fill(&mut base.country, new.country.as_ref());
+    if base.work_from.is_empty() {
+        base.work_from.clone_from(&new.work_from);
+    }
+    fill(&mut base.salary, new.salary.as_ref());
     fill_text(&mut base.requirements, new.requirements.as_ref());
     fill(
         &mut base.dates.published_at,

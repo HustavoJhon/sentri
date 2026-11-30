@@ -75,13 +75,35 @@ pub fn draft_config(d: &crate::settings::SourceDraft) -> Result<SourceConfig, St
     })
 }
 
+/// Why a source must not be requested yet, for platforms that limit how
+/// often clients may ask (Remotive: about four times a day). Applies even to
+/// forced refreshes; the results already stored keep being shown. A failed
+/// request counts too, so errors cannot turn into a burst of retries.
+pub fn too_soon(
+    kind: SourceKind,
+    state: &sentri_storage::SourceState,
+    now: chrono::DateTime<Utc>,
+) -> Option<String> {
+    let minutes = kind.min_interval_minutes()?;
+    let last = state.last_success_at.max(state.last_error_at)?;
+    let next = last + chrono::Duration::minutes(minutes);
+    (now < next).then(|| {
+        format!(
+            "{} allows one request every {} h; showing stored results until {}",
+            kind.label(),
+            minutes / 60,
+            next.with_timezone(&chrono::Local).format("%H:%M")
+        )
+    })
+}
+
 impl Sentri {
     /// Fetches and parses a source without storing anything, to validate a
     /// URL and its format before saving it. Returns how many items it has.
     pub async fn test_source(&self, source: &SourceConfig) -> Result<usize, String> {
         let url = source.url.as_deref().unwrap_or_default().trim();
-        // Peruanos.dev, hack0.dev, dev.events and Get on Board have public
-        // defaults; a URL is optional.
+        // Peruanos.dev, hack0.dev, dev.events, Get on Board and Remotive have
+        // public defaults; a URL is optional.
         if !url.is_empty()
             || !matches!(
                 source.kind,
@@ -89,6 +111,7 @@ impl Sentri {
                     | SourceKind::Hack0
                     | SourceKind::DevEvents
                     | SourceKind::GetOnBoard
+                    | SourceKind::Remotive
             )
         {
             let normalized = url
@@ -165,6 +188,14 @@ impl Sentri {
             .source_state(&source.name)
             .await
             .unwrap_or_default();
+        if let Some(note) = too_soon(source.kind, &state, Utc::now()) {
+            tracing::info!(source = %source.name, %note, "skipped to respect the platform's request limit");
+            return CollectReport {
+                source: source.name.clone(),
+                result: Ok((0, 0)),
+                note: Some(note),
+            };
+        }
         if !forced && state.backing_off(Utc::now()) {
             let until = state
                 .next_attempt_at

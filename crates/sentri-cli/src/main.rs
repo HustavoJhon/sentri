@@ -447,8 +447,16 @@ fn feed_query(view: FeedView, f: &FeedArgs) -> FeedQuery {
         view,
         sources: f.source.clone(),
         categories: f.category.clone(),
-        modalities: f.modality.clone(),
+        modalities: if f.remote && !f.modality.contains(&sentri_core::Modality::Online) {
+            let mut m = f.modality.clone();
+            m.push(sentri_core::Modality::Online);
+            m
+        } else {
+            f.modality.clone()
+        },
         location: f.location.clone(),
+        countries: f.country.clone(),
+        regions: f.region.clone(),
         price: match (f.free, f.paid) {
             (true, _) => Some(PriceFilter::Free),
             (false, true) => Some(PriceFilter::Paid),

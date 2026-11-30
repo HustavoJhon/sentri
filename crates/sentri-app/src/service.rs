@@ -120,13 +120,16 @@ impl Sentri {
     pub async fn feed(&self, query: &FeedQuery) -> Result<Vec<Ranked>, AppError> {
         let now = Utc::now();
         let affinity = self.affinity().await?;
+        let config = self.config();
         let mut storage_query = query.clone();
         // Relevance is computed here, so storage must return every candidate.
         if query.sort == sentri_core::SortOrder::Relevance {
             storage_query.limit = None;
         }
+        if storage_query.home_country.is_none() {
+            storage_query.home_country = config.profile.home_code().map(str::to_owned);
+        }
         let items = self.store.list(&storage_query, now).await?;
-        let config = self.config();
         let profile = self.personal_profile(&config);
         Ok(rank(
             items,
