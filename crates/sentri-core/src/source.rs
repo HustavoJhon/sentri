@@ -58,10 +58,11 @@ pub enum SourceKind {
     DevEvents,
     #[serde(rename = "getonboard")]
     GetOnBoard,
+    Remotive,
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 29] = [
         Self::Manual,
         Self::Rss,
         Self::ICal,
@@ -90,6 +91,7 @@ impl SourceKind {
         Self::Hack0,
         Self::DevEvents,
         Self::GetOnBoard,
+        Self::Remotive,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -122,6 +124,7 @@ impl SourceKind {
             Self::Hack0 => "hack0",
             Self::DevEvents => "devevents",
             Self::GetOnBoard => "getonboard",
+            Self::Remotive => "remotive",
         }
     }
 
@@ -155,6 +158,7 @@ impl SourceKind {
             Self::Hack0 => "hack0.dev",
             Self::DevEvents => "dev.events",
             Self::GetOnBoard => "Get on Board",
+            Self::Remotive => "Remotive",
         }
     }
 
@@ -189,6 +193,7 @@ impl SourceKind {
             Self::Hack0 => "H0",
             Self::DevEvents => "DE",
             Self::GetOnBoard => "GB",
+            Self::Remotive => "RM",
         }
     }
 
@@ -244,6 +249,8 @@ impl SourceKind {
             Self::DevEvents
         } else if matches("getonbrd.com") {
             Self::GetOnBoard
+        } else if matches("remotive.com") {
+            Self::Remotive
         } else {
             return None;
         };
@@ -277,6 +284,18 @@ impl SourceKind {
                 | Self::Facebook
                 | Self::TikTok
         )
+    }
+}
+
+impl SourceKind {
+    /// Shortest time between two requests the platform asks for, in
+    /// minutes. Collection honors it even when a refresh is forced.
+    pub const fn min_interval_minutes(self) -> Option<i64> {
+        match self {
+            // "we advise max. 4 times a day" (Remotive API terms).
+            Self::Remotive => Some(6 * 60),
+            _ => None,
+        }
     }
 }
 
@@ -329,6 +348,10 @@ mod tests {
         assert_eq!(
             SourceKind::from_url_parts("blog.example", "/@ana/post"),
             None
+        );
+        assert_eq!(
+            SourceKind::from_host("remotive.com"),
+            Some(SourceKind::Remotive)
         );
         assert_eq!(SourceKind::from_host("notgithub.com"), None);
     }

@@ -20,6 +20,7 @@ use crate::http::Validators;
 use crate::ical::Calendar;
 use crate::kaggle::Kaggle;
 use crate::peruanos::Peruanos;
+use crate::remotive::Remotive;
 use crate::rss::Feed;
 
 /// Everything a connector needs, independent of the configuration format.
@@ -78,6 +79,7 @@ pub enum Connector {
     Hack0(Hack0),
     DevEvents(DevEvents),
     GetOnBoard(GetOnBoard),
+    Remotive(Remotive),
 }
 
 impl Connector {
@@ -99,6 +101,7 @@ impl Connector {
             SourceKind::Hack0 => Hack0::new(spec).map(Self::Hack0),
             SourceKind::DevEvents => DevEvents::new(spec).map(Self::DevEvents),
             SourceKind::GetOnBoard => GetOnBoard::new(spec).map(Self::GetOnBoard),
+            SourceKind::Remotive => Remotive::new(spec).map(Self::Remotive),
             // Calendar feeds (`.ics`, `webcal://`).
             SourceKind::ICal | SourceKind::Luma | SourceKind::Meetup => {
                 Calendar::new(spec).map(Self::Calendar)
@@ -120,6 +123,7 @@ impl Connector {
             Self::Hack0(c) => &c.spec,
             Self::DevEvents(c) => &c.spec,
             Self::GetOnBoard(c) => &c.spec,
+            Self::Remotive(c) => &c.spec,
         }
     }
 
@@ -203,6 +207,7 @@ impl Connector {
             Self::Hack0(c) => c.fetch(http, now).await?,
             Self::DevEvents(c) => c.fetch(http, now).await?,
             Self::GetOnBoard(c) => c.fetch(http, now).await?,
+            Self::Remotive(c) => c.fetch(http, now).await?,
         };
         Ok(self.finish_all(items))
     }

@@ -154,7 +154,7 @@ impl Theme {
             K::Reddit | K::Devpost | K::HackerNews | K::Eventbrite => self.p.orange,
             K::LinkedIn | K::MicrosoftLearn | K::Meetup | K::Facebook | K::Bluesky => self.p.blue,
             K::GitHub | K::X | K::Threads | K::TikTok | K::Web => self.p.fg4,
-            K::Luma | K::Kaggle | K::DevEvents => self.p.aqua,
+            K::Luma | K::Kaggle | K::DevEvents | K::Remotive => self.p.aqua,
             K::Gdg | K::GoogleNews | K::GetOnBoard => self.p.green,
             K::Rss | K::ICal | K::Hack0 => self.p.yellow,
             K::Manual | K::Instagram | K::Mastodon | K::Peruanos => self.p.purple,

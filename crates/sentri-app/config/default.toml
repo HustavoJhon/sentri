@@ -259,6 +259,19 @@ target = "machine-learning-ai"
 query = "PE"
 max_items = 20
 
+# Remotive: public remote-jobs API from anywhere (no key). Its terms ask to
+# link back to Remotive and name it as the source (SENTRI opens the Remotive
+# URL and shows the platform), not to forward the jobs to other job sites,
+# and to ask at most ~4 times a day: SENTRI waits 6 h between requests even
+# when you refresh by hand. The free feed is delayed 24 h and small (~16
+# jobs). Each job keeps the published candidate locations ("LATAM", "USA"),
+# so remote jobs restricted to another country rank lower. Optional:
+# `target` (category slug) and `query` (search terms). See docs/sources.md.
+[[sources]]
+name = "remotive"
+kind = "remotive"
+max_items = 50
+
 # Luma: copy "Add iCal Subscription" from any public Luma calendar page.
 [[sources]]
 name = "luma-example"
