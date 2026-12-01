@@ -22,12 +22,16 @@ de la TUI: puede cerrarse la interfaz y seguir recopilando.
 ## systemd (usuario)
 
 ```sh
-cargo install --path crates/sentri-cli
+./install.sh         # deja el binario en ~/.local/bin (ver docs/installation.md)
 install -Dm644 contrib/systemd/sentri.service ~/.config/systemd/user/sentri.service
 systemctl --user daemon-reload
 systemctl --user enable --now sentri.service
 journalctl --user -u sentri -f
 ```
+
+La unidad ejecuta `%h/.local/bin/sentri`. Si instalaste con `cargo install`,
+cambia `ExecStart` a `%h/.cargo/bin/sentri` (`sentri doctor` muestra la ruta
+del binario).
 
 Para que siga activo sin sesión iniciada (VPS): `loginctl enable-linger $USER`.
 
