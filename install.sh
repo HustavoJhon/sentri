@@ -282,8 +282,10 @@ cleanup() {
         rm -rf "$tmp_dir"
     fi
 }
+hold_pid=""
 on_signal() {
     trap - INT TERM HUP
+    [ -n "$hold_pid" ] && kill "$hold_pid" 2>/dev/null
     cleanup
     restore_terminal
     if [ -n "$installed_bin" ]; then
@@ -302,7 +304,9 @@ test_hold() {
     if [ "${SENTRI_INSTALL_TEST_HOLD:-}" = "$1" ]; then
         printf 'holding at %s\n' "$1" >&2
         sleep 30 &
-        wait $! 2>/dev/null
+        hold_pid=$!
+        wait $hold_pid 2>/dev/null
+        hold_pid=""
     fi
 }
 
