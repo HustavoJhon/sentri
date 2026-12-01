@@ -830,13 +830,24 @@ verify_path_in_new_shell() {
         note "Could not start $user_shell to check; open a new terminal and run: sentri --version"
         return 0
     fi
+    # An interactive shell tries to take over the terminal and would stop
+    # (SIGTTOU) behind `timeout`; run it in a new session with no terminal.
+    local detach=""
+    if command -v setsid >/dev/null 2>&1; then
+        detach="setsid -w"
+    elif [ -t 0 ] || [ -t 1 ] || [ -t 2 ] || [ -r /dev/tty ] 2>/dev/null; then
+        note "Open a new terminal and run: sentri --version"
+        return 0
+    fi
     local runner=""
     command -v timeout >/dev/null 2>&1 && runner="timeout 10"
+    # A marker keeps startup-file chatter apart from PATH.
     case "$user_shell" in
-        fish) out=$($runner "$shell_bin" -c 'string join : $PATH' </dev/null 2>/dev/null) ;;
-        *) out=$($runner "$shell_bin" -ic 'printf "%s" "$PATH"' </dev/null 2>/dev/null) ;;
+        fish) out=$($detach $runner "$shell_bin" -c 'printf "\n:%s:\n" (string join : $PATH)' \
+            </dev/null 2>/dev/null) ;;
+        *) out=$($detach $runner "$shell_bin" -ic 'printf "\n:%s:\n" "$PATH"' </dev/null 2>/dev/null) ;;
     esac
-    case ":$out:" in
+    case "$out" in
         *":$dir:"*) row ok "PATH" "a new $user_shell session finds $(tilde "$dir")" ;;
         *) note "Could not confirm it from a new $user_shell session; open a new terminal and run: sentri --version" ;;
     esac

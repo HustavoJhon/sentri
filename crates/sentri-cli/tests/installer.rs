@@ -44,6 +44,7 @@ const TOOLS: &[&str] = &[
     "env",
     "timeout",
     "stty",
+    "setsid",
 ];
 
 const LINUX_X64: &str = "x86_64-unknown-linux-gnu";
