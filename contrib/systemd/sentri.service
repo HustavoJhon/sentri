@@ -5,6 +5,10 @@
 #   systemctl --user enable --now sentri.service
 #   journalctl --user -u sentri -f
 #
+# ExecStart points where install.sh puts the binary (~/.local/bin). If you
+# used `cargo install`, change it to %h/.cargo/bin/sentri; `sentri doctor`
+# prints the path of the binary you run.
+#
 # Optional tokens (e.g. SENTRI_GITHUB_TOKEN=...) go in ~/.config/sentri/env
 # with permissions 0600; they are never stored in config.toml.
 
@@ -15,7 +19,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=%h/.cargo/bin/sentri daemon
+ExecStart=%h/.local/bin/sentri daemon
 EnvironmentFile=-%h/.config/sentri/env
 Environment=SENTRI_LOG=info
 Restart=on-failure

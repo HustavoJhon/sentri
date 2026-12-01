@@ -31,3 +31,13 @@ pub fn default_database() -> PathBuf {
         |d| d.data_dir().join("sentri.db"),
     )
 }
+
+/// `~/.local/share/sentri`: database, logs and the install record.
+pub fn data_dir() -> PathBuf {
+    dirs().map_or_else(|| PathBuf::from("."), |d| d.data_dir().to_path_buf())
+}
+
+/// Written by `install.sh`: how and where SENTRI was installed.
+pub fn install_receipt() -> PathBuf {
+    data_dir().join("install.receipt")
+}

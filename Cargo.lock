@@ -3075,6 +3075,8 @@ dependencies = [
  "sentri-app",
  "sentri-core",
  "sentri-tui",
+ "sha2 0.11.1",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

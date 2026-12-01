@@ -109,19 +109,31 @@ personal para decidir **qué oportunidad merece tu tiempo**.
 
 ## Instalación
 
-### Requisitos
-
-- **Rust stable 1.89+** (edición 2024).
-- **Linux** (desarrollado y probado en un escritorio Linux; también funciona por SSH).
-- Nada más: SQLite se compila dentro del binario (`sqlx` con `sqlite-bundled`).
-
-### Desde el código
-
 ```sh
-git clone https://github.com/HustavoJhon/sentri.git
-cd sentri
-cargo install --path crates/sentri-cli
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
+
+O desde un clon: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`.
+
+El instalador trabaja solo para tu usuario (sin `sudo`) y avanza en seis
+etapas visibles: comprobación del sistema, instalación, PATH, verificación y
+primer inicio. Deja `sentri` en `~/.local/bin`. Si ese directorio aún no está
+en tu PATH, lo añade para **bash, zsh o fish**: guarda una copia del archivo y
+nunca repite la misma línea. Te avisa cuando hace falta abrir una terminal
+nueva y nunca toca una configuración ni una base de datos existentes.
+
+| | |
+|---|---|
+| **Binarios publicados** | Linux x86_64/aarch64 (glibc) y macOS, verificados con `SHA256SUMS`; no hace falta Rust. *Aún no hay ninguna versión publicada*, así que por ahora el instalador compila desde el código. |
+| **Desde el código** | Requiere Rust 1.89+ y un compilador de C (SQLite va dentro del binario). El instalador ejecuta `cargo build --release --locked`. Con Cargo directamente: `cargo install --locked --path crates/sentri-cli`. Usa siempre `--locked`. |
+| **Diagnóstico** | `sentri doctor`: binario, PATH, otras copias, configuración, datos y cómo actualizar o desinstalar. |
+| **Actualizar** | `./install.sh --update` (mismo método y directorio que la última vez). |
+| **Desinstalar** | `./install.sh --uninstall`: conserva configuración, base de datos y caché salvo que añadas `--purge`. |
+| **Sin animación** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; en CI o tuberías no hay animación. |
+
+Todo lo demás, incluidos los sistemas compatibles, la instalación sin
+conexión, los códigos de salida y la solución de problemas, está en
+[docs/installation.md](docs/installation.md).
 
 También puedes ejecutarlo sin instalar:
 
@@ -214,6 +226,7 @@ sentri backup ~/backups/sentri.db
 | `sentri terminal` | Muestra la terminal detectada, el protocolo gráfico, cómo se dibujan las imágenes y por qué. |
 | `sentri onboarding` | Vuelve a abrir el asistente en el próximo arranque de la TUI (conserva tus respuestas). |
 | `sentri config init/path/check` | Gestiona y valida la configuración. |
+| `sentri doctor` | Revisa la instalación: binario, PATH, otras copias, configuración y datos; indica cómo actualizar o desinstalar. |
 | `sentri backup FILE` | Copia consistente de la base de datos. |
 
 </details>
@@ -445,6 +458,7 @@ técnica vive en [`docs/`](docs/) y por ahora está escrita en español:
 
 | Documento | Contenido |
 |---|---|
+| [Instalación](docs/installation.md) | Instalador, PATH, actualización, desinstalación y problemas |
 | [Arquitectura](docs/architecture.md) | Capas, crates y flujo de datos |
 | [Configuración](docs/configuration.md) | Perfil, intereses, scoring, fuentes, dashboard, cards e imágenes |
 | [Fuentes](docs/sources.md) | Viabilidad, políticas y orden de implementación |

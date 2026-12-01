@@ -1,6 +1,7 @@
 //! `sentri` binary entry point.
 
 mod cli;
+mod doctor;
 mod output;
 
 use std::path::PathBuf;
@@ -26,6 +27,15 @@ async fn main() -> Result<()> {
         Some(Command::Terminal) => {
             init_logging(LogTarget::Stderr);
             terminal(&Config::load(&config_path)?);
+            Ok(())
+        }
+        Some(Command::Doctor) => {
+            init_logging(LogTarget::Stderr);
+            let (text, problems) = doctor::report(&doctor::Facts::gather(&config_path));
+            print!("{text}");
+            if problems > 0 {
+                std::process::exit(1);
+            }
             Ok(())
         }
         Some(Command::Onboarding) => {
@@ -215,7 +225,7 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
                 .await?;
         }
         Command::Backup { target } => backup(app, target).await?,
-        Command::Config(_) | Command::Terminal | Command::Onboarding => {
+        Command::Config(_) | Command::Terminal | Command::Onboarding | Command::Doctor => {
             unreachable!("handled before opening the database")
         }
     }

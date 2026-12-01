@@ -104,21 +104,32 @@ deciding **which opportunity deserves your time**.
 
 ## Installation
 
-### Requirements
-
-- **Rust stable 1.89+** (edition 2024).
-- **Linux** (developed and tested on a Linux desktop; also works over SSH).
-- Nothing else: SQLite is compiled into the binary (`sqlx` with `sqlite-bundled`).
-
-### From source
-
 ```sh
-git clone https://github.com/HustavoJhon/sentri.git
-cd sentri
-cargo install --path crates/sentri-cli
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
 
-You can also run it without installing:
+Or from a clone: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`.
+
+The installer works for your user only (no `sudo`) and walks through six
+visible steps: system check, install, PATH, verification and first launch.
+It puts `sentri` in `~/.local/bin`. If that directory is not on your PATH yet,
+it adds it for **bash, zsh or fish**, keeping a backup of the file and never
+adding the same line twice. It tells you when a new terminal is needed, and
+it never touches an existing configuration or database.
+
+| | |
+|---|---|
+| **Published builds** | Linux x86_64/aarch64 (glibc) and macOS, verified against `SHA256SUMS`; no Rust needed. *No version has been published yet*, so for now the installer builds from source. |
+| **From source** | Needs Rust 1.89+ and a C compiler (SQLite is compiled in). The installer runs `cargo build --release --locked`. With Cargo directly: `cargo install --locked --path crates/sentri-cli`. Always pass `--locked`. |
+| **Check** | `sentri doctor`: binary, PATH, other copies, configuration, data, and how to update or remove it. |
+| **Update** | `./install.sh --update` (same method and directory as last time). |
+| **Uninstall** | `./install.sh --uninstall`: keeps configuration, database and cache unless you add `--purge`. |
+| **Quiet installs** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; there is no animation in CI or pipes. |
+
+Everything else, including supported systems, offline installs, exit codes
+and troubleshooting, is in [docs/installation.md](docs/installation.md).
+
+To run without installing:
 
 ```sh
 cargo run -p sentri-cli --          # opens the TUI
@@ -207,6 +218,7 @@ sentri backup ~/backups/sentri.db
 | `sentri terminal` | Shows the detected terminal, graphics protocol, image renderer and why. |
 | `sentri onboarding` | Opens the setup wizard again the next time the TUI starts (answers are kept). |
 | `sentri config init/path/check` | Manages and validates the configuration. |
+| `sentri doctor` | Checks the installation: binary, PATH, other copies, configuration and data; prints how to update or uninstall. |
 | `sentri backup FILE` | Consistent copy of the database. |
 
 </details>
@@ -432,6 +444,7 @@ documentation lives in [`docs/`](docs/) and is currently written in Spanish:
 
 | Document | Content |
 |---|---|
+| [Installation](docs/installation.md) | Installer, PATH, update, removal and troubleshooting |
 | [Architecture](docs/architecture.md) | Layers, crates and data flow |
 | [Configuration](docs/configuration.md) | Profile, interests, scoring, sources, dashboard, cards and images |
 | [Sources](docs/sources.md) | Feasibility, policies and implementation order |
