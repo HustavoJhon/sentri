@@ -60,6 +60,9 @@ pub enum Command {
     /// Explain how this terminal draws images: emulator, tmux, detected
     /// graphics protocol, active renderer and why.
     Terminal,
+    /// Check this installation: binary, PATH, configuration, data, and how
+    /// to update or uninstall SENTRI the way it was installed.
+    Doctor,
     /// Open the setup wizard again the next time the interface starts.
     /// Saved answers are kept and prefilled.
     Onboarding,
