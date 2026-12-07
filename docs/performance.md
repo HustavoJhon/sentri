@@ -1,43 +1,55 @@
-# Performance
+# Rendimiento
 
-How SENTRI spends time and memory, how to measure it, and what changed.
-Every number here was measured; where something could not be measured
-reliably, this document says so.
+Cómo gasta SENTRI tiempo y memoria, cómo medirlo y qué se cambió. Todas las
+cifras de este documento se midieron; cuando algo no se pudo medir con
+fiabilidad, se dice.
 
-## Architecture that matters for performance
+## Arquitectura relevante para el rendimiento
 
-- **Startup** (`sentri` with no command): parse arguments, read
-  `config.toml`, open SQLite (WAL, 4 connections) and apply pending
-  migrations, enter the alternate screen, ask the terminal about graphics
-  (`graphics::Graphics::detect`), then draw. Feed and dashboard data load
-  in background tasks after the first frame; nothing touches the network
-  before the interface is on screen.
-- **Event loop** (`sentri-tui/src/runtime.rs`): a dedicated thread reads
-  terminal events; effects run as tokio tasks and report back through a
-  channel. The loop draws only after an input, a message or a timer, and
-  the timer exists only while the startup animation (or the onboarding
-  Welcome page) animates. An idle interface does not wake up.
-- **Feed** (`Sentri::feed`): SQLite returns candidates, Rust scores them
-  (`sentri_core::scoring`) and keeps the best 500. Relevance is computed in
-  Rust, so a relevance-ordered view reads every candidate row.
-- **Dashboard overview** (`runtime::overview`): stats, 30-day insights,
-  latest news, last runs, source health and a counter for each section.
-- **Collection** runs in the background, four sources at a time, with
-  ETag/Last-Modified validators and per-source backoff stored in SQLite.
+- **Arranque** (`sentri` sin subcomando): lee argumentos y `config.toml`,
+  abre SQLite (WAL, 4 conexiones) y aplica migraciones pendientes, entra en
+  la pantalla alternativa, pregunta al terminal por gráficos
+  (`graphics::Graphics::detect`) y dibuja. El feed y el panel se cargan en
+  tareas de fondo después del primer frame; nada toca la red antes de que
+  la interfaz esté en pantalla.
+- **Bucle de eventos** (`sentri-tui/src/runtime.rs`): un hilo dedicado lee
+  eventos del terminal; los efectos corren como tareas tokio y responden por
+  un canal. Solo se dibuja tras una entrada, un mensaje o un temporizador, y
+  el temporizador solo existe mientras anima la intro (o la página de
+  bienvenida del onboarding). Una interfaz inactiva no se despierta.
+- **Cargas coalescidas**: hay como mucho una carga de feed y una de panel en
+  curso. Las peticiones que llegan mientras tanto se reducen a una sola
+  repetición al terminar, y un resultado del feed que llega obsoleto se
+  descarta. Cambiar de sección, filtrar, ordenar o buscar recarga solo el
+  feed (`Effect::LoadFeed`); el panel se recarga cuando cambian los datos.
+- **Feed** (`Sentri::feed`): SQLite devuelve los candidatos en streaming y
+  Rust los puntúa al leerlos (`sentri_core::scoring::Prepared`), guardando
+  solo los 500 mejores en un montículo (`ranking::Ranker`). La relevancia se
+  calcula en Rust, así que una vista ordenada por relevancia lee todas las
+  filas candidatas, pero ya no las retiene en memoria.
+- **Puntuación**: lo que es fijo por consulta (palabras clave en minúsculas,
+  términos de ubicación, país y región del usuario) se prepara una vez; las
+  palabras clave se buscan en una sola pasada (Aho-Corasick) y el análisis
+  de lugares se memoiza (hasta 4 096 entradas).
+- **Panel** (`runtime::overview`): estadísticas, insights de 30 días,
+  últimas noticias, últimas ejecuciones, salud de fuentes y un contador por
+  sección. Los 19 contadores salen de una sola consulta `SUM(CASE …)`.
+- **Recolección**: en segundo plano, cuatro fuentes a la vez, con
+  validadores ETag/Last-Modified y back-off por fuente guardados en SQLite.
 
-## Tools
+## Herramientas
 
-None of these are SENTRI dependencies.
+Ninguna es dependencia de SENTRI.
 
-| Tool | Use |
-|------|-----|
-| `scripts/bench/bench.py` | CLI timings (hyperfine-style) and TUI timings in a pseudo-terminal: first frame, load times, idle CPU and redraws, key latency, memory. Python standard library only. |
-| `cargo run --release -p sentri-storage --example perf_seed -- <db> <n>` | Synthetic database with `n` items through the real insertion path; prints insert throughput. |
-| `cargo run --release -p sentri-app --example perf_rank -- <config>` | Times loading and ranking every item, and parts of the scorer. |
-| `SENTRI_LOG=sentri::perf=debug` | In the TUI log (`sentri.log` next to the database): first frame, feed and overview load times. `=trace` adds the cost of every frame. |
-| `perf`, `samply`, `heaptrack`, `hyperfine` | Recommended when available; they were not installed on the machine used for the numbers below (`perf_event_paranoid = 2`, no root), so phase timers and the harness were used instead. |
+| Herramienta | Uso |
+|-------------|-----|
+| `scripts/bench/bench.py` | Tiempos de CLI (al estilo hyperfine) y de la TUI en un pseudo-terminal: primer frame, cargas, CPU y redibujados en reposo, latencia de teclas, memoria. Solo biblioteca estándar de Python. |
+| `cargo run --release -p sentri-storage --example perf_seed -- <db> <n>` | Base sintética con `n` ítems por el camino real de inserción; muestra el rendimiento de inserción. |
+| `cargo run --release -p sentri-app --example perf_rank -- <config>` | Mide la carga y la puntuación de todos los ítems y partes del scorer. |
+| `SENTRI_LOG=sentri::perf=debug` | En el log de la TUI (`sentri.log` junto a la base): primer frame, tiempos de carga del feed y del panel. Con `=trace`, además el coste de cada frame. |
+| `perf`, `samply`, `heaptrack`, `hyperfine` | Recomendados si están disponibles; no lo estaban en la máquina de las cifras de abajo (`perf_event_paranoid = 2`, sin root), así que se usaron temporizadores por fase y el arnés. |
 
-### Running the benchmarks
+### Ejecutar los benchmarks
 
 ```sh
 cargo build --release -p sentri-cli
@@ -49,93 +61,211 @@ scripts/bench/bench.py --bin target/release/sentri \
   --json results.json
 ```
 
-The harness copies each database into a temporary `HOME`, writes a
-configuration with collection, GitHub and the startup animation off (so
-runs need no network and measure SENTRI, not the splash), and answers the
-terminal's graphics queries like kitty does. Each CLI command runs twice to
-warm up and then `--runs` times.
+El arnés copia cada base (con sus ficheros `-wal`/`-shm`) a un `HOME`
+temporal, escribe una configuración con la recolección, GitHub y la
+animación de inicio desactivadas (sin red, y midiendo SENTRI y no la intro)
+y responde a las consultas gráficas del terminal como lo haría kitty. Cada
+comando CLI se ejecuta dos veces para calentar y luego `--runs` veces.
+`--no-tui` mide solo la CLI.
 
-**Cold start** could not be measured: dropping the page cache needs root.
-All startup figures are warm (files in the page cache).
+Para comparar dos versiones, compila cada una, pásale a cada binario **su
+propia copia** de la base (ver «Compatibilidad» más abajo) y alterna las
+ejecuciones; las diferencias de menos de ~10 % en una sola ejecución suelen
+ser ruido.
 
-## Baseline (before optimizing)
+**El arranque en frío no se pudo medir**: vaciar la caché de páginas
+requiere root. Todas las cifras de arranque son en caliente.
 
-Machine: 12 logical CPUs, Linux 7.3, release build (`lto = "thin"`,
-`strip = true`). Synthetic data is ~75 % news, ~25 % opportunities, 3 %
-with an interaction. "Real" is a copy of a real installation (695 items).
+## Línea base (antes de optimizar)
 
-### CLI (mean of 8 warm runs, ms)
+Máquina: 12 CPU lógicas, Linux 7.3, build release (`lto = "thin"`,
+`strip = true`). Los datos sintéticos son ~75 % noticias, ~25 %
+oportunidades y 3 % con alguna interacción. «Real» es una copia de una
+instalación real (695 ítems, con imágenes).
 
-| Items | `status` | `feed` | `news` | `search rust` |
+### Dónde se iba el tiempo (50 000 ítems)
+
+Temporizadores por fase en `store.list` y `Sentri::feed`, y el ejemplo
+`perf_rank`:
+
+| Fase | Vista `news` | `feed` (Descubrir) |
+|------|-------------:|-------------------:|
+| Lectura SQLite | 508 ms (37 000 filas) | 153 ms (12 000 filas) |
+| Fila → `FeedItem` | 132 ms | 55 ms |
+| Afinidad aprendida (lee completo cada ítem con interacción) | 66 ms | 66 ms |
+| Puntuación + orden | 578 ms | 483 ms |
+
+Puntuar 49 000 ítems tardaba 1,16 s con el perfil configurado y 0,40 s con
+uno vacío. Dentro, `geo::located` (comparar nombres de lugar contra todos
+los países) costaba 271 ms, los términos de ubicación del perfil se
+reconstruían por ítem (65 ms por pasada, hasta dos pasadas por ítem) y cada
+palabra clave se pasaba a minúsculas otra vez para cada ítem.
+
+### Problemas encontrados
+
+1. **Los contadores de sección leían tablas completas.** El panel contaba
+   cada una de las 19 secciones cargando todas las filas y llamando a
+   `len()`. A 50 000 ítems era la mayor parte de los 1,9 s del panel y del
+   pico de memoria.
+2. **El panel se recargaba en cada cambio de vista.** `Effect::Load`
+   cargaba siempre también el panel, aunque cambiar de vista, filtrar o
+   buscar no cambia ninguno de sus números.
+3. **Cargas solapadas.** Cambiar rápido de vista lanzaba una carga completa
+   por tecla, todas a la vez (el pico de memoria), y los resultados podían
+   llegar desordenados.
+4. **La puntuación repetía por ítem lo que es fijo por consulta**: palabras
+   clave en minúsculas, términos de ubicación, ciudad y país del usuario,
+   análisis de lugares.
+5. **La afinidad aprendida cargaba filas completas** de cada ítem con
+   interacción en cada carga del feed.
+6. **La sonda gráfica costaba ~150 ms antes del primer frame** aunque el
+   terminal respondiera al instante: una espera de 100 ms y vaciar stdin,
+   ambas necesarias solo tras una sonda sin respuesta.
+7. **La deduplicación de eventos recorría la tabla**: `starts_at` no tenía
+   índice, así que cada inserción de una oportunidad con fecha leía todas
+   las filas. Lo mismo con `(source_name, external_id)` en los avistamientos.
+8. **La salud de fuentes era N+1 consultas** (una por fuente).
+9. **Todo el feed vivía en memoria**: `store.list` materializaba todas las
+   filas candidatas (37 000 en Noticias) antes de puntuar y ordenar.
+
+La animación de inicio es otra cosa: `startup_style = "cinematic"` mantiene
+la intro al menos 7 s (`brief`: 1,5 s) por diseño, y cualquier tecla la
+salta. Es una decisión de producto, no un coste, y no se tocó.
+
+## Optimizaciones realizadas
+
+Cada una se midió antes de quedarse; las que no mejoraban se revirtieron
+(ver «Descartadas»).
+
+| # | Cambio | Problema | Commit |
+|---|--------|----------|--------|
+| 1 | Contadores con SQL (`count_matching`) | 1 | `d08d28d` |
+| 2 | Puntuación preparada por consulta + búsqueda de palabras clave en una pasada (Aho-Corasick) + caché de lugares | 4 | `660652a` |
+| 3 | Cambiar de vista recarga solo el feed; cargas coalescidas, sin resultados obsoletos | 2, 3 | `8c44a6d` |
+| 4 | Vaciado de la sonda gráfica solo si no hubo respuesta | 6 | `e1b727a` |
+| 5 | Índices parciales para deduplicar (`0006_dedup_indexes.sql`) | 7 | `39458eb` |
+| 6 | Afinidad desde una consulta estrecha (`affinity_signals`) | 5 | `2ff03f8`, `e9f99f3` |
+| 7 | Todos los contadores en una sola consulta `SUM(CASE …)` | 1 | `9a80b30` |
+| 8 | Índice para el orden de Noticias (`0007_news_order_index.sql`) | — | `4d4d210` |
+| 9 | Lectura en streaming y ranking top-K al leer | 9 | `7ed2248`, `b77a64e` |
+| 10 | Salud de todas las fuentes en una consulta | 8 | `6adb98e` |
+| 11 | Quitar dependencias de workspace sin uso (`async-trait`, `tui-input`) | — | `e62aed5` |
+| 12 | `lto = "fat"` + `codegen-units = 1` en release | tamaño | `c6354e3` |
+
+El orden del ranking no cambió: la salida completa de la CLI (todas las
+vistas, filtros, límites, orden por fecha y `--min-score`) es idéntica entre
+la versión anterior y la nueva en la base real y en la de 10 000 ítems, y un
+test comprueba que el top-K conserva el orden de un ordenamiento estable
+ante empates.
+
+### Descartadas (medidas, sin mejora)
+
+- **Omitir escrituras al volver a ver un ítem conocido** durante la
+  recolección (no reescribir el snapshot ni la fila si nada cambia): 10 000
+  re-inserciones tardaron lo mismo (3,5–3,9 s frente a 3,7–4,1 s).
+- **Semáforo para decodificar imágenes**: sin efecto medible en memoria ni
+  latencia.
+- **Menos workers de tokio** (`TOKIO_WORKER_THREADS` 2 o 4 frente a 12): solo
+  ahorra hilos ociosos, sin mejora clara de tiempos ni de memoria.
+- **Cargar el feed de la TUI en un hilo bloqueante** (como la CLI): misma
+  mediana (765 frente a 775 ms en Noticias a 50 000 ítems).
+- **ring en lugar de aws-lc-rs para TLS**: aws-lc ocupa ~1,9 MB de 23 MB
+  (sin strip). Cambiar el proveedor criptográfico afecta a la seguridad de
+  todas las conexiones por un ahorro pequeño; no se hizo.
+
+## Resultados: antes y después
+
+Misma máquina, mismos datos, mismo arnés. «Antes» es `4085f82` (el código
+de `092b71f` más las trazas de rendimiento, `lto = "thin"`); «después»,
+`c6354e3`.
+
+### CLI (media de 8 ejecuciones en caliente, ms)
+
+| Ítems | `status` | `feed` | `news` | `search rust` |
 |------:|---------:|-------:|-------:|--------------:|
-| 100 | 8.3 | 9.9 | 11.0 | 9.7 |
-| 1 000 | 8.2 | 25.5 | 38.0 | 21.2 |
-| 10 000 | 8.8 | 164 | 288 | 131 |
-| 50 000 | 11.4 | 758 | 1 348 | 601 |
-| real (695) | 8.4 | 26.3 | 39.6 | 15.2 |
+| 100 | 8,3 → 8,7 | 9,9 → 9,3 | 11,0 → 11,4 | 9,7 → 10,1 |
+| 1 000 | 8,2 → 9,0 | 25,5 → **16,5** | 38,0 → **27,8** | 21,2 → **14,5** |
+| 10 000 | 8,8 → 10,2 | 164 → **63** | 288 → **146** | 131 → **65** |
+| 50 000 | 11,4 → 14,5 | 758 → **235** | 1 348 → **592** | 601 → **307** |
+| real (695) | 8,4 → 9,5 | 26,3 → **14,7** | 39,6 → **23,3** | 15,2 → 13,6 |
+
+Las diferencias en `status` y a 100 ítems son ruido: con 30 ejecuciones y
+medianas, `status` a 50 000 ítems da 12,7 ms antes y 12,9 ms después.
 
 ### TUI
 
-| Items | First frame | Feed query | Overview query | Ready¹ | RSS start → end² | Peak RSS | CPU, 7 view switches |
-|------:|------------:|-----------:|---------------:|-------:|-----------------:|---------:|---------------------:|
-| 100 | 162 ms | 5 ms | 12 ms | 180 ms | 20 → 24 MiB | 24 MiB | 0.14 s |
-| 1 000 | 163 ms | 26 ms | 50 ms | 240 ms | 26 → 36 MiB | 39 MiB | 0.61 s |
-| 10 000 | 164 ms | 195 ms | 420 ms | 782 ms | 80 → 183 MiB | 204 MiB | 4.85 s |
-| 50 000 | 164 ms | 815 ms | 1 919 ms | 2 899 ms | 383 → 882 MiB | 963 MiB | 13.4 s |
-| real (695) | 162 ms | 19 ms | 38 ms | 220 ms | 35 → 135 MiB³ | 159 MiB | 0.81 s |
+| Ítems | Primer frame | Lista¹ | Panel | Cambio de vista² | Búsqueda | RSS pico | CPU, 7 cambios de vista |
+|------:|-------------:|-------:|------:|-----------------:|---------:|---------:|------------------------:|
+| 100 | 162 → **13** ms | 180 → **17** ms | 12 → 4 ms | 2 → 1 ms | 2 → 2 ms | 24 → **18** MiB | 0,14 → 0,06 s |
+| 1 000 | 163 → **13** ms | 240 → **23** ms | 50 → 11 ms | 8 → 4 ms | 17 → 7 ms | 39 → **22** MiB | 0,61 → 0,13 s |
+| 10 000 | 164 → **12** ms | 782 → **97** ms | 420 → 68 ms | 85 → 33 ms | 181 → 77 ms | 204 → **29** MiB | 4,85 → 0,80 s |
+| 50 000 | 164 → **16** ms | 2 899 → **496** ms | 1 919 → 349 ms | 759 → 294 ms | 1 945 → 577 ms | 963 → **44** MiB | 13,4 → 4,8 s |
+| real (695) | 162 → **12** ms | 220 → **24** ms | 38 → 11 ms | 19 → 5 ms | 8 → 6 ms | 159 → 147 MiB³ | 0,81 → 0,45 s |
 
-¹ First frame drawn after both the feed and the overview arrived.
-² After navigation, view switches and a search.
-³ The real data has images and avatars, fetched while navigating.
+¹ Primer frame dibujado con el feed y el panel ya cargados.
+² Mediana del tiempo de carga del feed al cambiar de sección.
+³ Los datos reales tienen imágenes y avatares; ver «Limitaciones».
 
-At every size: **idle CPU 0 %, no redraws while idle**, navigation key
-latency 1.4–3.2 ms (median), frame cost 1.2–3.3 ms (median). With images
-(real data) frames reached 15 ms (p95) and 36 ms (max).
+Sin cambios, en todos los tamaños: **CPU en reposo 0 %, ningún redibujado
+ni escritura a disco en reposo**, latencia de navegación 1,3–3,5 ms
+(mediana) y coste por frame 1,3–3,4 ms (mediana).
 
-Inserting through the normal path took 193 µs per item into an empty
-database and 1 577 µs per item at 50 000 items.
+### Otros
 
-### Where the time goes (50 000 items)
+| Métrica | Antes | Después |
+|---------|------:|--------:|
+| Puntuar 49 000 ítems (`perf_rank`, perfil configurado) | 1,16 s | 0,21 s |
+| Insertar 10 000 ítems (`perf_seed`, base vacía) | 6,0 s | 3,3 s |
+| Insertar 50 000 ítems (`perf_seed`, base vacía) | 78,8 s | 31,2 s |
+| Binario release (x86_64 Linux, con strip) | 22,3 MB | 18,2 MB |
+| Build release limpio | 111 s | 168 s |
 
-Phase timers in `store.list` and `Sentri::feed`, and the `perf_rank`
-example:
+## Limitaciones conocidas
 
-| Phase | `news` view | `feed` (Discover) |
-|-------|------------:|------------------:|
-| SQLite fetch | 508 ms (37 000 rows) | 153 ms (12 000 rows) |
-| Row → `FeedItem` | 132 ms | 55 ms |
-| Learned affinity (reads every interacted item in full) | 66 ms | 66 ms |
-| Scoring + sort | 578 ms | 483 ms |
+- **Noticias ordenada por relevancia lee todas las candidatas.** A 50 000
+  ítems son ~37 000 filas: ~0,6 s en la CLI y 0,6–0,8 s (con picos de
+  1,5 s) al entrar a Noticias en la TUI. La memoria ya no crece con ello,
+  pero el tiempo sí escala con el número de filas. Bajarlo de verdad exige
+  precalcular la relevancia en SQLite o limitar las candidatas por fecha,
+  lo que cambia qué se muestra; no se hizo.
+- **Pico de memoria al decodificar imágenes.** Con imágenes reales, el RSS
+  sube a ~110–150 MiB y puede tocar ~250–275 MiB al decodificar una imagen
+  grande (buffer decodificado más el intermedio `f32` del escalado Lanczos;
+  el decodificador admite hasta 192 MiB). La caché ya está acotada (16
+  imágenes en memoria, 24 en la caché gráfica). Reducirlo requiere
+  preescalar o cambiar el algoritmo de escalado, lo que afecta a la calidad
+  de imagen; no se hizo.
+- **El frame con imágenes** puede costar 25 ms (p95) o 40 ms (máx.) mientras
+  se codifica una imagen para el terminal; sin imágenes, el p95 está por
+  debajo de 5 ms.
+- **Compatibilidad hacia atrás de la base.** Las migraciones 0006 y 0007
+  solo crean índices (`CREATE INDEX IF NOT EXISTS`, sin tocar datos), pero
+  una vez aplicadas, un binario anterior se niega a abrir la base («migration
+  6 was previously applied but is missing»). Es la misma propiedad que
+  tenían las migraciones anteriores: actualizar es seguro; volver a una
+  versión anterior requiere la copia de seguridad previa.
+- **La intro cinemática** dura al menos 7 s por diseño (ver arriba).
+- **Arranque en frío** sin medir (requiere root).
 
-Scoring 49 000 items took 1.16 s with the configured profile and 0.40 s
-with an empty one. Inside it, `geo::located` (parsing place names against
-every country name) cost 271 ms, and the profile's location terms were
-rebuilt for every item (65 ms per pass, up to two passes per item); every
-interest keyword was lowercased again for every item.
+## Detectar regresiones
 
-### Problems found
-
-1. **Section counters read whole tables.** The overview counts each of
-   19 sections by loading every matching row in full and taking `len()`.
-   At 50 000 items that is most of the 1.9 s overview and of the memory
-   peak.
-2. **The overview reloads on every view switch.** `Effect::Load` always
-   loads the overview too, although switching views, filtering or
-   searching changes none of its numbers.
-3. **Overlapping loads.** Fast view switches start one full load per key,
-   all running at once (the memory peak), and results may arrive out of
-   order.
-4. **Scoring repeats per item what is fixed per query**: lowercased
-   keywords, location terms, home city and country, place parsing.
-5. **Learned affinity loads full rows** of every interacted item on every
-   feed load.
-6. **The graphics probe costs ~150 ms before the first frame** even when
-   the terminal answered at once: a 100 ms sleep plus draining stdin, both
-   only needed after a probe that timed out.
-7. **Event deduplication scans the table**: `starts_at` has no index, so
-   each insert of a dated opportunity reads every row.
-8. **Source health is N+1 queries** (one per source).
-
-The startup animation is a separate matter: `startup_style = "cinematic"`
-keeps the splash for at least 7 s (`brief`: 1.5 s) by design; any key
-skips it. It is a product choice, not a cost, and it is left as is.
+1. **Antes de fusionar cambios que toquen almacenamiento, ranking o la
+   TUI**, genera las bases sintéticas y ejecuta `scripts/bench/bench.py`
+   contra la versión anterior y la nueva (cada una con su copia de la base).
+   Referencias en esta máquina, a 50 000 ítems: `feed` ~235 ms, `news`
+   ~590 ms, TUI lista en ~0,5 s, RSS pico ~44 MiB. Un RSS pico que crece con
+   el número de ítems indica que algo vuelve a materializar el feed.
+2. **Ranking**: `perf_rank` sobre una base de 50 000 ítems; puntuar todos
+   debería rondar 0,2 s. Desglosa clonado, `haystack`, `geo::located` y
+   términos de ubicación para localizar qué regla empeoró.
+3. **En uso real**: `SENTRI_LOG=sentri::perf=debug sentri` y mira
+   `sentri.log` (`first frame`, `feed loaded`, `overview loaded`); con
+   `=trace`, el coste de cada frame.
+4. **Señales de alarma**: CPU en reposo distinta de 0 %, frames en reposo
+   (el arnés los cuenta), más de una carga del panel al cambiar de sección,
+   o un `status` por encima de ~15 ms.
+5. **Tests que protegen las optimizaciones**: equivalencia de la búsqueda
+   en una pasada con `contains_term`, top-K frente a orden estable,
+   contadores SQL frente a listar, señales de afinidad frente a filas
+   completas, salud de fuentes en una consulta frente a una por fuente, y
+   coalescencia de cargas en la TUI.
