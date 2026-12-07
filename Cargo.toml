@@ -57,5 +57,9 @@ missing_panics_doc = "allow"
 must_use_candidate = "allow"
 
 [profile.release]
-lto = "thin"
+# Whole-program LTO in one unit: 19 % smaller binary (22.5 → 18.2 MB on
+# x86_64 Linux) at the same speed, for about a minute more per release
+# build (see docs/performance.md).
+lto = "fat"
+codegen-units = 1
 strip = true
