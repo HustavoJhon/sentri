@@ -4,12 +4,15 @@
 //! human readable reason so the UI can explain recommendations. Scores only
 //! affect ordering: nothing is ever hidden for being irrelevant.
 
+use std::cell::RefCell;
+
+use aho_corasick::AhoCorasick;
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::geo::{self, Region};
+use crate::geo::{self, Reach, Region};
 use crate::profile::contains_term;
 use crate::{Category, Discovery, Eligibility, InteractionState, Modality, Opportunity, Profile};
 
@@ -183,31 +186,141 @@ pub struct Scorer<'a> {
     pub now: DateTime<Utc>,
 }
 
-impl Scorer<'_> {
+impl<'a> Scorer<'a> {
+    pub fn score(&self, o: &Opportunity) -> Relevance {
+        self.prepare().score(o)
+    }
+
+    /// Works out once what does not depend on the item, for scoring many.
+    pub fn prepare(&self) -> Prepared<'a> {
+        let mut terms = TermsBuilder::default();
+        let keywords = self
+            .profile
+            .interests
+            .iter()
+            .map(|i| i.keywords.iter().map(|k| terms.add(k)).collect())
+            .collect();
+        let avoid = self
+            .profile
+            .avoid_keywords
+            .iter()
+            .map(|k| terms.add(k))
+            .collect();
+        let home = self.profile.home_code();
+        Prepared {
+            scorer: self.clone(),
+            terms: terms.build(),
+            keywords,
+            avoid,
+            home_city: self
+                .profile
+                .home_city
+                .as_deref()
+                .map(|c| c.trim().to_lowercase()),
+            location_terms: self.profile.location_terms(),
+            home,
+            home_region: home.and_then(Region::of),
+            places: RefCell::default(),
+            work: RefCell::default(),
+        }
+    }
+}
+
+/// A [`Scorer`] ready to score many items: lowercased keywords and location
+/// terms are computed once, and place names read once per distinct text
+/// (items from the same source tend to repeat them).
+#[derive(Debug)]
+pub struct Prepared<'a> {
+    scorer: Scorer<'a>,
+    /// Every interest and avoided keyword, searched in one pass.
+    terms: Terms,
+    /// Term of each interest keyword, by interest, in profile order.
+    keywords: Vec<Vec<Option<usize>>>,
+    /// Term of each avoided keyword.
+    avoid: Vec<Option<usize>>,
+    home_city: Option<String>,
+    location_terms: Vec<String>,
+    home: Option<&'static str>,
+    home_region: Option<Region>,
+    /// `geo::located`, by location and country text.
+    places: RefCell<HashMap<PlaceKey, Reach>>,
+    /// `geo::work_reach`, by the published list.
+    work: RefCell<HashMap<Vec<String>, Reach>>,
+}
+
+/// Location and country text of an item.
+type PlaceKey = (Option<String>, Option<String>);
+
+/// Entries kept per place cache before it is cleared (bounds memory with
+/// unusually varied data).
+const PLACE_CACHE_LIMIT: usize = 4096;
+
+impl Prepared<'_> {
     pub fn score(&self, o: &Opportunity) -> Relevance {
         let mut r = Relevance::default();
         let haystack = o.haystack();
-        self.interests(o, &haystack, &mut r);
+        let found = self.terms.find(&haystack);
+        self.interests(o, &found, &mut r);
         self.topic(o, &mut r);
-        self.location(o, &mut r);
-        self.conditions(o, &mut r);
+        let work = self.work_reach(o);
+        let eligibility = if o.eligibility == Eligibility::Unknown {
+            geo::eligibility(&work, self.home)
+        } else {
+            o.eligibility
+        };
+        self.location(o, &work, eligibility, &mut r);
+        self.conditions(o, eligibility, &mut r);
         self.deadline(o, &mut r);
         self.freshness(o, &mut r);
-        self.avoid(&haystack, &mut r);
+        self.avoid(&found, &mut r);
         self.learned(o, &mut r);
         r.reasons.sort_by_key(|reason| -reason.points.abs());
         r
     }
 
-    fn interests(&self, o: &Opportunity, haystack: &str, r: &mut Relevance) {
-        let w = self.weights;
-        for interest in &self.profile.interests {
+    fn located(&self, o: &Opportunity) -> Reach {
+        if o.location.is_none() && o.country.is_none() {
+            return Reach::default();
+        }
+        let key = (o.location.clone(), o.country.clone());
+        let mut cache = self.places.borrow_mut();
+        if let Some(reach) = cache.get(&key) {
+            return reach.clone();
+        }
+        let reach = geo::located(o);
+        if cache.len() >= PLACE_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(key, reach.clone());
+        reach
+    }
+
+    fn work_reach(&self, o: &Opportunity) -> Reach {
+        if o.work_from.is_empty() {
+            return Reach::default();
+        }
+        let mut cache = self.work.borrow_mut();
+        if let Some(reach) = cache.get(&o.work_from) {
+            return reach.clone();
+        }
+        let reach = geo::work_reach(o);
+        if cache.len() >= PLACE_CACHE_LIMIT {
+            cache.clear();
+        }
+        cache.insert(o.work_from.clone(), reach.clone());
+        reach
+    }
+
+    fn interests(&self, o: &Opportunity, found: &[bool], r: &mut Relevance) {
+        let w = self.scorer.weights;
+        for (interest, keywords) in self.scorer.profile.interests.iter().zip(&self.keywords) {
             let mult = interest.priority.multiplier();
             let hits: Vec<&str> = interest
                 .keywords
                 .iter()
-                .map(String::as_str)
-                .filter(|k| contains_term(haystack, &k.to_lowercase()))
+                .zip(keywords)
+                .filter(|(_, term)| term.is_some_and(|t| found[t]))
+                .map(|(k, _)| k.as_str())
                 .collect();
             if !hits.is_empty() {
                 let n = i32::try_from(hits.len().min(3)).unwrap_or(3);
@@ -226,9 +339,9 @@ impl Scorer<'_> {
     }
 
     fn topic(&self, o: &Opportunity, r: &mut Relevance) {
-        if let Some(topic) = self.discovery.topic_for(o) {
+        if let Some(topic) = self.scorer.discovery.topic_for(o) {
             r.add(
-                self.weights.topic,
+                self.scorer.weights.topic,
                 format!("Matches your interest in {topic}"),
             );
         }
@@ -238,33 +351,27 @@ impl Scorer<'_> {
     /// your region, remote work open to you, then anywhere else open to you.
     /// Only one of those applies. Scope only adds points: switching one off
     /// withholds its bonus but never hides an item.
-    fn location(&self, o: &Opportunity, r: &mut Relevance) {
-        let w = self.weights;
-        let d = self.discovery;
+    fn location(&self, o: &Opportunity, work: &Reach, eligibility: Eligibility, r: &mut Relevance) {
+        let w = self.scorer.weights;
+        let d = self.scorer.discovery;
         let place = [o.location.as_deref(), o.country.as_deref()]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
             .join(" ")
             .to_lowercase();
-        let home = self.profile.home_code();
-        let here = geo::located(o);
+        let home = self.home;
+        let here = self.located(o);
         let in_city = self
-            .profile
             .home_city
             .as_deref()
-            .is_some_and(|c| contains_term(&place, &c.trim().to_lowercase()));
+            .is_some_and(|c| contains_term(&place, c));
         let in_country = in_city
-            || self
-                .profile
-                .location_terms()
-                .iter()
-                .any(|t| contains_term(&place, t))
+            || self.location_terms.iter().any(|t| contains_term(&place, t))
             || home.is_some_and(|h| here.countries.contains(&h));
-        let home_region = home.and_then(Region::of);
+        let home_region = self.home_region;
         let in_region = !in_country
             && home_region.is_some_and(|region| here.touches(region) && !here.worldwide);
-        let eligibility = geo::effective_eligibility(o, home);
         if in_city && d.local {
             r.add(w.home_city, "Takes place in your city");
         } else if in_country && d.national {
@@ -282,13 +389,17 @@ impl Scorer<'_> {
             && d.international
             && is_abroad(&place, o.modality)
             && eligibility != Eligibility::NotEligible
-            && !self.profile.location_terms().is_empty()
+            && !self.location_terms.is_empty()
         {
             r.add(w.international, "International opportunity open to you");
         }
-        self.preferred_places(o, &here, r);
+        self.preferred_places(&here, work, r);
         if o.modality != Modality::Unknown
-            && self.profile.preferred_modalities.contains(&o.modality)
+            && self
+                .scorer
+                .profile
+                .preferred_modalities
+                .contains(&o.modality)
         {
             r.add(
                 w.preferred_modality,
@@ -298,9 +409,8 @@ impl Scorer<'_> {
     }
 
     /// Countries and regions the user follows besides home.
-    fn preferred_places(&self, o: &Opportunity, here: &geo::Reach, r: &mut Relevance) {
-        let d = self.discovery;
-        let open = geo::work_reach(o);
+    fn preferred_places(&self, here: &Reach, open: &Reach, r: &mut Relevance) {
+        let d = self.scorer.discovery;
         let country = d.countries.iter().find_map(|c| {
             let code = crate::country::normalize_code(c)?;
             (here.countries.contains(&code) || (!open.worldwide && open.countries.contains(&code)))
@@ -309,7 +419,7 @@ impl Scorer<'_> {
         if let Some(code) = country {
             let name = crate::country::name(code).unwrap_or(code);
             r.add(
-                self.weights.preferred_country,
+                self.scorer.weights.preferred_country,
                 format!("In or open to {name}, a country you follow"),
             );
             return;
@@ -320,14 +430,14 @@ impl Scorer<'_> {
         });
         if let Some(region) = region {
             r.add(
-                self.weights.preferred_region,
+                self.scorer.weights.preferred_region,
                 format!("In or open to {region}, a region you follow"),
             );
         }
     }
 
-    fn conditions(&self, o: &Opportunity, r: &mut Relevance) {
-        let w = self.weights;
+    fn conditions(&self, o: &Opportunity, eligibility: Eligibility, r: &mut Relevance) {
+        let w = self.scorer.weights;
         // Eligibility stated by the source earns the bonus. One read from the
         // published locations only penalizes a mismatch: a match is already
         // rewarded as "remote and open to where you live".
@@ -335,9 +445,7 @@ impl Scorer<'_> {
             Eligibility::Open => r.add(w.eligible, "Open to participants from your country"),
             Eligibility::NotEligible => r.add(w.not_eligible, "Not open to your country"),
             Eligibility::Unknown => {
-                if geo::effective_eligibility(o, self.profile.home_code())
-                    == Eligibility::NotEligible
-                {
+                if eligibility == Eligibility::NotEligible {
                     r.add(
                         w.not_eligible,
                         format!("Only open to {}", o.work_from.join(", ")),
@@ -360,14 +468,15 @@ impl Scorer<'_> {
     }
 
     fn deadline(&self, o: &Opportunity, r: &mut Relevance) {
-        let w = self.weights;
+        let w = self.scorer.weights;
         let Some(deadline) = o.dates.deadline else {
             return;
         };
         let deadline = crate::dates::effective_end(deadline);
-        if deadline < self.now {
+        let now = self.scorer.now;
+        if deadline < now {
             r.add(w.deadline_passed, "Deadline has passed");
-        } else if deadline - self.now <= Duration::days(w.deadline_soon_days) {
+        } else if deadline - now <= Duration::days(w.deadline_soon_days) {
             r.add(w.deadline_soon, "Deadline is coming up soon");
         }
     }
@@ -377,33 +486,38 @@ impl Scorer<'_> {
             return;
         }
         let published = o.dates.published_at.unwrap_or(o.discovered_at);
-        let age = self.now - published;
+        let age = self.scorer.now - published;
         if age <= Duration::hours(24) {
-            r.add(self.weights.news_fresh, "Published in the last 24 hours");
+            r.add(
+                self.scorer.weights.news_fresh,
+                "Published in the last 24 hours",
+            );
         } else if age > Duration::days(7) {
-            r.add(self.weights.news_stale, "Older than a week");
+            r.add(self.scorer.weights.news_stale, "Older than a week");
         }
     }
 
-    fn avoid(&self, haystack: &str, r: &mut Relevance) {
+    fn avoid(&self, found: &[bool], r: &mut Relevance) {
         let hits: Vec<&str> = self
+            .scorer
             .profile
             .avoid_keywords
             .iter()
-            .map(String::as_str)
-            .filter(|k| contains_term(haystack, &k.to_lowercase()))
+            .zip(&self.avoid)
+            .filter(|(_, term)| term.is_some_and(|t| found[t]))
+            .map(|(k, _)| k.as_str())
             .collect();
         if !hits.is_empty() {
             r.add(
-                self.weights.avoid_keyword,
+                self.scorer.weights.avoid_keyword,
                 format!("Contains avoided terms ({})", hits.join(", ")),
             );
         }
     }
 
     fn learned(&self, o: &Opportunity, r: &mut Relevance) {
-        let w = self.weights;
-        let a = self.affinity;
+        let w = self.scorer.weights;
+        let a = self.scorer.affinity;
         let mut units = a.categories.get(&o.category).copied().unwrap_or(0);
         let mut tag_units = 0;
         for tag in &o.tags {
@@ -419,6 +533,77 @@ impl Scorer<'_> {
         } else if points < 0 {
             r.add(points, "Similar to items you dismissed");
         }
+    }
+}
+
+/// Collects distinct lowercased terms; empty ones never match.
+#[derive(Debug, Default)]
+struct TermsBuilder {
+    patterns: Vec<String>,
+}
+
+impl TermsBuilder {
+    fn add(&mut self, keyword: &str) -> Option<usize> {
+        let lower = keyword.to_lowercase();
+        if lower.is_empty() {
+            return None;
+        }
+        Some(
+            self.patterns
+                .iter()
+                .position(|p| *p == lower)
+                .unwrap_or_else(|| {
+                    self.patterns.push(lower);
+                    self.patterns.len() - 1
+                }),
+        )
+    }
+
+    fn build(self) -> Terms {
+        let count = self.patterns.len();
+        match AhoCorasick::new(&self.patterns) {
+            Ok(matcher) if count > 0 => Terms {
+                matcher: Some(matcher),
+                fallback: Vec::new(),
+                count,
+            },
+            _ => Terms {
+                matcher: None,
+                fallback: self.patterns,
+                count,
+            },
+        }
+    }
+}
+
+/// Finds which terms appear as whole words in a text, all in one pass
+/// (the same rule as [`contains_term`], for every term at once).
+#[derive(Debug)]
+struct Terms {
+    /// Pattern `i` is term `i`.
+    matcher: Option<AhoCorasick>,
+    /// Used only if the automaton could not be built.
+    fallback: Vec<String>,
+    count: usize,
+}
+
+impl Terms {
+    /// `found[term]` for every term.
+    fn find(&self, haystack: &str) -> Vec<bool> {
+        let mut found = vec![false; self.count];
+        let Some(matcher) = &self.matcher else {
+            for (slot, term) in found.iter_mut().zip(&self.fallback) {
+                *slot = contains_term(haystack, term);
+            }
+            return found;
+        };
+        for m in matcher.find_overlapping_iter(haystack) {
+            let slot = &mut found[m.pattern().as_usize()];
+            if !*slot && crate::profile::whole_term_at(haystack, m.start(), m.end()) {
+                *slot = true;
+            }
+        }
+        found
     }
 }
 
@@ -482,6 +667,48 @@ mod tests {
             now: now(),
         }
         .score(o)
+    }
+
+    #[test]
+    fn one_pass_term_search_matches_contains_term() {
+        let keywords = [
+            "ai",
+            "ai hackathon",
+            "a",
+            "machine learning",
+            "rust",
+            "c++",
+            "perú",
+            "año",
+            "AI",
+            "",
+            "learning",
+            "10+ years",
+        ];
+        let haystacks = [
+            "ai hackathon in cusco",
+            "he said hello to the main ai",
+            "machine learningmachine learning",
+            "rust, rustacean and trust",
+            "c++ and c++20",
+            "lima, perú. perúano",
+            "año nuevo; mañana",
+            "need 10+ years of rust",
+            "a",
+            "",
+            "aaa a-a",
+        ];
+        let mut builder = TermsBuilder::default();
+        let ids: Vec<Option<usize>> = keywords.iter().map(|k| builder.add(k)).collect();
+        let terms = builder.build();
+        for haystack in haystacks {
+            let found = terms.find(haystack);
+            for (keyword, id) in keywords.iter().zip(&ids) {
+                let expected = contains_term(haystack, &keyword.to_lowercase());
+                let got = id.is_some_and(|i| found[i]);
+                assert_eq!(got, expected, "{keyword:?} in {haystack:?}");
+            }
+        }
     }
 
     #[test]

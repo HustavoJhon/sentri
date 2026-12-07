@@ -32,7 +32,8 @@ pub fn rank(
         weights,
         affinity,
         now,
-    };
+    }
+    .prepare();
     let mut ranked: Vec<Ranked> = items
         .into_iter()
         .map(|item| Ranked {
