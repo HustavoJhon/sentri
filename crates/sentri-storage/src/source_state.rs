@@ -37,6 +37,19 @@ pub fn backoff(failures: i64) -> Duration {
     Duration::minutes(minutes).min(MAX_BACKOFF)
 }
 
+fn state_from_row(row: &sqlx::sqlite::SqliteRow) -> Result<SourceState, StorageError> {
+    Ok(SourceState {
+        source_name: row.try_get("source_name")?,
+        etag: row.try_get("etag")?,
+        last_modified: row.try_get("last_modified")?,
+        last_success_at: opt_from_db(row.try_get("last_success_at")?, "last_success_at")?,
+        last_error: row.try_get("last_error")?,
+        last_error_at: opt_from_db(row.try_get("last_error_at")?, "last_error_at")?,
+        consecutive_failures: row.try_get("consecutive_failures")?,
+        next_attempt_at: opt_from_db(row.try_get("next_attempt_at")?, "next_attempt_at")?,
+    })
+}
+
 impl Store {
     pub async fn source_state(&self, name: &str) -> Result<SourceState, StorageError> {
         let row = sqlx::query("SELECT * FROM source_state WHERE source_name = ?")
@@ -49,28 +62,17 @@ impl Store {
                 ..SourceState::default()
             });
         };
-        Ok(SourceState {
-            source_name: row.try_get("source_name")?,
-            etag: row.try_get("etag")?,
-            last_modified: row.try_get("last_modified")?,
-            last_success_at: opt_from_db(row.try_get("last_success_at")?, "last_success_at")?,
-            last_error: row.try_get("last_error")?,
-            last_error_at: opt_from_db(row.try_get("last_error_at")?, "last_error_at")?,
-            consecutive_failures: row.try_get("consecutive_failures")?,
-            next_attempt_at: opt_from_db(row.try_get("next_attempt_at")?, "next_attempt_at")?,
-        })
+        state_from_row(&row)
     }
 
+    /// Every recorded source, by name, in one query.
     pub async fn source_states(&self) -> Result<Vec<SourceState>, StorageError> {
-        let names: Vec<String> =
-            sqlx::query_scalar("SELECT source_name FROM source_state ORDER BY source_name")
-                .fetch_all(&self.pool)
-                .await?;
-        let mut out = Vec::with_capacity(names.len());
-        for name in names {
-            out.push(self.source_state(&name).await?);
-        }
-        Ok(out)
+        sqlx::query("SELECT * FROM source_state ORDER BY source_name")
+            .fetch_all(&self.pool)
+            .await?
+            .iter()
+            .map(state_from_row)
+            .collect()
     }
 
     /// Records a success, storing new validators (`None` keeps the old ones).
