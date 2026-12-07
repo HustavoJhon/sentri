@@ -5,7 +5,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use sentri_core::{
     Action, Affinity, Annotations, CanonicalUrl, FeedQuery, Field, Flag, InteractionState,
-    OpportunityId,
+    OpportunityId, Scorer,
 };
 use sentri_sources::{FetchError, HttpLimits, SafeClient};
 use sentri_storage::{
@@ -13,6 +13,7 @@ use sentri_storage::{
 };
 
 use crate::links::{self, AddLinkError, AddOutcome, LinkOverrides};
+use crate::ranking::Ranker;
 use crate::{Config, Ranked, rank};
 
 /// Errors surfaced by use cases.
@@ -129,17 +130,22 @@ impl Sentri {
         if storage_query.home_country.is_none() {
             storage_query.home_country = config.profile.home_code().map(str::to_owned);
         }
-        let items = self.store.list(&storage_query, now).await?;
         let profile = self.personal_profile(&config);
-        Ok(rank(
-            items,
+        let mut ranker = Ranker::new(
             query,
-            &profile,
-            &config.discovery,
-            &config.scoring,
-            &affinity,
-            now,
-        ))
+            &Scorer {
+                profile: &profile,
+                discovery: &config.discovery,
+                weights: &config.scoring,
+                affinity: &affinity,
+                now,
+            },
+        );
+        // Scored while read: only the items the result keeps stay in memory.
+        self.store
+            .for_each_item(&storage_query, now, |item| ranker.push(item))
+            .await?;
+        Ok(ranker.finish())
     }
 
     /// The configured profile plus what public GitHub repositories add
