@@ -87,11 +87,18 @@ async fn event_loop(
     execute(&app, &state, Effect::Load, &config_path, &msg_tx);
     execute(&app, &state, Effect::LoadProfile, &config_path, &msg_tx);
 
+    let mut frames: u64 = 0;
     while !state.quit {
         // Checked before drawing: a splash frame on screen always gets one
         // more wake-up (see `State::wake_interval`).
         let splash = state.splash_visible();
+        let drawn = std::time::Instant::now();
         terminal.draw(|frame| ui::draw(frame, &mut state, &theme))?;
+        frames += 1;
+        if frames == 1 {
+            tracing::debug!(target: "sentri::perf", "first frame");
+        }
+        tracing::trace!(target: "sentri::perf", frame = frames, us = drawn.elapsed().as_micros(), "draw");
         let timer = state.wake_interval(splash);
         let effects = tokio::select! {
             () = wait(timer) => {
@@ -610,13 +617,23 @@ fn execute_detail(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
 }
 
 async fn load(app: &Sentri, query: &FeedQuery) -> Msg {
+    let started = std::time::Instant::now();
     match app.feed(query).await {
-        Ok(items) => Msg::Loaded(items),
+        Ok(items) => {
+            tracing::debug!(
+                target: "sentri::perf",
+                items = items.len(),
+                ms = started.elapsed().as_millis(),
+                "feed loaded"
+            );
+            Msg::Loaded(items)
+        }
         Err(e) => Msg::Failed(format!("Could not load the feed: {e}")),
     }
 }
 
 async fn overview(app: &Sentri, config_path: String) -> Msg {
+    let started = std::time::Instant::now();
     let stats = app.stats().await.unwrap_or_default();
     let insights = app.insights(30).await.unwrap_or_default();
     let news_query = FeedQuery {
@@ -632,6 +649,7 @@ async fn overview(app: &Sentri, config_path: String) -> Msg {
         .await
         .unwrap_or_default();
     let source_health = app.store().source_states().await.unwrap_or_default();
+    tracing::debug!(target: "sentri::perf", ms = started.elapsed().as_millis(), "overview loaded");
     Msg::Overview(Box::new(Overview {
         config: (*app.config()).clone(),
         states: source_health,
