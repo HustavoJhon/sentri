@@ -84,8 +84,10 @@ async fn event_loop(
         ));
     }
     state.announce_graphics();
-    execute(&app, &state, Effect::Load, &config_path, &msg_tx);
-    execute(&app, &state, Effect::LoadProfile, &config_path, &msg_tx);
+    let (done_tx, mut done) = mpsc::unbounded_channel();
+    let mut loads = Loads::new(app.clone(), config_path.clone(), done_tx);
+    loads.request(&state, &Effect::Load);
+    execute(&app, Effect::LoadProfile, &config_path, &msg_tx);
 
     let mut frames: u64 = 0;
     while !state.quit {
@@ -111,14 +113,136 @@ async fn event_loop(
                 _ => Vec::new(), // resize: just redraw
             },
             Some(msg) = msgs.recv() => state.on_msg(msg),
+            Some(finished) = done.recv() => match loads.finish(&state, finished) {
+                Some(msg) => state.on_msg(msg),
+                None => Vec::new(),
+            },
             else => break,
         };
         let pending = state.pending();
         for effect in effects.into_iter().chain(pending) {
-            execute(&app, &state, effect, &config_path, &msg_tx);
+            if !loads.request(&state, &effect) {
+                execute(&app, effect, &config_path, &msg_tx);
+            }
         }
     }
     Ok(())
+}
+
+/// A feed or overview load that ended, with the message it produced.
+#[derive(Debug)]
+enum Finished {
+    Feed(Msg),
+    Overview(Msg),
+}
+
+/// One kind of load: whether it runs, and whether it was asked for again
+/// meanwhile.
+#[derive(Debug, Default)]
+struct Slot {
+    running: bool,
+    again: bool,
+}
+
+impl Slot {
+    /// Whether to start now; otherwise it starts again when the running
+    /// one ends.
+    fn request(&mut self) -> bool {
+        if self.running {
+            self.again = true;
+            false
+        } else {
+            self.running = true;
+            true
+        }
+    }
+
+    /// The running load ended; whether it must run again.
+    fn finish(&mut self) -> bool {
+        self.running = false;
+        std::mem::take(&mut self.again)
+    }
+}
+
+/// Feed and overview loads. Each reads many rows, so at most one of each
+/// runs at a time and requests made meanwhile collapse into one more run:
+/// fast section switches never stack full loads, and a result made stale
+/// by a newer request is dropped instead of replacing it.
+#[derive(Debug)]
+struct Loads {
+    app: Sentri,
+    config_path: String,
+    tx: UnboundedSender<Finished>,
+    feed: Slot,
+    overview: Slot,
+}
+
+impl Loads {
+    fn new(app: Sentri, config_path: String, tx: UnboundedSender<Finished>) -> Self {
+        Self {
+            app,
+            config_path,
+            tx,
+            feed: Slot::default(),
+            overview: Slot::default(),
+        }
+    }
+
+    /// Handles the effects that load the feed or the overview; `false` for
+    /// any other effect.
+    fn request(&mut self, state: &State, effect: &Effect) -> bool {
+        let (feed, overview) = match effect {
+            Effect::Load => (true, true),
+            Effect::LoadFeed => (true, false),
+            Effect::RefreshOverview => (false, true),
+            _ => return false,
+        };
+        if feed && self.feed.request() {
+            self.start_feed(state);
+        }
+        if overview && self.overview.request() {
+            self.start_overview();
+        }
+        true
+    }
+
+    /// Records a finished load. Returns its message, unless a newer feed
+    /// request made it stale (that request starts now instead).
+    fn finish(&mut self, state: &State, finished: Finished) -> Option<Msg> {
+        match finished {
+            Finished::Feed(msg) => {
+                if self.feed.finish() && self.feed.request() {
+                    self.start_feed(state);
+                    return None;
+                }
+                Some(msg)
+            }
+            Finished::Overview(msg) => {
+                if self.overview.finish() && self.overview.request() {
+                    self.start_overview();
+                }
+                Some(msg)
+            }
+        }
+    }
+
+    fn start_feed(&self, state: &State) {
+        let query = state.effective_query();
+        let app = self.app.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(Finished::Feed(load(&app, &query).await));
+        });
+    }
+
+    fn start_overview(&self) {
+        let app = self.app.clone();
+        let tx = self.tx.clone();
+        let config_path = self.config_path.clone();
+        tokio::spawn(async move {
+            let _ = tx.send(Finished::Overview(overview(&app, config_path).await));
+        });
+    }
 }
 
 /// Sleeps for `timer`, or forever when there is none.
@@ -228,31 +352,12 @@ fn spawn_terminal_reader(tx: UnboundedSender<Event>) {
 const COLLECT_PARALLELISM: usize = 4;
 
 /// Runs an effect in the background and reports the result as a [`Msg`].
-fn execute(
-    app: &Sentri,
-    state: &State,
-    effect: Effect,
-    config_path: &str,
-    tx: &UnboundedSender<Msg>,
-) {
+fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender<Msg>) {
     let app = app.clone();
     let tx = tx.clone();
     match effect {
-        Effect::Load => {
-            let query = state.effective_query();
-            let config_path = config_path.to_owned();
-            tokio::spawn(async move {
-                let msg = load(&app, &query).await;
-                let _ = tx.send(msg);
-                let _ = tx.send(overview(&app, config_path).await);
-            });
-        }
-        Effect::RefreshOverview => {
-            let config_path = config_path.to_owned();
-            tokio::spawn(async move {
-                let _ = tx.send(overview(&app, config_path).await);
-            });
-        }
+        // Feed and overview loads go through `Loads`.
+        Effect::Load | Effect::LoadFeed | Effect::RefreshOverview => {}
         Effect::Act(id, action) => {
             tokio::spawn(async move {
                 let msg = match app.act(id, action).await {
@@ -700,5 +805,22 @@ fn open_url(url: &str) -> Msg {
             Msg::Info(format!("Opened {url}"))
         }
         Err(e) => Msg::Failed(format!("Could not open the browser ({e}). Link: {url}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Slot;
+
+    #[test]
+    fn requests_during_a_load_collapse_into_one_more_run() {
+        let mut slot = Slot::default();
+        assert!(slot.request(), "starts when idle");
+        assert!(!slot.request(), "queued while running");
+        assert!(!slot.request(), "still a single queued run");
+        assert!(slot.finish(), "the queued request runs next");
+        assert!(slot.request());
+        assert!(!slot.finish(), "nothing else was asked for");
+        assert!(slot.request(), "idle again");
     }
 }
