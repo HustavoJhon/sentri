@@ -2,6 +2,7 @@
 //! updates and feed queries.
 
 use chrono::{DateTime, Utc};
+use futures_util::TryStreamExt;
 use sentri_core::{
     FeedItem, FeedQuery, FeedView, Flag, Opportunity, OpportunityId, PriceFilter, SortOrder,
 };
@@ -121,6 +122,21 @@ impl Store {
         query: &FeedQuery,
         now: DateTime<Utc>,
     ) -> Result<Vec<FeedItem>, StorageError> {
+        let mut items = Vec::new();
+        self.for_each_item(query, now, |item| items.push(item))
+            .await?;
+        Ok(items)
+    }
+
+    /// Calls `each` with every item [`Store::list`] would return, in the same
+    /// order, while reading them: callers that keep only some items never
+    /// hold every row at once.
+    pub async fn for_each_item(
+        &self,
+        query: &FeedQuery,
+        now: DateTime<Utc>,
+        mut each: impl FnMut(FeedItem),
+    ) -> Result<(), StorageError> {
         let mut qb =
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
@@ -131,15 +147,19 @@ impl Store {
         if let Some(limit) = query.limit.filter(|_| !geography) {
             qb.push(" LIMIT ").push_bind(i64::from(limit));
         }
-        let rows = qb.build().fetch_all(&self.pool).await?;
-        let mut items = rows.iter().map(feed_item).collect::<Result<Vec<_>, _>>()?;
-        if geography {
-            items.retain(|item| query.geo_matches(&item.opportunity));
-            if let Some(limit) = query.limit {
-                items.truncate(limit as usize);
+        let mut left = query.limit.map_or(usize::MAX, |limit| limit as usize);
+        let mut rows = qb.build().fetch(&self.pool);
+        while left > 0
+            && let Some(row) = rows.try_next().await?
+        {
+            let item = feed_item(&row)?;
+            if geography && !query.geo_matches(&item.opportunity) {
+                continue;
             }
+            left -= 1;
+            each(item);
         }
-        Ok(items)
+        Ok(())
     }
 
     /// How many items [`Store::list`] returns for `query` without a limit,

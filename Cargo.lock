@@ -3118,6 +3118,7 @@ name = "sentri-storage"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "futures-util",
  "sentri-core",
  "serde_json",
  "sqlx",

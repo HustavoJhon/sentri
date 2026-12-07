@@ -22,6 +22,7 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 clap = { version = "4.6.7", features = ["derive"] }
 directories = "6.0.0"
 feed-rs = "=3.0.0"  # 3.1.0 swapped chrono for jiff (breaking)
+futures-util = { version = "0.3.34", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 ratatui = "0.30.2"
 # Kitty, Sixel and iTerm2 graphics; no chafa (system library) needed.
