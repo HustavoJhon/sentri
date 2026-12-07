@@ -453,6 +453,7 @@ documentation lives in [`docs/`](docs/) and is currently written in Spanish:
 | [Daemon](docs/daemon.md) | systemd, guarantees and VPS deployment |
 | [Database](docs/database.md) | Model, migrations, backups and permissions |
 | [Editing](docs/editing.md) | Detected data vs. manual corrections |
+| [Performance](docs/performance.md) | Benchmarks, measured results and how to catch regressions |
 | [Calendar](docs/calendar.md) | Views, entries and Google Calendar |
 | [Roadmap](docs/roadmap.md) | Phases and next steps |
 | [ADR](docs/adr/) | Architecture decisions |

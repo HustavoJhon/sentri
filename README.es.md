@@ -467,6 +467,7 @@ técnica vive en [`docs/`](docs/) y por ahora está escrita en español:
 | [Daemon](docs/daemon.md) | systemd, garantías y despliegue en VPS |
 | [Base de datos](docs/database.md) | Modelo, migraciones, copias de seguridad y permisos |
 | [Edición](docs/editing.md) | Datos detectados frente a correcciones manuales |
+| [Rendimiento](docs/performance.md) | Benchmarks, resultados medidos y cómo detectar regresiones |
 | [Calendario](docs/calendar.md) | Vistas, entradas y Google Calendar |
 | [Roadmap](docs/roadmap.md) | Fases y próximos pasos |
 | [ADR](docs/adr/) | Decisiones de arquitectura |
