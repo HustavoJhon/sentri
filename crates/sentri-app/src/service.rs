@@ -168,7 +168,7 @@ impl Sentri {
                 sort: sentri_core::SortOrder::Newest,
                 ..FeedQuery::view(*view)
             };
-            counts.push((*view, self.store.list(&query, now).await?.len()));
+            counts.push((*view, self.store.count_matching(&query, now).await?));
         }
         Ok(counts)
     }

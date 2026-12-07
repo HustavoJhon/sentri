@@ -142,6 +142,27 @@ impl Store {
         Ok(items)
     }
 
+    /// How many items [`Store::list`] returns for `query` without a limit,
+    /// counted by SQLite instead of reading the rows.
+    pub async fn count_matching(
+        &self,
+        query: &FeedQuery,
+        now: DateTime<Utc>,
+    ) -> Result<usize, StorageError> {
+        if query.filters_geography() {
+            // Places are read in Rust (see `list`).
+            let unlimited = FeedQuery {
+                limit: None,
+                ..query.clone()
+            };
+            return Ok(self.list(&unlimited, now).await?.len());
+        }
+        let mut qb = QueryBuilder::<Sqlite>::new(format!("SELECT COUNT(*){FEED_FROM} WHERE 1 = 1"));
+        push_filters(&mut qb, query, now);
+        let n: i64 = qb.build_query_scalar().fetch_one(&self.pool).await?;
+        Ok(usize::try_from(n).unwrap_or_default())
+    }
+
     /// Number of stored opportunities.
     pub async fn count(&self) -> Result<i64, StorageError> {
         Ok(sqlx::query_scalar("SELECT COUNT(*) FROM opportunities")

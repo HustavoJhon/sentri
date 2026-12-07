@@ -175,6 +175,69 @@ async fn filters_by_view_and_attributes() {
 }
 
 #[tokio::test]
+async fn counts_match_the_listed_items() {
+    let store = seeded().await;
+    let course = store
+        .list(&FeedQuery::view(FeedView::Courses), now())
+        .await
+        .unwrap()[0]
+        .id;
+    store
+        .apply_action(
+            course,
+            sentri_core::Action::Set(sentri_core::Flag::Dismissed),
+            now(),
+        )
+        .await
+        .unwrap();
+    let mut queries: Vec<FeedQuery> = [
+        FeedView::Discover,
+        FeedView::All,
+        FeedView::News,
+        FeedView::Jobs,
+        FeedView::Courses,
+        FeedView::Travel,
+        FeedView::Dismissed,
+        FeedView::History,
+    ]
+    .into_iter()
+    .map(FeedQuery::view)
+    .collect();
+    queries.push(FeedQuery {
+        text: Some("rust".into()),
+        view: FeedView::All,
+        ..FeedQuery::default()
+    });
+    queries.push(FeedQuery {
+        only_upcoming: true,
+        ..FeedQuery::default()
+    });
+    queries.push(FeedQuery {
+        regions: vec![sentri_core::Region::Europe],
+        limit: Some(0),
+        ..FeedQuery::default()
+    });
+    for q in queries {
+        let listed = store
+            .list(
+                &FeedQuery {
+                    limit: None,
+                    ..q.clone()
+                },
+                now(),
+            )
+            .await
+            .unwrap()
+            .len();
+        assert_eq!(
+            store.count_matching(&q, now()).await.unwrap(),
+            listed,
+            "{q:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn searches_text_tags_and_escapes_wildcards() {
     let store = seeded().await;
     let search = |text: &str| FeedQuery {
