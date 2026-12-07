@@ -143,18 +143,23 @@ pub fn contains_term(haystack: &str, term: &str) -> bool {
     if term.is_empty() {
         return false;
     }
-    haystack.match_indices(term).any(|(start, _)| {
-        let end = start + term.len();
-        let before_ok = haystack[..start]
-            .chars()
-            .next_back()
-            .is_none_or(|c| !c.is_alphanumeric());
-        let after_ok = haystack[end..]
-            .chars()
-            .next()
-            .is_none_or(|c| !c.is_alphanumeric());
-        before_ok && after_ok
-    })
+    haystack
+        .match_indices(term)
+        .any(|(start, _)| whole_term_at(haystack, start, start + term.len()))
+}
+
+/// Whether `haystack[start..end]` stands as a whole term (no letter or
+/// digit right before or after it).
+pub(crate) fn whole_term_at(haystack: &str, start: usize, end: usize) -> bool {
+    let before_ok = haystack[..start]
+        .chars()
+        .next_back()
+        .is_none_or(|c| !c.is_alphanumeric());
+    let after_ok = haystack[end..]
+        .chars()
+        .next()
+        .is_none_or(|c| !c.is_alphanumeric());
+    before_ok && after_ok
 }
 
 #[cfg(test)]
