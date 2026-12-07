@@ -191,9 +191,11 @@ impl Sentri {
     }
 
     async fn affinity(&self) -> Result<Affinity, AppError> {
-        let interacted = self.store.interacted().await?;
-        Ok(Affinity::learn(
-            interacted.iter().map(|i| (&i.opportunity, &i.state)),
+        let signals = self.store.affinity_signals().await?;
+        Ok(Affinity::learn_from(
+            signals
+                .iter()
+                .map(sentri_storage::AffinitySignal::as_interacted),
         ))
     }
 

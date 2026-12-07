@@ -27,7 +27,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 pub use calendar::NewEntry;
 pub use error::StorageError;
 pub use insights::{Daily, DayActivity, DayEntry, Insights};
-pub use interactions::HistoryEntry;
+pub use interactions::{AffinitySignal, HistoryEntry};
 pub use layers::{EditState, Override, Sighting};
 pub use opportunities::Upsert;
 pub use reclassify::StanceChange;
