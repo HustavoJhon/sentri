@@ -39,5 +39,5 @@ pub use opportunity::{
 pub use profile::{Interest, Priority, Profile};
 pub use query::{FeedQuery, FeedView, PriceFilter, SortOrder};
 pub use salary::{Salary, SalaryPeriod};
-pub use scoring::{Affinity, Reason, Relevance, Scorer, Weights};
+pub use scoring::{Affinity, Interacted, Reason, Relevance, Scorer, Weights};
 pub use source::SourceKind;

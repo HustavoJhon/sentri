@@ -94,6 +94,15 @@ impl Default for Weights {
     }
 }
 
+/// What affinity learns from an item the user interacted with.
+#[derive(Debug, Clone, Copy)]
+pub struct Interacted<'a> {
+    pub category: Category,
+    pub tags: &'a [String],
+    pub offers_travel: bool,
+    pub state: &'a InteractionState,
+}
+
 /// Preferences learned from past interactions.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Affinity {
@@ -128,17 +137,27 @@ impl Affinity {
     pub fn learn<'a>(
         items: impl IntoIterator<Item = (&'a Opportunity, &'a InteractionState)>,
     ) -> Self {
+        Self::learn_from(items.into_iter().map(|(o, state)| Interacted {
+            category: o.category,
+            tags: &o.tags,
+            offers_travel: o.perks.offers_travel(),
+            state,
+        }))
+    }
+
+    /// Builds affinity from just what it reads of each interacted item.
+    pub fn learn_from<'a>(items: impl IntoIterator<Item = Interacted<'a>>) -> Self {
         let mut affinity = Self::default();
-        for (opportunity, state) in items {
-            let signal = Self::signal(state);
+        for item in items {
+            let signal = Self::signal(item.state);
             if signal == 0 {
                 continue;
             }
-            *affinity.categories.entry(opportunity.category).or_default() += signal;
-            for tag in &opportunity.tags {
+            *affinity.categories.entry(item.category).or_default() += signal;
+            for tag in item.tags {
                 *affinity.tags.entry(tag.clone()).or_default() += signal;
             }
-            if opportunity.perks.offers_travel() {
+            if item.offers_travel {
                 affinity.travel += signal;
             }
         }
