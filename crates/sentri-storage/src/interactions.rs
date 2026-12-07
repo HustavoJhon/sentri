@@ -1,12 +1,31 @@
 //! Interaction state and append-only history.
 
 use chrono::{DateTime, Utc};
-use sentri_core::{Action, FeedItem, Flag, InteractionState, OpportunityId};
-use sqlx::{AssertSqlSafe, Row};
+use sentri_core::{Action, Category, Flag, InteractionState, OpportunityId};
+use sqlx::Row;
 
-use crate::rows::{FEED_COLUMNS, FEED_FROM, feed_item};
 use crate::time::{from_db, opt_to_db, to_db};
 use crate::{StorageError, Store};
+
+/// What learned affinity reads from one interacted item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffinitySignal {
+    pub category: Category,
+    pub tags: Vec<String>,
+    pub offers_travel: bool,
+    pub state: InteractionState,
+}
+
+impl AffinitySignal {
+    pub fn as_interacted(&self) -> sentri_core::Interacted<'_> {
+        sentri_core::Interacted {
+            category: self.category,
+            tags: &self.tags,
+            offers_travel: self.offers_travel,
+            state: &self.state,
+        }
+    }
+}
 
 /// One entry of the history log.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,17 +165,46 @@ impl Store {
             .collect()
     }
 
-    /// Items with any positive or negative signal, used to learn affinity.
-    pub async fn interacted(&self) -> Result<Vec<FeedItem>, StorageError> {
-        let sql = format!(
-            "SELECT {FEED_COLUMNS}{FEED_FROM}
+    /// What learned affinity needs from every item with a positive or
+    /// negative signal: category, tags, travel perks and flags (not the
+    /// whole item).
+    pub async fn affinity_signals(&self) -> Result<Vec<AffinitySignal>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT o.category, o.travel_covered, o.accommodation_covered,
+                    (SELECT GROUP_CONCAT(t.tag, char(31)) FROM opportunity_tags t
+                      WHERE t.opportunity_id = o.id) AS tags,
+                    i.liked, i.saved, i.dismissed, i.interesting, i.applied, i.enrolled,
+                    i.completed
+             FROM interactions i JOIN opportunities o ON o.id = i.opportunity_id
              WHERE i.liked = 1 OR i.saved = 1 OR i.dismissed = 1 OR i.interesting = 1
-                OR i.applied = 1 OR i.enrolled = 1"
-        );
-        // Built only from crate constants; no values are interpolated.
-        let rows = sqlx::query(AssertSqlSafe(sql))
-            .fetch_all(&self.pool)
-            .await?;
-        rows.iter().map(feed_item).collect()
+                OR i.applied = 1 OR i.enrolled = 1",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter()
+            .map(|row| {
+                let category: String = row.try_get("category")?;
+                let travel: Option<bool> = row.try_get("travel_covered")?;
+                let accommodation: Option<bool> = row.try_get("accommodation_covered")?;
+                Ok(AffinitySignal {
+                    category: category.parse().map_err(|_| StorageError::Corrupt {
+                        column: "category",
+                        value: category.clone(),
+                    })?,
+                    tags: crate::rows::split_tags(row.try_get("tags")?),
+                    offers_travel: travel == Some(true) || accommodation == Some(true),
+                    state: InteractionState {
+                        liked: row.try_get("liked")?,
+                        saved: row.try_get("saved")?,
+                        dismissed: row.try_get("dismissed")?,
+                        interesting: row.try_get("interesting")?,
+                        applied: row.try_get("applied")?,
+                        enrolled: row.try_get("enrolled")?,
+                        completed: row.try_get("completed")?,
+                        last_viewed_at: None,
+                    },
+                })
+            })
+            .collect()
     }
 }

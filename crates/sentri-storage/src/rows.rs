@@ -105,6 +105,13 @@ fn salary_from_db(row: &SqliteRow) -> Result<Option<Salary>, StorageError> {
     }))
 }
 
+/// Tags joined by `GROUP_CONCAT` with [`TAG_SEPARATOR`].
+pub(crate) fn split_tags(joined: Option<String>) -> Vec<String> {
+    joined
+        .map(|t| t.split(TAG_SEPARATOR).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
 pub(crate) fn feed_item(row: &SqliteRow) -> Result<FeedItem, StorageError> {
     let tags: Option<String> = row.try_get("tags")?;
     let opportunity = Opportunity {
@@ -118,9 +125,7 @@ pub(crate) fn feed_item(row: &SqliteRow) -> Result<FeedItem, StorageError> {
         summary: row.try_get("summary")?,
         image_url: row.try_get("image_url")?,
         category: parse::<Category>("category", row.try_get("category")?)?,
-        tags: tags
-            .map(|t| t.split(TAG_SEPARATOR).map(str::to_owned).collect())
-            .unwrap_or_default(),
+        tags: split_tags(tags),
         location: row.try_get("location")?,
         country: row.try_get("country")?,
         work_from: row

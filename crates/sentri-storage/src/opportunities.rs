@@ -2,10 +2,11 @@
 //! updates and feed queries.
 
 use chrono::{DateTime, Utc};
+use futures_util::TryStreamExt;
 use sentri_core::{
     FeedItem, FeedQuery, FeedView, Flag, Opportunity, OpportunityId, PriceFilter, SortOrder,
 };
-use sqlx::{AssertSqlSafe, QueryBuilder, Sqlite, SqliteConnection};
+use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection};
 
 use crate::rows::{FEED_COLUMNS, FEED_FROM, cost_to_db, feed_item, salary_to_db, work_from_to_db};
 use crate::time::{opt_to_db, to_db};
@@ -121,6 +122,21 @@ impl Store {
         query: &FeedQuery,
         now: DateTime<Utc>,
     ) -> Result<Vec<FeedItem>, StorageError> {
+        let mut items = Vec::new();
+        self.for_each_item(query, now, |item| items.push(item))
+            .await?;
+        Ok(items)
+    }
+
+    /// Calls `each` with every item [`Store::list`] would return, in the same
+    /// order, while reading them: callers that keep only some items never
+    /// hold every row at once.
+    pub async fn for_each_item(
+        &self,
+        query: &FeedQuery,
+        now: DateTime<Utc>,
+        mut each: impl FnMut(FeedItem),
+    ) -> Result<(), StorageError> {
         let mut qb =
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
@@ -131,15 +147,74 @@ impl Store {
         if let Some(limit) = query.limit.filter(|_| !geography) {
             qb.push(" LIMIT ").push_bind(i64::from(limit));
         }
-        let rows = qb.build().fetch_all(&self.pool).await?;
-        let mut items = rows.iter().map(feed_item).collect::<Result<Vec<_>, _>>()?;
-        if geography {
-            items.retain(|item| query.geo_matches(&item.opportunity));
-            if let Some(limit) = query.limit {
-                items.truncate(limit as usize);
+        let mut left = query.limit.map_or(usize::MAX, |limit| limit as usize);
+        let mut rows = qb.build().fetch(&self.pool);
+        while left > 0
+            && let Some(row) = rows.try_next().await?
+        {
+            let item = feed_item(&row)?;
+            if geography && !query.geo_matches(&item.opportunity) {
+                continue;
+            }
+            left -= 1;
+            each(item);
+        }
+        Ok(())
+    }
+
+    /// How many items [`Store::list`] returns for `query` without a limit,
+    /// counted by SQLite instead of reading the rows.
+    pub async fn count_matching(
+        &self,
+        query: &FeedQuery,
+        now: DateTime<Utc>,
+    ) -> Result<usize, StorageError> {
+        Ok(self
+            .count_each(std::slice::from_ref(query), now)
+            .await?
+            .first()
+            .copied()
+            .unwrap_or_default())
+    }
+
+    /// [`Store::count_matching`] for several queries, all counted in a
+    /// single pass over the table.
+    pub async fn count_each(
+        &self,
+        queries: &[FeedQuery],
+        now: DateTime<Utc>,
+    ) -> Result<Vec<usize>, StorageError> {
+        let mut counts = vec![0; queries.len()];
+        // Places are read in Rust (see `list`): those are counted by listing.
+        let (in_sql, in_rust): (Vec<_>, Vec<_>) = queries
+            .iter()
+            .enumerate()
+            .partition(|(_, q)| !q.filters_geography());
+        if !in_sql.is_empty() {
+            let mut qb = QueryBuilder::<Sqlite>::new("SELECT ");
+            for (n, (_, query)) in in_sql.iter().enumerate() {
+                if n > 0 {
+                    qb.push(", ");
+                }
+                qb.push("COALESCE(SUM(CASE WHEN 1 = 1");
+                push_filters(&mut qb, query, now);
+                qb.push(" THEN 1 ELSE 0 END), 0)");
+            }
+            qb.push(FEED_FROM);
+            let row = qb.build().fetch_one(&self.pool).await?;
+            for (column, (slot, _)) in in_sql.iter().enumerate() {
+                let n: i64 = row.try_get(column)?;
+                counts[*slot] = usize::try_from(n).unwrap_or_default();
             }
         }
-        Ok(items)
+        for (slot, query) in in_rust {
+            let unlimited = FeedQuery {
+                limit: None,
+                ..query.clone()
+            };
+            counts[slot] = self.list(&unlimited, now).await?.len();
+        }
+        Ok(counts)
     }
 
     /// Number of stored opportunities.

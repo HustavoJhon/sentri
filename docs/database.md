@@ -11,6 +11,12 @@ defecto) en modo WAL.
   migración publicada; los cambios van en una nueva.
 - Cada migración queda verificada por los tests de `sentri-storage`, que crean
   bases nuevas desde cero.
+- Las migraciones solo avanzan: una base migrada por una versión nueva no la
+  abre un binario anterior («migration N was previously applied but is
+  missing»). Para volver atrás hace falta la copia de seguridad previa.
+- 0006 y 0007 solo añaden índices (deduplicación por `starts_at` y por
+  `(source_name, external_id)`, y orden de Noticias por fecha de
+  publicación); ver [performance.md](performance.md).
 
 ## Modelo
 

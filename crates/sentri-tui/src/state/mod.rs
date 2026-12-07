@@ -424,8 +424,11 @@ pub enum Level {
 /// Work the runtime must perform.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
-    /// Reload data for the current section with the current filters.
+    /// Reload the feed for the current section with the current filters,
+    /// and the overview (data changed).
     Load,
+    /// Reload only the feed (section, filters, sort or search changed).
+    LoadFeed,
     /// Refresh counters, charts and source health without reloading the list.
     RefreshOverview,
     Act(OpportunityId, Action),
@@ -762,7 +765,7 @@ impl State {
             self.auto_sort = Some(SortOrder::Relevance);
             self.query.sort = SortOrder::Deadline;
         }
-        let mut effects = vec![Effect::Load];
+        let mut effects = vec![Effect::LoadFeed];
         if self.current() == Section::Calendar {
             effects.extend(
                 self.calendar
@@ -849,9 +852,17 @@ impl State {
         }
     }
 
+    /// Reloads the feed and the dashboard overview, after data changed.
     fn reload(&mut self) -> Vec<Effect> {
         self.loading = true;
         vec![Effect::Load]
+    }
+
+    /// Reloads only the feed, after a change of section, filter, sort or
+    /// search: the overview's numbers stay the same.
+    fn refetch(&mut self) -> Vec<Effect> {
+        self.loading = true;
+        vec![Effect::LoadFeed]
     }
 
     fn toggle_flag(&mut self, flag: Flag) -> Vec<Effect> {
@@ -954,7 +965,7 @@ impl State {
         );
         self.info(message, Level::Info);
         self.selected = 0;
-        self.reload()
+        self.refetch()
     }
 
     fn cycle_sort(&mut self) -> Vec<Effect> {
@@ -963,7 +974,7 @@ impl State {
             SortOrder::Newest => SortOrder::Deadline,
             SortOrder::Deadline => SortOrder::Relevance,
         };
-        self.reload()
+        self.refetch()
     }
 
     fn open_detail(&mut self) -> Vec<Effect> {
@@ -985,7 +996,7 @@ impl State {
             }
             Command::Sort(order) => {
                 self.query.sort = order;
-                self.reload()
+                self.refetch()
             }
             Command::Toggle(filter) => self.toggle_filter(filter),
             Command::Worldwide => {
@@ -996,13 +1007,13 @@ impl State {
                 q.open_to_country = false;
                 self.info("Showing the whole world", Level::Info);
                 self.selected = 0;
-                self.reload()
+                self.refetch()
             }
             Command::OnlyRemote => {
                 self.query.modalities = vec![Modality::Online];
                 self.info("Filter modality: on (remote)", Level::Info);
                 self.selected = 0;
-                self.reload()
+                self.refetch()
             }
             Command::Search => {
                 self.mode = Mode::Search(LineInput::with_value(
@@ -1143,7 +1154,7 @@ impl State {
                     // Searching from a non-feed page jumps to Discover.
                     self.section = 1;
                 }
-                self.reload()
+                self.refetch()
             }
             _ => {
                 input.handle(key);
@@ -1252,7 +1263,7 @@ impl State {
                     self.detail_open = false;
                     self.focus = Focus::List;
                 } else if self.query.text.take().is_some() {
-                    return self.reload();
+                    return self.refetch();
                 }
             }
             KeyCode::Char('j') | KeyCode::Down => return self.on_vertical(1),
@@ -1781,7 +1792,7 @@ impl State {
                     w.check = onboarding::GitHubCheck::Checked(name, lookup);
                 }
             }
-            Msg::PersonalizationChanged => return Ok(self.reload()),
+            Msg::PersonalizationChanged => return Ok(self.refetch()),
             Msg::OnboardingFailed(text) => match &mut self.onboarding {
                 Some(w) => {
                     w.save_failed();
@@ -2026,13 +2037,13 @@ mod tests {
         assert_eq!(s.selected, 2);
         s.on_key(key(KeyCode::Char('g')));
         assert_eq!(s.selected, 0);
-        assert_eq!(s.on_key(key(KeyCode::Tab)), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Tab)), vec![Effect::LoadFeed]);
         assert_eq!(s.current(), Section::Feed(FeedView::News));
-        assert_eq!(s.on_key(key(KeyCode::Char('1'))), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Char('1'))), vec![Effect::LoadFeed]);
         assert_eq!(s.current(), Section::Dashboard);
         assert_eq!(
             s.on_key(key(KeyCode::BackTab)),
-            vec![Effect::Load],
+            vec![Effect::LoadFeed],
             "wraps to Settings"
         );
         assert_eq!(s.current(), Section::Settings);
@@ -2083,10 +2094,10 @@ mod tests {
         for c in "rust".chars() {
             s.on_key(key(KeyCode::Char(c)));
         }
-        assert_eq!(s.on_key(key(KeyCode::Enter)), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Enter)), vec![Effect::LoadFeed]);
         assert_eq!(s.query.text.as_deref(), Some("rust"));
         assert_eq!(s.effective_query().view, FeedView::All);
-        assert_eq!(s.on_key(key(KeyCode::Esc)), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Esc)), vec![Effect::LoadFeed]);
         assert_eq!(s.query.text, None);
     }
 
@@ -2115,7 +2126,7 @@ mod tests {
             s.palette_matches().first(),
             Some(&Command::GoTo(Section::Feed(FeedView::Saved)))
         );
-        assert_eq!(s.on_key(key(KeyCode::Enter)), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Enter)), vec![Effect::LoadFeed]);
         assert_eq!(s.current(), Section::Feed(FeedView::Saved));
         assert_eq!(s.mode, Mode::Normal);
     }
@@ -2123,7 +2134,7 @@ mod tests {
     #[test]
     fn quick_filters_and_sort_reload() {
         let mut s = loaded(0);
-        assert_eq!(s.on_key(key(KeyCode::Char('T'))), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Char('T'))), vec![Effect::LoadFeed]);
         assert!(s.query.with_travel);
         s.on_key(key(KeyCode::Char('S')));
         assert_eq!(s.query.sort, SortOrder::Newest);
@@ -2166,7 +2177,7 @@ mod tests {
         s.overview.config.discovery.countries = vec!["mx".into(), "PE".into()];
         s.overview.config.discovery.regions = vec![Region::Europe];
 
-        assert_eq!(s.on_key(key(KeyCode::Char('N'))), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Char('N'))), vec![Effect::LoadFeed]);
         assert_eq!(s.query.countries, ["PE"]);
         s.on_key(key(KeyCode::Char('N')));
         assert_eq!(s.query.countries, ["MX"], "followed countries, no repeats");
@@ -2197,7 +2208,7 @@ mod tests {
     #[test]
     fn modality_city_and_past_filters_cycle() {
         let mut s = loaded(0);
-        assert_eq!(s.on_key(key(KeyCode::Char('M'))), vec![Effect::Load]);
+        assert_eq!(s.on_key(key(KeyCode::Char('M'))), vec![Effect::LoadFeed]);
         assert_eq!(s.query.modalities, vec![Modality::Online]);
         s.on_key(key(KeyCode::Char('M')));
         assert_eq!(s.query.modalities, vec![Modality::Hybrid]);

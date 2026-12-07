@@ -15,12 +15,13 @@ sentri-sources = { path = "crates/sentri-sources" }
 sentri-app = { path = "crates/sentri-app" }
 sentri-tui = { path = "crates/sentri-tui" }
 
+aho-corasick = "1.1.5"
 anyhow = "1.0.104"
-async-trait = "0.1"
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 directories = "6.0.0"
 feed-rs = "=3.0.0"  # 3.1.0 swapped chrono for jiff (breaking)
+futures-util = { version = "0.3.34", default-features = false }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
 ratatui = "0.30.2"
 # Kitty, Sixel and iTerm2 graphics; no chafa (system library) needed.
@@ -39,7 +40,6 @@ toml = "1.2.1"
 toml_edit = "0.25.19"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-tui-input = "0.15.5"
 unicode-width = "0.2.2"
 url = { version = "2.5.8", features = ["serde"] }
 wiremock = "0.6.5"
@@ -57,5 +57,9 @@ missing_panics_doc = "allow"
 must_use_candidate = "allow"
 
 [profile.release]
-lto = "thin"
+# Whole-program LTO in one unit: 19 % smaller binary (22.5 → 18.2 MB on
+# x86_64 Linux) at the same speed, for about a minute more per release
+# build (see docs/performance.md).
+lto = "fat"
+codegen-units = 1
 strip = true

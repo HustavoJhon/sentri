@@ -278,9 +278,17 @@ impl Graphics {
             ..QueryStdioOptions::default()
         };
         let picker = Picker::from_query_stdio_with_options(options);
-        // A timed-out query also returns a (fallback) picker, so the reader
-        // thread is released either way; the runtime discards the reply.
-        release_probe();
+        // The query ends with a status report and its thread reads up to
+        // that reply, so a terminal that answered (any capability reported)
+        // left nothing behind. A timed-out query also returns a (fallback)
+        // picker with no capabilities: only then is the reader thread
+        // released and stdin drained, which costs 150-250 ms.
+        let answered = picker
+            .as_ref()
+            .is_ok_and(|picker| !picker.capabilities().is_empty());
+        if !answered {
+            release_probe();
+        }
         let picker = match picker {
             Ok(picker) => picker,
             Err(error) => {

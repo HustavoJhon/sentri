@@ -104,5 +104,21 @@ async fn tracks_source_health_with_backoff() {
         Some("timeout"),
         "last error remains visible"
     );
-    assert_eq!(store.source_states().await.unwrap().len(), 1);
+    store
+        .record_source_failure("atom", "dns", now())
+        .await
+        .unwrap();
+    let all = store.source_states().await.unwrap();
+    assert_eq!(
+        all.iter()
+            .map(|s| s.source_name.as_str())
+            .collect::<Vec<_>>(),
+        ["atom", "rss"]
+    );
+    for state in &all {
+        assert_eq!(
+            *state,
+            store.source_state(&state.source_name).await.unwrap()
+        );
+    }
 }

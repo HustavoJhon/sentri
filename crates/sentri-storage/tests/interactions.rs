@@ -1,7 +1,7 @@
 mod common;
 
 use common::{now, opp};
-use sentri_core::{Action, Category, FeedQuery, FeedView, Flag, OpportunityId};
+use sentri_core::{Action, Affinity, Category, FeedQuery, FeedView, Flag, OpportunityId};
 use sentri_storage::{StorageError, Store};
 
 async fn store_with_two() -> (Store, OpportunityId, OpportunityId) {
@@ -93,16 +93,41 @@ async fn history_records_every_action() {
 }
 
 #[tokio::test]
-async fn interacted_returns_signals_only() {
+async fn affinity_signals_cover_only_items_with_a_signal() {
     let (store, a, b) = store_with_two().await;
+    let mut trip = opp("https://t.example/", "Trip", Category::Fellowship);
+    trip.tags = vec!["rust".into(), "ai".into()];
+    trip.perks.accommodation_covered = Some(true);
+    let t = store.upsert_opportunity(&trip).await.unwrap().id();
     store.apply_action(a, Action::Viewed, now()).await.unwrap();
-    store
-        .apply_action(b, Action::Set(Flag::Liked), now())
-        .await
+    for (id, flag) in [(b, Flag::Dismissed), (t, Flag::Saved), (t, Flag::Liked)] {
+        store
+            .apply_action(id, Action::Set(flag), now())
+            .await
+            .unwrap();
+    }
+    let signals = store.affinity_signals().await.unwrap();
+    assert_eq!(signals.len(), 2, "a view alone is not a signal");
+    let fellowship = signals
+        .iter()
+        .find(|s| s.category == Category::Fellowship)
         .unwrap();
-    let items = store.interacted().await.unwrap();
-    assert_eq!(items.len(), 1);
-    assert_eq!(items[0].id, b);
+    let mut tags = fellowship.tags.clone();
+    tags.sort();
+    assert_eq!(tags, ["ai", "rust"]);
+    assert!(fellowship.offers_travel);
+    assert!(fellowship.state.saved && fellowship.state.liked);
+
+    // The same affinity as learning from the full items.
+    let full = [store.get(b).await.unwrap(), store.get(t).await.unwrap()];
+    assert_eq!(
+        Affinity::learn_from(
+            signals
+                .iter()
+                .map(sentri_storage::AffinitySignal::as_interacted)
+        ),
+        Affinity::learn(full.iter().map(|i| (&i.opportunity, &i.state)))
+    );
 }
 
 #[tokio::test]

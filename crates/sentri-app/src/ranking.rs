@@ -1,5 +1,8 @@
 //! Orders feed items by relevance and attaches the explanation.
 
+use std::cmp::Reverse;
+use std::collections::BinaryHeap;
+
 use chrono::{DateTime, Utc};
 use sentri_core::{
     Affinity, Discovery, FeedItem, FeedQuery, Profile, Relevance, Scorer, SortOrder, Weights,
@@ -26,29 +29,120 @@ pub fn rank(
     affinity: &Affinity,
     now: DateTime<Utc>,
 ) -> Vec<Ranked> {
-    let scorer = Scorer {
-        profile,
-        discovery,
-        weights,
-        affinity,
-        now,
-    };
-    let mut ranked: Vec<Ranked> = items
-        .into_iter()
-        .map(|item| Ranked {
-            relevance: scorer.score(&item.opportunity),
-            item,
-        })
-        .filter(|r| query.min_score.is_none_or(|min| r.relevance.score >= min))
-        .collect();
-    if query.sort == SortOrder::Relevance {
-        // Stable sort keeps the newest-first order from storage among ties.
-        ranked.sort_by_key(|r| std::cmp::Reverse(r.relevance.score));
+    let mut ranker = Ranker::new(
+        query,
+        &Scorer {
+            profile,
+            discovery,
+            weights,
+            affinity,
+            now,
+        },
+    );
+    for item in items {
+        ranker.push(item);
     }
-    if let Some(limit) = query.limit {
-        ranked.truncate(limit as usize);
+    ranker.finish()
+}
+
+/// [`rank`] one item at a time, keeping only what the result can hold: with
+/// a limit, the best `limit` items so far (ties keep arrival order, as a
+/// stable sort would), so memory does not grow with the candidates.
+#[derive(Debug)]
+pub struct Ranker<'a> {
+    scorer: sentri_core::scoring::Prepared<'a>,
+    min_score: Option<i32>,
+    by_relevance: bool,
+    limit: Option<usize>,
+    /// Arrival order of the next item.
+    seq: usize,
+    /// Relevance order with a limit: the worst kept item on top.
+    best: BinaryHeap<Reverse<Kept>>,
+    /// Otherwise, items in arrival order.
+    all: Vec<Kept>,
+}
+
+impl<'a> Ranker<'a> {
+    pub fn new(query: &FeedQuery, scorer: &Scorer<'a>) -> Self {
+        Self {
+            scorer: scorer.prepare(),
+            min_score: query.min_score,
+            by_relevance: query.sort == SortOrder::Relevance,
+            limit: query.limit.map(|limit| limit as usize),
+            seq: 0,
+            best: BinaryHeap::new(),
+            all: Vec::new(),
+        }
     }
-    ranked
+
+    pub fn push(&mut self, item: FeedItem) {
+        let relevance = self.scorer.score(&item.opportunity);
+        if self.min_score.is_some_and(|min| relevance.score < min) {
+            return;
+        }
+        let kept = Kept {
+            seq: self.seq,
+            ranked: Ranked { item, relevance },
+        };
+        self.seq += 1;
+        match self.limit {
+            Some(limit) if self.by_relevance => {
+                self.best.push(Reverse(kept));
+                if self.best.len() > limit {
+                    self.best.pop();
+                }
+            }
+            Some(limit) if self.all.len() >= limit => {}
+            _ => self.all.push(kept),
+        }
+    }
+
+    pub fn finish(self) -> Vec<Ranked> {
+        let mut kept = if self.best.is_empty() {
+            self.all
+        } else {
+            self.best.into_iter().map(|Reverse(kept)| kept).collect()
+        };
+        if self.by_relevance {
+            kept.sort_unstable_by(|a, b| b.cmp(a));
+        }
+        kept.into_iter().map(|k| k.ranked).collect()
+    }
+}
+
+/// A ranked item and its arrival order. Ordered from worst to best: lower
+/// score first, then later arrival.
+#[derive(Debug)]
+struct Kept {
+    seq: usize,
+    ranked: Ranked,
+}
+
+impl Kept {
+    fn key(&self) -> (i32, Reverse<usize>) {
+        (self.ranked.relevance.score, Reverse(self.seq))
+    }
+}
+
+impl PartialEq for Kept {
+    fn eq(&self, other: &Self) -> bool {
+        self.key() == other.key()
+    }
+}
+
+impl Eq for Kept {}
+
+impl PartialOrd for Kept {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Kept {
+    /// Greater is better.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.key().cmp(&other.key())
+    }
 }
 
 #[cfg(test)]
@@ -79,6 +173,57 @@ mod tests {
                 priority: Priority::High,
             }],
             ..Profile::default()
+        }
+    }
+
+    #[test]
+    fn keeping_the_best_while_reading_matches_a_stable_sort() {
+        let titles = ["Rust meetup", "Cooking", "Rust", "Gardening", "rust rust"];
+        let items: Vec<FeedItem> = (0..60)
+            .map(|i| item(i, titles[usize::try_from(i).unwrap() % titles.len()]))
+            .collect();
+        let (p, d, w, a, now) = (
+            profile(),
+            Discovery::default(),
+            Weights::default(),
+            Affinity::default(),
+            Utc::now(),
+        );
+        let scorer = Scorer {
+            profile: &p,
+            discovery: &d,
+            weights: &w,
+            affinity: &a,
+            now,
+        };
+        for (limit, sort, min_score) in [
+            (Some(7), SortOrder::Relevance, None),
+            (Some(0), SortOrder::Relevance, None),
+            (Some(100), SortOrder::Relevance, None),
+            (None, SortOrder::Relevance, Some(1)),
+            (Some(5), SortOrder::Newest, None),
+            (Some(5), SortOrder::Relevance, Some(1)),
+        ] {
+            let query = FeedQuery {
+                limit,
+                sort,
+                min_score,
+                ..FeedQuery::default()
+            };
+            let mut expected: Vec<(i64, i32)> = items
+                .iter()
+                .map(|i| (i.id.0, scorer.score(&i.opportunity).score))
+                .filter(|(_, score)| min_score.is_none_or(|min| *score >= min))
+                .collect();
+            if sort == SortOrder::Relevance {
+                expected.sort_by_key(|(_, score)| std::cmp::Reverse(*score));
+            }
+            expected.truncate(limit.map_or(usize::MAX, |l| l as usize));
+            let got: Vec<(i64, i32)> = rank(items.clone(), &query, &p, &d, &w, &a, now)
+                .iter()
+                .map(|r| (r.item.id.0, r.relevance.score))
+                .collect();
+            assert_eq!(got, expected, "{limit:?} {sort:?} {min_score:?}");
         }
     }
 
