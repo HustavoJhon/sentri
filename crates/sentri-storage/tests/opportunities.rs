@@ -217,7 +217,9 @@ async fn counts_match_the_listed_items() {
         limit: Some(0),
         ..FeedQuery::default()
     });
-    for q in queries {
+    let each = store.count_each(&queries, now()).await.unwrap();
+    assert_eq!(each.len(), queries.len());
+    for (q, counted) in queries.into_iter().zip(each) {
         let listed = store
             .list(
                 &FeedQuery {
@@ -229,6 +231,7 @@ async fn counts_match_the_listed_items() {
             .await
             .unwrap()
             .len();
+        assert_eq!(counted, listed, "{q:?}");
         assert_eq!(
             store.count_matching(&q, now()).await.unwrap(),
             listed,

@@ -161,16 +161,15 @@ impl Sentri {
         &self,
         views: &[sentri_core::FeedView],
     ) -> Result<Vec<(sentri_core::FeedView, usize)>, AppError> {
-        let now = Utc::now();
-        let mut counts = Vec::with_capacity(views.len());
-        for view in views {
-            let query = FeedQuery {
+        let queries: Vec<FeedQuery> = views
+            .iter()
+            .map(|view| FeedQuery {
                 sort: sentri_core::SortOrder::Newest,
                 ..FeedQuery::view(*view)
-            };
-            counts.push((*view, self.store.count_matching(&query, now).await?));
-        }
-        Ok(counts)
+            })
+            .collect();
+        let counts = self.store.count_each(&queries, Utc::now()).await?;
+        Ok(views.iter().copied().zip(counts).collect())
     }
 
     /// One item with its relevance explanation.
