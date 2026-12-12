@@ -130,6 +130,10 @@ impl Sentri {
         if storage_query.home_country.is_none() {
             storage_query.home_country = config.profile.home_code().map(str::to_owned);
         }
+        if storage_query.date.is_some() && storage_query.utc_offset == 0 {
+            // "Today" is the user's day, not UTC's.
+            storage_query.utc_offset = chrono::Local::now().offset().local_minus_utc();
+        }
         let profile = self.personal_profile(&config);
         let mut ranker = Ranker::new(
             query,
