@@ -128,3 +128,58 @@ async fn index_follows_inserts_edits_tags_and_deletes() {
     assert_eq!(matching(&pool, "sre").await, NONE);
     assert_eq!(matching(&pool, "kubernetes").await, NONE);
 }
+
+/// Many items: indexed search and combined filters agree with a plain scan
+/// in Rust, and stay fast.
+#[tokio::test]
+async fn large_dataset_search_matches_a_plain_scan() {
+    use sentri_core::{FeedQuery, FeedView, Kind, Modality, SortOrder};
+    const N: usize = 2000;
+    let words = [
+        "rust", "python", "cloud", "linux", "react", "postgres", "docker",
+    ];
+    let categories = [
+        Category::Job,
+        Category::Hackathon,
+        Category::Course,
+        Category::Meetup,
+    ];
+    let modalities = [Modality::Online, Modality::InPerson, Modality::Hybrid];
+    let store = Store::in_memory().await.unwrap();
+    let mut all = Vec::new();
+    for i in 0..N {
+        let mut o = opp(
+            &format!("https://big.example/{i}"),
+            &format!("{} {} role {i}", words[i % 7], words[(i / 7) % 7]),
+            categories[i % 4],
+        );
+        o.modality = modalities[i % 3];
+        o.tags = vec![words[(i / 3) % 7].to_owned()];
+        store.upsert_opportunity(&o).await.unwrap();
+        all.push(o);
+    }
+    let query = FeedQuery {
+        view: FeedView::All,
+        text: Some("rust".into()),
+        kinds: vec![Kind::Jobs, Kind::Hackathons],
+        modalities: vec![Modality::Online],
+        sort: SortOrder::Newest,
+        ..FeedQuery::default()
+    };
+    let expected = all
+        .iter()
+        .filter(|o| o.title.contains("rust") || o.tags.iter().any(|t| t == "rust"))
+        .filter(|o| matches!(o.category, Category::Job | Category::Hackathon))
+        .filter(|o| o.modality == Modality::Online)
+        .count();
+    assert!(expected > 0);
+    let started = std::time::Instant::now();
+    let count = store.count_matching(&query, common::now()).await.unwrap();
+    let listed = store.list(&query, common::now()).await.unwrap().len();
+    assert_eq!((count, listed), (expected, expected));
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}
