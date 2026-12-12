@@ -155,7 +155,7 @@ pub enum SortOrder {
 #[allow(clippy::struct_excessive_bools)]
 pub struct FeedQuery {
     pub view: FeedView,
-    /// Free text; every word must appear in title, summary, tags or location.
+    /// Search text; every term must match (syntax in [`crate::search`]).
     pub text: Option<String>,
     pub sources: Vec<SourceKind>,
     pub categories: Vec<Category>,
@@ -208,14 +208,9 @@ impl FeedQuery {
         crate::geo::matches(o, &self.countries, &self.regions)
     }
 
-    /// Lowercased search words.
-    pub fn words(&self) -> Vec<String> {
-        self.text
-            .as_deref()
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect()
+    /// The search text, parsed (see [`crate::search`]).
+    pub fn search(&self) -> crate::Search {
+        crate::Search::parse(self.text.as_deref().unwrap_or_default())
     }
 }
 
@@ -279,11 +274,12 @@ mod tests {
     }
 
     #[test]
-    fn splits_search_words() {
+    fn parses_the_search_text() {
         let q = FeedQuery {
-            text: Some("  Rust  AI ".into()),
+            text: Some("  Rust  org:Acme ".into()),
             ..FeedQuery::default()
         };
-        assert_eq!(q.words(), vec!["rust", "ai"]);
+        assert_eq!(q.search().terms.len(), 2);
+        assert!(FeedQuery::default().search().is_empty());
     }
 }

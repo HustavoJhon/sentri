@@ -241,7 +241,7 @@ async fn counts_match_the_listed_items() {
 }
 
 #[tokio::test]
-async fn searches_text_tags_and_escapes_wildcards() {
+async fn searches_words_prefixes_fields_and_ignores_punctuation() {
     let store = seeded().await;
     let search = |text: &str| FeedQuery {
         text: Some(text.into()),
@@ -253,12 +253,23 @@ async fn searches_text_tags_and_escapes_wildcards() {
     );
     assert_eq!(titles(&store, search("RUST")).await, ["Rust 100%"]);
     assert_eq!(titles(&store, search("100%")).await, ["Rust 100%"]);
-    assert_eq!(titles(&store, search("%")).await, ["Rust 100%"]);
+    assert_eq!(titles(&store, search("devel")).await, ["Backend Developer"]);
     assert_eq!(
-        titles(&store, search("backend rust")).await,
-        Vec::<String>::new()
+        titles(&store, search("berlín")).await,
+        ["Global Fellowship"]
     );
+    assert_eq!(titles(&store, search("tag:rust")).await, ["Rust 100%"]);
+    assert_eq!(
+        titles(&store, search("category:fellowship")).await,
+        ["Global Fellowship"]
+    );
+    assert_eq!(titles(&store, search("title:berlin")).await, NONE);
+    assert_eq!(titles(&store, search("backend rust")).await, NONE);
+    // Punctuation alone is not searchable: it filters nothing out.
+    assert_eq!(titles(&store, search("% \" _")).await.len(), 3);
 }
+
+const NONE: [&str; 0] = [];
 
 #[tokio::test]
 async fn upcoming_and_past_filters_use_event_dates_without_a_deadline() {

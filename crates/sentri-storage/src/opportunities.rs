@@ -562,17 +562,13 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             m.as_str()
         });
     }
-    for word in q.words() {
-        let pattern = like_pattern(&word);
-        qb.push(" AND (o.title LIKE ")
-            .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR COALESCE(o.summary, '') LIKE ")
-            .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR COALESCE(o.location, '') LIKE ")
-            .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR EXISTS (SELECT 1 FROM opportunity_tags t WHERE t.opportunity_id = o.id AND t.tag LIKE ")
-            .push_bind(pattern)
-            .push(" ESCAPE '\\'))");
+    // Full-text search (migration 0008); every value is quoted and bound.
+    if let Some(expr) = q.search().fts5() {
+        qb.push(
+            " AND o.id IN (SELECT rowid FROM opportunity_search WHERE opportunity_search MATCH ",
+        )
+        .push_bind(expr)
+        .push(")");
     }
     if let Some(location) = q.location.as_deref().filter(|l| !l.trim().is_empty()) {
         let pattern = like_pattern(location.trim());
