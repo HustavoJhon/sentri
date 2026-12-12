@@ -56,7 +56,8 @@ pub struct Ranker<'a> {
     /// Ordered by a score (relevance, interests, location), not by arrival.
     by_relevance: bool,
     limit: Option<usize>,
-    /// Arrival order of the next item.
+    /// Arrival order of the next item; also how many items passed
+    /// `min_score` so far.
     seq: usize,
     /// Relevance order with a limit: the worst kept item on top.
     best: BinaryHeap<Reverse<Kept>>,
@@ -104,6 +105,11 @@ impl<'a> Ranker<'a> {
             Some(limit) if self.all.len() >= limit => {}
             _ => self.all.push(kept),
         }
+    }
+
+    /// How many items passed the filters so far, kept or not.
+    pub const fn matched(&self) -> usize {
+        self.seq
     }
 
     pub fn finish(self) -> Vec<Ranked> {

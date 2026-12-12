@@ -34,4 +34,4 @@ pub use sentri_storage::{
     CollectionRun, Daily, DayActivity, DayEntry, EditState, HistoryEntry, Insights, NewEntry,
     Override, RunStatus, Sighting, SourceState, StanceChange, Stats,
 };
-pub use service::{AppError, Sentri};
+pub use service::{AppError, FeedPage, Sentri};
