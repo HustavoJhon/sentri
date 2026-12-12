@@ -20,6 +20,7 @@ pub mod profile;
 pub mod query;
 pub mod salary;
 pub mod scoring;
+pub mod search;
 pub mod source;
 pub mod text;
 
@@ -40,4 +41,5 @@ pub use profile::{Interest, Priority, Profile};
 pub use query::{FeedQuery, FeedView, PriceFilter, SortOrder};
 pub use salary::{Salary, SalaryPeriod};
 pub use scoring::{Affinity, Interacted, Reason, Relevance, Scorer, Weights};
+pub use search::{Search, SearchField};
 pub use source::SourceKind;
