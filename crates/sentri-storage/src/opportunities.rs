@@ -442,11 +442,27 @@ pub(crate) async fn write_effective(
     if result.rows_affected() == 0 {
         return Err(StorageError::NotFound(id));
     }
-    sqlx::query("DELETE FROM opportunity_tags WHERE opportunity_id = ?")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-    add_tags(conn, id, &o.tags).await
+    // Only what changed: every tag written re-indexes the item for search
+    // (migration 0008), and collection rewrites the same tags on every run.
+    let current: Vec<String> =
+        sqlx::query_scalar("SELECT tag FROM opportunity_tags WHERE opportunity_id = ?")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    for gone in current.iter().filter(|t| !o.tags.contains(t)) {
+        sqlx::query("DELETE FROM opportunity_tags WHERE opportunity_id = ? AND tag = ?")
+            .bind(id)
+            .bind(gone)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let added: Vec<String> = o
+        .tags
+        .iter()
+        .filter(|t| !current.contains(t))
+        .cloned()
+        .collect();
+    add_tags(conn, id, &added).await
 }
 
 async fn add_tags(
