@@ -649,3 +649,30 @@ async fn soonest_orders_by_the_next_date_ahead() {
     assert_eq!(got[..3], ["Tomorrow", "Deadline in 2", "Event in 9 days"]);
     assert_eq!(got.len(), 5, "past and undated items stay, last");
 }
+
+#[tokio::test]
+async fn kind_filter_mixes_categories_and_news() {
+    use sentri_core::{ContentKind, Kind};
+    let store = Store::in_memory().await.unwrap();
+    let job = opp("https://k.example/job", "Job", Category::Job);
+    let meetup = opp("https://k.example/meetup", "Meetup", Category::Meetup);
+    let mut headline = opp("https://k.example/news", "Story", Category::Job);
+    headline.content = ContentKind::News;
+    for o in [job, meetup, headline] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let of = |kinds: Vec<Kind>| FeedQuery {
+        view: FeedView::All,
+        kinds,
+        sort: SortOrder::Newest,
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(&store, of(vec![Kind::Jobs])).await,
+        ["Job"],
+        "news is not a job"
+    );
+    let mut mixed = titles(&store, of(vec![Kind::Events, Kind::News])).await;
+    mixed.sort();
+    assert_eq!(mixed, ["Meetup", "Story"]);
+}

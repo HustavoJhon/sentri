@@ -136,6 +136,79 @@ pub enum PriceFilter {
     Paid,
 }
 
+/// Kinds of item offered by the filter panel. Each groups the categories a
+/// person means by it; `News` is the news feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Jobs,
+    Internships,
+    Scholarships,
+    Hackathons,
+    Events,
+    Courses,
+    Competitions,
+    OpenSource,
+    News,
+    Communities,
+}
+
+impl Kind {
+    pub const ALL: [Self; 10] = [
+        Self::Jobs,
+        Self::Internships,
+        Self::Scholarships,
+        Self::Hackathons,
+        Self::Events,
+        Self::Courses,
+        Self::Competitions,
+        Self::OpenSource,
+        Self::News,
+        Self::Communities,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Jobs => "Jobs",
+            Self::Internships => "Internships",
+            Self::Scholarships => "Scholarships",
+            Self::Hackathons => "Hackathons",
+            Self::Events => "Events",
+            Self::Courses => "Courses",
+            Self::Competitions => "Competitions",
+            Self::OpenSource => "Open Source",
+            Self::News => "News",
+            Self::Communities => "Communities",
+        }
+    }
+
+    /// Categories of the kind; empty for news (a content kind).
+    pub const fn categories(self) -> &'static [Category] {
+        match self {
+            Self::Jobs => &[Category::Job],
+            Self::Internships => &[Category::Internship],
+            Self::Scholarships => &[
+                Category::Scholarship,
+                Category::Fellowship,
+                Category::Exchange,
+            ],
+            Self::Hackathons => &[Category::Hackathon],
+            Self::Events => &[
+                Category::Event,
+                Category::Conference,
+                Category::Workshop,
+                Category::Meetup,
+                Category::CallForSpeakers,
+            ],
+            Self::Courses => &[Category::Course, Category::Training],
+            Self::Competitions => &[Category::Competition],
+            Self::OpenSource => &[Category::OpenSource],
+            Self::News => &[],
+            Self::Communities => &[Category::Community],
+        }
+    }
+}
+
 /// What the user did with an item. A status filter keeps items in any of
 /// the selected states.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -327,6 +400,8 @@ pub struct FeedQuery {
     pub text: Option<String>,
     pub sources: Vec<SourceKind>,
     pub categories: Vec<Category>,
+    /// Items of any of these kinds (see [`Kind`]).
+    pub kinds: Vec<Kind>,
     pub modalities: Vec<Modality>,
     pub location: Option<String>,
     /// Cities: items in one of them, or in one of `countries`/`regions`

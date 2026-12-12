@@ -4,7 +4,7 @@
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
 use sentri_core::{
-    DateRange, FeedItem, FeedQuery, FeedView, Flag, ItemStatus, Opportunity, OpportunityId,
+    DateRange, FeedItem, FeedQuery, FeedView, Flag, ItemStatus, Kind, Opportunity, OpportunityId,
     PriceFilter, SortOrder,
 };
 use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection};
@@ -622,8 +622,27 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
     }
 }
 
-/// Filters added by the filter panel: status, source and date.
+/// Filters added by the filter panel: kind, status, source and date.
 fn push_status_source_date(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
+    if !q.kinds.is_empty() {
+        qb.push(" AND (");
+        for (n, kind) in q.kinds.iter().enumerate() {
+            if n > 0 {
+                qb.push(" OR ");
+            }
+            if *kind == Kind::News {
+                qb.push("o.content_kind = 'news'");
+            } else {
+                qb.push("(o.content_kind != 'news' AND o.category IN (");
+                let mut categories = qb.separated(", ");
+                for category in kind.categories() {
+                    categories.push_bind(category.as_str());
+                }
+                qb.push("))");
+            }
+        }
+        qb.push(")");
+    }
     if !q.statuses.is_empty() {
         let mut any = qb.separated(" OR ");
         any.push_unseparated(" AND (");

@@ -38,7 +38,9 @@ pub use opportunity::{
     Stance,
 };
 pub use profile::{Interest, Priority, Profile};
-pub use query::{DateFilter, DateRange, FeedQuery, FeedView, ItemStatus, PriceFilter, SortOrder};
+pub use query::{
+    DateFilter, DateRange, FeedQuery, FeedView, ItemStatus, Kind, PriceFilter, SortOrder,
+};
 pub use salary::{Salary, SalaryPeriod};
 pub use scoring::{Affinity, Interacted, Reason, Relevance, Scorer, Weights};
 pub use search::{Search, SearchField};
