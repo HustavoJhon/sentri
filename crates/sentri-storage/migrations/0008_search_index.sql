@@ -5,8 +5,9 @@
 -- lets a row be replaced or removed when its opportunity changes.
 --
 -- Tokenizer: Unicode-aware, accent-insensitive ("Perú" = "peru"); `+` and
--- `#` stay inside words so "C++" and "C#" are searchable. Prefix indexes
--- for 2 and 3 characters keep search-as-you-type fast.
+-- `#` stay inside words so "C++" and "C#" are searchable.
+-- No prefix indexes: they tripled the tokens written per item and did not
+-- make prefix queries faster (docs/performance.md).
 CREATE VIRTUAL TABLE opportunity_search USING fts5(
     title,
     body,       -- summary and requirements
@@ -17,27 +18,14 @@ CREATE VIRTUAL TABLE opportunity_search USING fts5(
     source,     -- connector name and kind
     content = '',
     contentless_delete = 1,
-    tokenize = "unicode61 remove_diacritics 2 tokenchars '+#'",
-    prefix = '2 3'
+    tokenize = "unicode61 remove_diacritics 2 tokenchars '+#'"
 );
 
--- Every write path (collection, manual edits, reclassification) goes through
--- these triggers, so the index never needs application code to stay current.
+-- Storage indexes a new item once, after its tags are written
+-- (`opportunities::reindex`); from then on every change to the row
+-- (collection, manual edits, reclassification) goes through these triggers.
 -- Updates re-index only when an indexed column actually changed: collection
 -- rewrites rows with the same values on every run.
-CREATE TRIGGER opportunity_search_insert AFTER INSERT ON opportunities BEGIN
-    INSERT OR REPLACE INTO opportunity_search
-        (rowid, title, body, org, place, category, tags, source)
-    SELECT o.id, o.title,
-           COALESCE(o.summary, '') || ' ' || COALESCE(o.requirements, ''),
-           COALESCE(o.author_name, '') || ' ' || COALESCE(o.author_handle, ''),
-           COALESCE(o.location, '') || ' ' || COALESCE(o.country, '') || ' ' || COALESCE(o.work_from, ''),
-           o.category || ' ' || o.content_kind,
-           (SELECT GROUP_CONCAT(t.tag, ' ') FROM opportunity_tags t WHERE t.opportunity_id = o.id),
-           o.source_name || ' ' || o.source_kind
-    FROM opportunities o WHERE o.id = new.id;
-END;
-
 CREATE TRIGGER opportunity_search_update AFTER UPDATE OF
     title, summary, requirements, author_name, author_handle, location, country,
     work_from, category, content_kind, source_name, source_kind
@@ -65,33 +53,9 @@ CREATE TRIGGER opportunity_search_delete AFTER DELETE ON opportunities BEGIN
     DELETE FROM opportunity_search WHERE rowid = old.id;
 END;
 
--- Tags live in their own table: re-index the opportunity when they change.
--- (After a cascade delete the SELECT finds nothing and nothing is written.)
-CREATE TRIGGER opportunity_search_tag_insert AFTER INSERT ON opportunity_tags BEGIN
-    INSERT OR REPLACE INTO opportunity_search
-        (rowid, title, body, org, place, category, tags, source)
-    SELECT o.id, o.title,
-           COALESCE(o.summary, '') || ' ' || COALESCE(o.requirements, ''),
-           COALESCE(o.author_name, '') || ' ' || COALESCE(o.author_handle, ''),
-           COALESCE(o.location, '') || ' ' || COALESCE(o.country, '') || ' ' || COALESCE(o.work_from, ''),
-           o.category || ' ' || o.content_kind,
-           (SELECT GROUP_CONCAT(t.tag, ' ') FROM opportunity_tags t WHERE t.opportunity_id = o.id),
-           o.source_name || ' ' || o.source_kind
-    FROM opportunities o WHERE o.id = new.opportunity_id;
-END;
-
-CREATE TRIGGER opportunity_search_tag_delete AFTER DELETE ON opportunity_tags BEGIN
-    INSERT OR REPLACE INTO opportunity_search
-        (rowid, title, body, org, place, category, tags, source)
-    SELECT o.id, o.title,
-           COALESCE(o.summary, '') || ' ' || COALESCE(o.requirements, ''),
-           COALESCE(o.author_name, '') || ' ' || COALESCE(o.author_handle, ''),
-           COALESCE(o.location, '') || ' ' || COALESCE(o.country, '') || ' ' || COALESCE(o.work_from, ''),
-           o.category || ' ' || o.content_kind,
-           (SELECT GROUP_CONCAT(t.tag, ' ') FROM opportunity_tags t WHERE t.opportunity_id = o.id),
-           o.source_name || ' ' || o.source_kind
-    FROM opportunities o WHERE o.id = old.opportunity_id;
-END;
+-- Tags live in their own table: storage re-indexes an item once after
+-- changing them. A trigger per tag row would rebuild the same index row
+-- once per tag.
 
 -- Index what existing databases already hold (once).
 INSERT INTO opportunity_search (rowid, title, body, org, place, category, tags, source)

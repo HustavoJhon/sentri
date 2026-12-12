@@ -47,6 +47,7 @@ impl Store {
         } else {
             let id = insert(&mut tx, o, now).await?;
             add_tags(&mut tx, id, &o.tags).await?;
+            reindex(&mut tx, id).await?;
             crate::layers::save_detected(&mut tx, id, o).await?;
             Upsert::Inserted(OpportunityId(id))
         };
@@ -443,8 +444,8 @@ pub(crate) async fn write_effective(
     if result.rows_affected() == 0 {
         return Err(StorageError::NotFound(id));
     }
-    // Only what changed: every tag written re-indexes the item for search
-    // (migration 0008), and collection rewrites the same tags on every run.
+    // Only what changed: collection rewrites the same tags on every run, and
+    // a change means re-indexing the item for search.
     let current: Vec<String> =
         sqlx::query_scalar("SELECT tag FROM opportunity_tags WHERE opportunity_id = ?")
             .bind(id)
@@ -463,7 +464,33 @@ pub(crate) async fn write_effective(
         .filter(|t| !current.contains(t))
         .cloned()
         .collect();
-    add_tags(conn, id, &added).await
+    add_tags(conn, id, &added).await?;
+    if !added.is_empty() || current.iter().any(|t| !o.tags.contains(t)) {
+        reindex(conn, id).await?;
+    }
+    Ok(())
+}
+
+/// Writes an item's row of the search index (migration 0008): new items,
+/// once their tags are stored, and tag changes. Later changes to the row
+/// itself are indexed by triggers.
+async fn reindex(conn: &mut SqliteConnection, id: i64) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO opportunity_search
+             (rowid, title, body, org, place, category, tags, source)
+         SELECT o.id, o.title,
+                COALESCE(o.summary, '') || ' ' || COALESCE(o.requirements, ''),
+                COALESCE(o.author_name, '') || ' ' || COALESCE(o.author_handle, ''),
+                COALESCE(o.location, '') || ' ' || COALESCE(o.country, '') || ' ' || COALESCE(o.work_from, ''),
+                o.category || ' ' || o.content_kind,
+                (SELECT GROUP_CONCAT(t.tag, ' ') FROM opportunity_tags t WHERE t.opportunity_id = o.id),
+                o.source_name || ' ' || o.source_kind
+         FROM opportunities o WHERE o.id = ?",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 async fn add_tags(
