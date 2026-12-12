@@ -182,6 +182,8 @@ sentri                                  # opens the TUI
 sentri add https://example.com/event    # adds a link with its metadata
 sentri feed --view jobs --free --upcoming
 sentri search rust --category open_source
+sentri search 'tech:react org:acme' --kind jobs --status saved
+sentri feed --date week --city Cusco --sort soonest
 sentri show 42                          # details and score explanation
 sentri like 42                          # toggles like
 sentri save 42
@@ -206,7 +208,7 @@ sentri backup ~/backups/sentri.db
 | `sentri add URL` | Adds a link and reads its public metadata. |
 | `sentri edit ID` | Corrects or completes fields; `--set field=value` and `--reset field`. |
 | `sentri feed --view …` | Feed filtered by section: `discover`, `news`, `jobs`, `courses`, `events`, `hackathons`, `scholarships`, `volunteering`, `open-source`, `travel`… |
-| `sentri search …` | Searches by keywords with the same filters as the feed. |
+| `sentri search …` | Searches as in the TUI (`org:`, `place:`, `tag:`, `tech:`, phrases) with the same filters as the feed: `--kind`, `--status`, `--date`, `--city`, `--from <source>`, `--sort`. |
 | `sentri show ID` | Details and relevance explanation. |
 | `sentri like/save/dismiss ID` | Toggles an interaction. |
 | `sentri mark/unmark ID FLAG` | Status: `applied`, `enrolled`, `completed`, `interesting`… |
@@ -237,9 +239,11 @@ sentri backup ~/backups/sentri.db
 | `o` | Open the original link |
 | `z` | View the image full screen (`Esc` closes) |
 | `n` | Add a link |
-| `/` | Search |
+| `/` | Search as you type (`org:`, `place:`, `tag:`, `tech:`… fields) |
+| `f` | Filter panel: kind, place, modality, status, date, source, sort |
+| `X` | Clear every filter |
 | `:` `Ctrl-p` | Command palette |
-| `S` | Change order: relevance → newest → deadline |
+| `S` | Change order: relevance, newest, soonest, deadline, interests, location |
 | `E` | Edit every field and your notes |
 | `v` | Card density |
 | `R` | Collect now |
