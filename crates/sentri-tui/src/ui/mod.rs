@@ -12,6 +12,7 @@ mod dashboard;
 mod detail;
 mod editor;
 mod feed;
+mod filters;
 mod history;
 pub mod image;
 mod onboarding;
@@ -116,7 +117,61 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
     }
 }
 
+/// The search being typed, where the status bar was: results stay in view.
+fn draw_search_bar(
+    frame: &mut Frame,
+    area: Rect,
+    state: &State,
+    input: &crate::input::LineInput,
+    theme: &Theme,
+) {
+    let scope = match state.effective_query().view {
+        sentri_core::FeedView::All => "everywhere".to_owned(),
+        view => format!("in {}", view.label()),
+    };
+    let count = if state.loading || state.debounce.pending {
+        "…".to_owned()
+    } else {
+        format!("{} results", state.total)
+    };
+    let right = Line::from(vec![
+        Span::styled(format!("{count} {scope} "), theme.good()),
+        Span::styled(" ⏎ ", theme.key()),
+        Span::styled(" keep ", theme.muted()),
+        Span::styled(" esc ", theme.key()),
+        Span::styled(" undo ", theme.muted()),
+    ])
+    .right_aligned();
+    let line = Line::from(vec![
+        Span::styled(" / ", theme.accent()),
+        Span::styled(input.value(), theme.title()),
+    ]);
+    let style = Style::new().bg(theme.p.bg0_h);
+    frame.render_widget(Paragraph::new(line).style(style), area);
+    if area.width >= MEDIUM {
+        frame.render_widget(Paragraph::new(right), area);
+    }
+    let x = area.x + 3 + u16::try_from(input.cursor()).unwrap_or(u16::MAX);
+    frame.set_cursor_position(ratatui::layout::Position::new(
+        x.min(area.right().saturating_sub(1)),
+        area.y,
+    ));
+}
+
+/// Most chips shown in the header; the rest are summed up as "+N".
+const MAX_CHIPS: usize = 3;
+
 fn active_filters(state: &State) -> Vec<String> {
+    let mut chips = all_filters(state);
+    if chips.len() > MAX_CHIPS {
+        let rest = chips.len() - (MAX_CHIPS - 1);
+        chips.truncate(MAX_CHIPS - 1);
+        chips.push(format!("+{rest} · f"));
+    }
+    chips
+}
+
+fn all_filters(state: &State) -> Vec<String> {
     let q = &state.query;
     let mut chips = Vec::new();
     if q.sort != SortOrder::Relevance {
@@ -146,8 +201,15 @@ fn active_filters(state: &State) -> Vec<String> {
     if let Some(location) = q.location.as_deref().filter(|l| !l.trim().is_empty()) {
         chips.push(location.to_owned());
     }
+    chips.extend(q.cities.iter().cloned());
     chips.extend(q.countries.iter().cloned());
     chips.extend(q.regions.iter().map(|r| r.label().to_owned()));
+    chips.extend(q.kinds.iter().map(|k| k.label().to_lowercase()));
+    chips.extend(q.statuses.iter().map(|s| s.label().to_lowercase()));
+    if let Some(date) = q.date {
+        chips.push(date.label().to_lowercase());
+    }
+    chips.extend(q.source_names.iter().cloned());
     chips
 }
 
@@ -368,6 +430,7 @@ fn hints(state: &State) -> Vec<(String, &'static str)> {
         .collect(),
         Section::Feed(_) => [
             (KeyAction::Search, "search"),
+            (KeyAction::Filters, "filters"),
             (KeyAction::Like, "like"),
             (KeyAction::Save, "save"),
             (KeyAction::Dismiss, "dismiss"),
@@ -375,6 +438,8 @@ fn hints(state: &State) -> Vec<(String, &'static str)> {
             (KeyAction::Density, "density"),
         ]
         .into_iter()
+        // A newer action can be left without a key (see `yields_default`).
+        .filter(|(a, _)| !a.yields_default() || state.keymap.values().any(|b| b == a))
         .map(|(a, w)| (key_of(state, a), w))
         .collect(),
     };
@@ -385,6 +450,10 @@ fn hints(state: &State) -> Vec<(String, &'static str)> {
 }
 
 fn draw_status(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
+    if let crate::state::Mode::Search { input, .. } = &state.mode {
+        draw_search_bar(frame, area, state, input, theme);
+        return;
+    }
     let line = if let Some((text, level)) = &state.message {
         let style = match level {
             Level::Info => theme.dim(),
@@ -490,7 +559,7 @@ mod tests {
     #[test]
     fn wide_layout_shows_sidebar_feed_and_details() {
         let mut state = State::default();
-        state.on_msg(Msg::Loaded(vec![sample()]));
+        state.on_msg(Msg::loaded(vec![sample()]));
         let screen = render(140, 40, &mut state);
         assert!(screen.contains("SENTRI"));
         assert!(screen.contains("Dashboard"));
@@ -503,9 +572,45 @@ mod tests {
     }
 
     #[test]
+    fn search_bar_and_filter_panel_leave_results_visible() {
+        let mut state = State::default();
+        state.on_msg(Msg::Loaded {
+            items: vec![sample()],
+            total: 1234,
+        });
+        state.query.text = Some("cusco".into());
+        state.mode = Mode::Search {
+            input: crate::input::LineInput::with_value("cusco"),
+            before: None,
+        };
+        let screen = render(140, 40, &mut state);
+        assert!(screen.contains(" / cusco"));
+        assert!(screen.contains("1234 results everywhere"));
+        assert!(screen.contains("1/1 of 1234"));
+        assert!(
+            screen.contains("AI Hackathon Cusco"),
+            "results stay in view"
+        );
+
+        state.query.kinds = vec![sentri_core::Kind::Hackathons, sentri_core::Kind::Events];
+        state.query.statuses = vec![sentri_core::ItemStatus::Saved];
+        state.query.with_travel = true;
+        state.mode = Mode::Filters(crate::state::filters::FilterPanel::default());
+        let screen = render(140, 40, &mut state);
+        assert!(screen.contains("Filters"));
+        assert!(screen.contains("Kind (2)"));
+        assert!(screen.contains("(•) Relevance"));
+        assert!(screen.contains("[+2 · f]"), "chips summed up: {screen}");
+        // Small terminals draw without panicking.
+        for (w, h) in [(40, 10), (20, 5), (80, 24)] {
+            render(w, h, &mut state);
+        }
+    }
+
+    #[test]
     fn narrow_layout_hides_sidebar_and_details() {
         let mut state = State::default();
-        state.on_msg(Msg::Loaded(vec![sample()]));
+        state.on_msg(Msg::loaded(vec![sample()]));
         let screen = render(60, 20, &mut state);
         assert!(!screen.contains("Dashboard"));
         assert!(screen.contains("AI Hackathon"));
@@ -637,7 +742,7 @@ mod tests {
     #[test]
     fn densities_change_card_height_and_mark_new_items() {
         let mut state = State::default();
-        state.on_msg(Msg::Loaded(vec![sample()]));
+        state.on_msg(Msg::loaded(vec![sample()]));
         for density in [Density::Compact, Density::Comfortable, Density::Detailed] {
             state.density = density;
             let screen = render(140, 30, &mut state);
@@ -653,7 +758,7 @@ mod tests {
             section: 0,
             ..State::default()
         };
-        state.on_msg(Msg::Loaded(vec![sample()]));
+        state.on_msg(Msg::loaded(vec![sample()]));
         let screen = render(120, 30, &mut state);
         assert!(screen.contains("Top recommendations"));
         assert!(screen.contains("Upcoming dates"));
@@ -723,7 +828,7 @@ mod tests {
                 ..State::default()
             };
             state.ui.ascii_icons = true;
-            state.on_msg(Msg::Loaded(vec![item.clone()]));
+            state.on_msg(Msg::loaded(vec![item.clone()]));
             let screen = render(150, 44, &mut state);
             let bad: String = screen.chars().filter(|c| !c.is_ascii()).collect();
             assert!(
@@ -756,7 +861,7 @@ mod tests {
                             ..State::default()
                         };
                         state.ui.ascii_icons = ascii;
-                        state.on_msg(Msg::Loaded(vec![long.clone(), sample()]));
+                        state.on_msg(Msg::loaded(vec![long.clone(), sample()]));
                         state.on_msg(Msg::Image(
                             "https://img.example/a.png".into(),
                             Some(thumb.clone()),
@@ -784,7 +889,7 @@ mod tests {
         let thumb = sentri_app::Thumbnail::from_pixels(4, 2, &[[200, 120, 40]; 8]).unwrap();
         for (w, h) in [(60, 20), (170, 45)] {
             let mut state = State::default();
-            state.on_msg(Msg::Loaded(vec![sample()]));
+            state.on_msg(Msg::loaded(vec![sample()]));
             let url = "https://img.example/a.png".to_owned();
             state.on_msg(Msg::Image(url.clone(), Some(thumb.clone())));
             state.mode = crate::state::Mode::ImageViewer {
@@ -837,7 +942,7 @@ mod tests {
                             ..State::default()
                         };
                         state.ui.ascii_icons = ascii;
-                        state.on_msg(Msg::Loaded(vec![sample(), job.clone()]));
+                        state.on_msg(Msg::loaded(vec![sample(), job.clone()]));
                         let screen = render(w, h, &mut state);
                         assert_eq!(screen.lines().count(), usize::from(h));
                         if let [widget] = widgets.as_slice()
@@ -872,7 +977,7 @@ mod tests {
     #[test]
     fn narrow_terminals_keep_a_section_rail() {
         let mut state = State::default();
-        state.on_msg(Msg::Loaded(vec![sample()]));
+        state.on_msg(Msg::loaded(vec![sample()]));
         let screen = render(64, 24, &mut state);
         assert_eq!(state.hit.sidebar.width, RAIL_WIDTH);
         let rows: Vec<&str> = screen.lines().collect();
@@ -894,7 +999,7 @@ mod tests {
     #[test]
     fn records_hit_areas_for_mouse() {
         let mut state = State::default();
-        state.on_msg(Msg::Loaded(vec![sample()]));
+        state.on_msg(Msg::loaded(vec![sample()]));
         render(140, 40, &mut state);
         assert_eq!(state.hit.sidebar.width, SIDEBAR_WIDTH);
         assert!(state.hit.list.width > 0);

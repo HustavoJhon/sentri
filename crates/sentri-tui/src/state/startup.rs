@@ -589,7 +589,7 @@ mod tests {
             ..State::default()
         };
         assert!(state.splash_visible());
-        state.on_msg(Msg::Loaded(Vec::new()));
+        state.on_msg(Msg::loaded(Vec::new()));
         state.on_msg(Msg::Profile(ProfileState::NotConfigured));
         let s = state.startup.as_ref().unwrap();
         assert_eq!(

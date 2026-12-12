@@ -80,11 +80,17 @@ fn collecting_lines<'a>(
 pub fn render(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme, title: &str) {
     let focused = state.focus == crate::state::Focus::List;
     let count = state.items.len();
+    // "of 1234" when more items match than the list holds.
+    let of_total = if state.total > count {
+        format!(" of {}", state.total)
+    } else {
+        String::new()
+    };
     let heading = if count == 0 {
         title.to_owned()
     } else {
         format!(
-            "{title} · {}/{count} · {}",
+            "{title} · {}/{count}{of_total} · {}",
             state.selected + 1,
             state.density.label()
         )
@@ -106,7 +112,9 @@ pub fn render(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme, t
         let text = if state.loading {
             "Loading…".to_owned()
         } else if state.query.text.is_some() {
-            "Nothing matches this search. Esc clears it.".to_owned()
+            "Nothing matches this search. Esc clears it; X clears every filter.".to_owned()
+        } else if crate::state::filters::any_active(&state.query) {
+            "Nothing matches these filters. f changes them; X clears them all.".to_owned()
         } else {
             "No opportunities here yet.\n\nPress n to add a link you found, R to collect from sources, or : for the command palette.".to_owned()
         };

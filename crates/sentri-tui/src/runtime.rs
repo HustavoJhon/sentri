@@ -347,6 +347,11 @@ fn spawn_terminal_reader(tx: UnboundedSender<Event>) {
     });
 }
 
+/// Pause after the last keystroke (search) or toggle (filter panel) before
+/// the feed reloads: fast typing costs one query, and the pause stays under
+/// what feels instant.
+const DEBOUNCE: Duration = Duration::from_millis(120);
+
 /// Sources fetched at the same time. Most live on different hosts; the few
 /// that share one (Google News, Get on Board) stay well under rate limits.
 const COLLECT_PARALLELISM: usize = 4;
@@ -358,6 +363,12 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
     match effect {
         // Feed and overview loads go through `Loads`.
         Effect::Load | Effect::LoadFeed | Effect::RefreshOverview => {}
+        Effect::Debounce(generation) => {
+            tokio::spawn(async move {
+                tokio::time::sleep(DEBOUNCE).await;
+                let _ = tx.send(Msg::Debounced(generation));
+            });
+        }
         Effect::Act(id, action) => {
             tokio::spawn(async move {
                 let msg = match app.act(id, action).await {
@@ -723,15 +734,15 @@ fn execute_detail(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
 
 async fn load(app: &Sentri, query: &FeedQuery) -> Msg {
     let started = std::time::Instant::now();
-    match app.feed(query).await {
-        Ok(items) => {
+    match app.feed_page(query).await {
+        Ok(sentri_app::FeedPage { items, total }) => {
             tracing::debug!(
                 target: "sentri::perf",
                 items = items.len(),
                 ms = started.elapsed().as_millis(),
                 "feed loaded"
             );
-            Msg::Loaded(items)
+            Msg::Loaded { items, total }
         }
         Err(e) => Msg::Failed(format!("Could not load the feed: {e}")),
     }

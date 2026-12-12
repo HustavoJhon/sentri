@@ -114,19 +114,13 @@ fn image_viewer(
 pub fn render(frame: &mut Frame, state: &State, theme: &Theme) {
     let area = frame.area();
     match &state.mode {
-        Mode::Normal | Mode::Editor(_) => {}
+        // The search is drawn in the status bar, so results stay in view.
+        Mode::Normal | Mode::Editor(_) | Mode::Search { .. } => {}
         Mode::Help => help(frame, area, state, theme),
         Mode::ConfirmQuit => confirm_quit(frame, area, theme),
         Mode::ImageViewer { url, title } => image_viewer(frame, area, state, theme, url, title),
         Mode::Palette { input, selected } => palette(frame, area, state, theme, input, *selected),
-        Mode::Search(input) => prompt(
-            frame,
-            area,
-            theme,
-            "Search",
-            "Words must all appear (title, summary, tags, location). Enter applies, Esc cancels.",
-            input,
-        ),
+        Mode::Filters(panel) => super::filters::render(frame, area, state, panel, theme),
         Mode::AddLink(input) => prompt(
             frame,
             area,
