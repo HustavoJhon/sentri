@@ -225,9 +225,7 @@ impl Command {
     pub fn label(self) -> String {
         match self {
             Self::GoTo(section) => format!("Go to {}", section.label()),
-            Self::Sort(SortOrder::Relevance) => "Sort by relevance".into(),
-            Self::Sort(SortOrder::Newest) => "Sort by newest".into(),
-            Self::Sort(SortOrder::Deadline) => "Sort by deadline".into(),
+            Self::Sort(order) => format!("Sort by {}", order.label()),
             Self::Toggle(filter) => format!("Toggle filter: {}", filter.label()),
             Self::Worldwide => "Show the whole world (clear place filters)".into(),
             Self::OnlyRemote => "Only remote".into(),
@@ -243,10 +241,8 @@ impl Command {
     pub fn all() -> Vec<Self> {
         let mut commands: Vec<Self> = vec![Self::AddLink, Self::Search, Self::Collect];
         commands.extend(Section::ALL.map(Self::GoTo));
+        commands.extend(SortOrder::ALL.map(Self::Sort));
         commands.extend([
-            Self::Sort(SortOrder::Relevance),
-            Self::Sort(SortOrder::Newest),
-            Self::Sort(SortOrder::Deadline),
             Self::Toggle(QuickFilter::Free),
             Self::Toggle(QuickFilter::Travel),
             Self::Toggle(QuickFilter::Upcoming),
@@ -969,11 +965,7 @@ impl State {
     }
 
     fn cycle_sort(&mut self) -> Vec<Effect> {
-        self.query.sort = match self.query.sort {
-            SortOrder::Relevance => SortOrder::Newest,
-            SortOrder::Newest => SortOrder::Deadline,
-            SortOrder::Deadline => SortOrder::Relevance,
-        };
+        self.query.sort = self.query.sort.next();
         self.refetch()
     }
 

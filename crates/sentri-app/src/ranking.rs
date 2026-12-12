@@ -52,6 +52,8 @@ pub fn rank(
 pub struct Ranker<'a> {
     scorer: sentri_core::scoring::Prepared<'a>,
     min_score: Option<i32>,
+    sort: SortOrder,
+    /// Ordered by a score (relevance, interests, location), not by arrival.
     by_relevance: bool,
     limit: Option<usize>,
     /// Arrival order of the next item.
@@ -67,7 +69,8 @@ impl<'a> Ranker<'a> {
         Self {
             scorer: scorer.prepare(),
             min_score: query.min_score,
-            by_relevance: query.sort == SortOrder::Relevance,
+            sort: query.sort,
+            by_relevance: query.sort.by_score(),
             limit: query.limit.map(|limit| limit as usize),
             seq: 0,
             best: BinaryHeap::new(),
@@ -76,11 +79,17 @@ impl<'a> Ranker<'a> {
     }
 
     pub fn push(&mut self, item: FeedItem) {
-        let relevance = self.scorer.score(&item.opportunity);
+        let (relevance, parts) = self.scorer.score_parts(&item.opportunity);
         if self.min_score.is_some_and(|min| relevance.score < min) {
             return;
         }
+        let key = match self.sort {
+            SortOrder::Interests => parts.interests,
+            SortOrder::Location => parts.location,
+            _ => relevance.score,
+        };
         let kept = Kept {
+            key,
             seq: self.seq,
             ranked: Ranked { item, relevance },
         };
@@ -114,13 +123,15 @@ impl<'a> Ranker<'a> {
 /// score first, then later arrival.
 #[derive(Debug)]
 struct Kept {
+    /// What the sort orders by; ties fall back to relevance, then arrival.
+    key: i32,
     seq: usize,
     ranked: Ranked,
 }
 
 impl Kept {
-    fn key(&self) -> (i32, Reverse<usize>) {
-        (self.ranked.relevance.score, Reverse(self.seq))
+    fn key(&self) -> (i32, i32, Reverse<usize>) {
+        (self.key, self.ranked.relevance.score, Reverse(self.seq))
     }
 }
 
@@ -280,5 +291,40 @@ mod tests {
             Utc::now(),
         );
         assert_eq!(ranked[0].item.id.0, 1);
+    }
+
+    #[test]
+    fn interests_and_location_orders_use_their_share_of_the_score() {
+        let mut rust_far = item(1, "Rust conference");
+        rust_far.opportunity.location = Some("Berlin, Germany".into());
+        rust_far.opportunity.modality = sentri_core::Modality::InPerson;
+        let mut near = item(2, "Cooking club");
+        near.opportunity.location = Some("Cusco, Peru".into());
+        near.opportunity.modality = sentri_core::Modality::InPerson;
+        let p = Profile {
+            home_city: Some("Cusco".into()),
+            country_code: Some("PE".into()),
+            ..profile()
+        };
+        let order = |sort: SortOrder| -> Vec<i64> {
+            let query = FeedQuery {
+                sort,
+                ..FeedQuery::default()
+            };
+            rank(
+                vec![rust_far.clone(), near.clone()],
+                &query,
+                &p,
+                &Discovery::default(),
+                &Weights::default(),
+                &Affinity::default(),
+                Utc::now(),
+            )
+            .iter()
+            .map(|r| r.item.id.0)
+            .collect()
+        };
+        assert_eq!(order(SortOrder::Interests), [1, 2]);
+        assert_eq!(order(SortOrder::Location), [2, 1]);
     }
 }

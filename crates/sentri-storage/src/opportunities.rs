@@ -141,7 +141,7 @@ impl Store {
         let mut qb =
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
-        push_order(&mut qb, query);
+        push_order(&mut qb, query, now);
         // Countries, regions and published candidate locations are read in
         // Rust (see `sentri_core::geo`), so the limit applies afterwards.
         let geography = query.filters_geography();
@@ -695,19 +695,42 @@ fn push_date(qb: &mut QueryBuilder<Sqlite>, range: &DateRange) {
     qb.push("))");
 }
 
-fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery) {
+fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
     let order = match (q.view, q.sort) {
         (FeedView::History, _) => " ORDER BY i.last_viewed_at DESC, o.id DESC",
         (_, SortOrder::Deadline) => {
             " ORDER BY o.deadline IS NULL, o.deadline ASC, o.discovered_at DESC, o.id DESC"
         }
+        (_, SortOrder::Soonest) => {
+            // The next date still ahead: start or deadline, whichever comes
+            // first. Past and undated items go last.
+            let now = to_db(now);
+            let next_date = |qb: &mut QueryBuilder<Sqlite>| {
+                qb.push("CASE WHEN o.starts_at >= ")
+                    .push_bind(now)
+                    .push(" AND o.deadline >= ")
+                    .push_bind(now)
+                    .push(" THEN MIN(o.starts_at, o.deadline) WHEN o.starts_at >= ")
+                    .push_bind(now)
+                    .push(" THEN o.starts_at WHEN o.deadline >= ")
+                    .push_bind(now)
+                    .push(" THEN o.deadline END");
+            };
+            qb.push(" ORDER BY ");
+            next_date(qb);
+            qb.push(" IS NULL, ");
+            next_date(qb);
+            qb.push(" ASC, o.discovered_at DESC, o.id DESC");
+            return;
+        }
         // News is ordered by publication; opportunities by discovery.
-        (FeedView::News, SortOrder::Newest | SortOrder::Relevance) => {
+        (FeedView::News, _) => {
             " ORDER BY COALESCE(o.published_at, o.discovered_at) DESC, o.id DESC"
         }
-        (_, SortOrder::Newest | SortOrder::Relevance) => {
-            " ORDER BY o.discovered_at DESC, o.id DESC"
-        }
+        (
+            _,
+            SortOrder::Newest | SortOrder::Relevance | SortOrder::Interests | SortOrder::Location,
+        ) => " ORDER BY o.discovered_at DESC, o.id DESC",
     };
     qb.push(order);
 }

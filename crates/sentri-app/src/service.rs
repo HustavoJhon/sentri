@@ -124,7 +124,7 @@ impl Sentri {
         let config = self.config();
         let mut storage_query = query.clone();
         // Relevance is computed here, so storage must return every candidate.
-        if query.sort == sentri_core::SortOrder::Relevance {
+        if query.sort.by_score() {
             storage_query.limit = None;
         }
         if storage_query.home_country.is_none() {

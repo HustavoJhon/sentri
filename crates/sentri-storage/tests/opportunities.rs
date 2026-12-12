@@ -620,3 +620,32 @@ async fn date_filter_covers_events_deadlines_and_news_in_local_days() {
     // already started.
     assert_eq!(upcoming, ["Due today", "Next week", "Running"]);
 }
+
+#[tokio::test]
+async fn soonest_orders_by_the_next_date_ahead() {
+    let store = Store::in_memory().await.unwrap();
+    let days = |n: i64| Some(now() + Duration::days(n));
+    let mut event_later = opp("https://e.example/a", "Event in 9 days", Category::Event);
+    event_later.dates.starts_at = days(9);
+    let mut deadline_soon = opp("https://e.example/b", "Deadline in 2", Category::Hackathon);
+    deadline_soon.dates.starts_at = days(20);
+    deadline_soon.dates.deadline = days(2);
+    let mut past = opp("https://e.example/c", "Past", Category::Event);
+    past.dates.starts_at = days(-3);
+    let undated = opp("https://e.example/d", "Undated", Category::Event);
+    let mut tomorrow = opp("https://e.example/e", "Tomorrow", Category::Event);
+    tomorrow.dates.starts_at = days(1);
+    for o in [event_later, deadline_soon, past, undated, tomorrow] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let got = titles(
+        &store,
+        FeedQuery {
+            sort: SortOrder::Soonest,
+            ..FeedQuery::default()
+        },
+    )
+    .await;
+    assert_eq!(got[..3], ["Tomorrow", "Deadline in 2", "Event in 9 days"]);
+    assert_eq!(got.len(), 5, "past and undated items stay, last");
+}

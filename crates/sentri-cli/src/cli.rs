@@ -248,6 +248,12 @@ pub enum SortArg {
     Relevance,
     Newest,
     Deadline,
+    /// Next upcoming date (event or deadline) first.
+    Soonest,
+    /// Best match with your interests first.
+    Interests,
+    /// Closest to home first.
+    Location,
 }
 
 impl From<SortArg> for SortOrder {
@@ -256,6 +262,9 @@ impl From<SortArg> for SortOrder {
             SortArg::Relevance => Self::Relevance,
             SortArg::Newest => Self::Newest,
             SortArg::Deadline => Self::Deadline,
+            SortArg::Soonest => Self::Soonest,
+            SortArg::Interests => Self::Interests,
+            SortArg::Location => Self::Location,
         }
     }
 }

@@ -267,6 +267,54 @@ pub enum SortOrder {
     Newest,
     /// Closest upcoming deadline first.
     Deadline,
+    /// Closest upcoming date (event start or deadline) first; past and
+    /// undated items last.
+    Soonest,
+    /// Best match with the interests (configured, GitHub, learned) first.
+    Interests,
+    /// Closest to home first (city, country, region, open to you).
+    Location,
+}
+
+impl SortOrder {
+    /// Order the sort cycles through.
+    pub const ALL: [Self; 6] = [
+        Self::Relevance,
+        Self::Newest,
+        Self::Soonest,
+        Self::Deadline,
+        Self::Interests,
+        Self::Location,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Newest => "newest",
+            Self::Deadline => "deadline",
+            Self::Soonest => "soonest",
+            Self::Interests => "interests",
+            Self::Location => "location",
+        }
+    }
+
+    /// Whether the order comes from the scorer (computed in Rust over every
+    /// candidate) rather than from a stored column.
+    pub const fn by_score(self) -> bool {
+        matches!(self, Self::Relevance | Self::Interests | Self::Location)
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i] as u8 == self as u8 {
+                return Self::ALL[(i + 1) % Self::ALL.len()];
+            }
+            i += 1;
+        }
+        Self::Relevance
+    }
 }
 
 /// Every filter the feed supports. `None`/empty means "no restriction".
@@ -489,6 +537,19 @@ mod tests {
         .range(now, 0);
         assert_eq!(custom.days.0, at("2026-12-01T00:00:00Z"), "reversed ends");
         assert_eq!(custom.days.1, Some(at("2026-12-21T00:00:00Z")));
+    }
+
+    #[test]
+    fn sort_cycle_visits_every_order_once() {
+        let mut seen = vec![SortOrder::Relevance];
+        let mut sort = SortOrder::Relevance.next();
+        while sort != SortOrder::Relevance {
+            assert!(!seen.contains(&sort));
+            seen.push(sort);
+            sort = sort.next();
+        }
+        assert_eq!(seen, SortOrder::ALL);
+        assert!(SortOrder::Interests.by_score() && !SortOrder::Soonest.by_score());
     }
 
     #[test]

@@ -119,10 +119,8 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
 fn active_filters(state: &State) -> Vec<String> {
     let q = &state.query;
     let mut chips = Vec::new();
-    match q.sort {
-        SortOrder::Relevance => {}
-        SortOrder::Newest => chips.push("newest".to_owned()),
-        SortOrder::Deadline => chips.push("by deadline".to_owned()),
+    if q.sort != SortOrder::Relevance {
+        chips.push(format!("by {}", q.sort.label()));
     }
     if q.price == Some(PriceFilter::Free) {
         chips.push("free".to_owned());
