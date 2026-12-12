@@ -465,8 +465,13 @@ fn feed_query(view: FeedView, f: &FeedArgs) -> FeedQuery {
             f.modality.clone()
         },
         location: f.location.clone(),
+        cities: f.city.clone(),
         countries: f.country.clone(),
         regions: f.region.clone(),
+        kinds: f.kind.clone(),
+        statuses: f.status.clone(),
+        date: f.date,
+        source_names: f.from_source.clone(),
         price: match (f.free, f.paid) {
             (true, _) => Some(PriceFilter::Free),
             (false, true) => Some(PriceFilter::Paid),
@@ -485,7 +490,12 @@ fn feed_query(view: FeedView, f: &FeedArgs) -> FeedQuery {
 }
 
 async fn list(app: &Sentri, view: FeedView, filters: &FeedArgs) -> Result<()> {
-    let items = app.feed(&feed_query(view, filters)).await?;
+    let mut query = feed_query(view, filters);
+    // News is a kind too: asking for it looks beyond opportunities.
+    if view == FeedView::Discover && !query.kinds.is_empty() {
+        query.view = FeedView::All;
+    }
+    let items = app.feed(&query).await?;
     print!("{}", output::feed(&items));
     Ok(())
 }

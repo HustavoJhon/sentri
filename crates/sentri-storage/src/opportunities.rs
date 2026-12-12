@@ -4,7 +4,8 @@
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
 use sentri_core::{
-    FeedItem, FeedQuery, FeedView, Flag, Opportunity, OpportunityId, PriceFilter, SortOrder,
+    DateRange, FeedItem, FeedQuery, FeedView, Flag, ItemStatus, Kind, Opportunity, OpportunityId,
+    PriceFilter, SortOrder,
 };
 use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -46,6 +47,7 @@ impl Store {
         } else {
             let id = insert(&mut tx, o, now).await?;
             add_tags(&mut tx, id, &o.tags).await?;
+            reindex(&mut tx, id).await?;
             crate::layers::save_detected(&mut tx, id, o).await?;
             Upsert::Inserted(OpportunityId(id))
         };
@@ -140,7 +142,7 @@ impl Store {
         let mut qb =
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
-        push_order(&mut qb, query);
+        push_order(&mut qb, query, now);
         // Countries, regions and published candidate locations are read in
         // Rust (see `sentri_core::geo`), so the limit applies afterwards.
         let geography = query.filters_geography();
@@ -442,11 +444,53 @@ pub(crate) async fn write_effective(
     if result.rows_affected() == 0 {
         return Err(StorageError::NotFound(id));
     }
-    sqlx::query("DELETE FROM opportunity_tags WHERE opportunity_id = ?")
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-    add_tags(conn, id, &o.tags).await
+    // Only what changed: collection rewrites the same tags on every run, and
+    // a change means re-indexing the item for search.
+    let current: Vec<String> =
+        sqlx::query_scalar("SELECT tag FROM opportunity_tags WHERE opportunity_id = ?")
+            .bind(id)
+            .fetch_all(&mut *conn)
+            .await?;
+    for gone in current.iter().filter(|t| !o.tags.contains(t)) {
+        sqlx::query("DELETE FROM opportunity_tags WHERE opportunity_id = ? AND tag = ?")
+            .bind(id)
+            .bind(gone)
+            .execute(&mut *conn)
+            .await?;
+    }
+    let added: Vec<String> = o
+        .tags
+        .iter()
+        .filter(|t| !current.contains(t))
+        .cloned()
+        .collect();
+    add_tags(conn, id, &added).await?;
+    if !added.is_empty() || current.iter().any(|t| !o.tags.contains(t)) {
+        reindex(conn, id).await?;
+    }
+    Ok(())
+}
+
+/// Writes an item's row of the search index (migration 0008): new items,
+/// once their tags are stored, and tag changes. Later changes to the row
+/// itself are indexed by triggers.
+async fn reindex(conn: &mut SqliteConnection, id: i64) -> Result<(), StorageError> {
+    sqlx::query(
+        "INSERT OR REPLACE INTO opportunity_search
+             (rowid, title, body, org, place, category, tags, source)
+         SELECT o.id, o.title,
+                COALESCE(o.summary, '') || ' ' || COALESCE(o.requirements, ''),
+                COALESCE(o.author_name, '') || ' ' || COALESCE(o.author_handle, ''),
+                COALESCE(o.location, '') || ' ' || COALESCE(o.country, '') || ' ' || COALESCE(o.work_from, ''),
+                o.category || ' ' || o.content_kind,
+                (SELECT GROUP_CONCAT(t.tag, ' ') FROM opportunity_tags t WHERE t.opportunity_id = o.id),
+                o.source_name || ' ' || o.source_kind
+         FROM opportunities o WHERE o.id = ?",
+    )
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
 }
 
 async fn add_tags(
@@ -507,7 +551,7 @@ fn push_in<T>(
 
 fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
     let view = q.view;
-    if view.hides_dismissed() {
+    if q.hides_dismissed() {
         qb.push(" AND COALESCE(i.dismissed, 0) = 0");
     }
     if let Some(flag) = view.required_flag() {
@@ -546,17 +590,13 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             m.as_str()
         });
     }
-    for word in q.words() {
-        let pattern = like_pattern(&word);
-        qb.push(" AND (o.title LIKE ")
-            .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR COALESCE(o.summary, '') LIKE ")
-            .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR COALESCE(o.location, '') LIKE ")
-            .push_bind(pattern.clone())
-            .push(" ESCAPE '\\' OR EXISTS (SELECT 1 FROM opportunity_tags t WHERE t.opportunity_id = o.id AND t.tag LIKE ")
-            .push_bind(pattern)
-            .push(" ESCAPE '\\'))");
+    // Full-text search (migration 0008); every value is quoted and bound.
+    if let Some(expr) = q.search().fts5() {
+        qb.push(
+            " AND o.id IN (SELECT rowid FROM opportunity_search WHERE opportunity_search MATCH ",
+        )
+        .push_bind(expr)
+        .push(")");
     }
     if let Some(location) = q.location.as_deref().filter(|l| !l.trim().is_empty()) {
         let pattern = like_pattern(location.trim());
@@ -566,6 +606,7 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             .push_bind(pattern)
             .push(" ESCAPE '\\')");
     }
+    push_status_source_date(qb, q, now);
     match q.price {
         Some(PriceFilter::Free) => {
             qb.push(" AND o.cost_kind IN ('free', 'free_with_paid_certificate')");
@@ -608,19 +649,134 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
     }
 }
 
-fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery) {
+/// Filters added by the filter panel: kind, status, source and date.
+fn push_status_source_date(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
+    if !q.kinds.is_empty() {
+        qb.push(" AND (");
+        for (n, kind) in q.kinds.iter().enumerate() {
+            if n > 0 {
+                qb.push(" OR ");
+            }
+            if *kind == Kind::News {
+                qb.push("o.content_kind = 'news'");
+            } else {
+                qb.push("(o.content_kind != 'news' AND o.category IN (");
+                let mut categories = qb.separated(", ");
+                for category in kind.categories() {
+                    categories.push_bind(category.as_str());
+                }
+                qb.push("))");
+            }
+        }
+        qb.push(")");
+    }
+    if !q.statuses.is_empty() {
+        let mut any = qb.separated(" OR ");
+        any.push_unseparated(" AND (");
+        for status in &q.statuses {
+            any.push(status_condition(*status));
+        }
+        any.push_unseparated(")");
+    }
+    if !q.source_names.is_empty() {
+        // Any source the item was seen in, not only the first one.
+        qb.push(" AND EXISTS (SELECT 1 FROM opportunity_sightings s WHERE s.opportunity_id = o.id AND s.source_name IN (");
+        let mut names = qb.separated(", ");
+        for name in &q.source_names {
+            names.push_bind(name.clone());
+        }
+        qb.push("))");
+    }
+    if let Some(date) = q.date {
+        push_date(qb, &date.range(now, q.utc_offset));
+    }
+}
+
+/// SQL condition for one status. Fixed strings, never user input.
+const fn status_condition(status: ItemStatus) -> &'static str {
+    match status {
+        ItemStatus::New => "i.last_viewed_at IS NULL",
+        ItemStatus::Saved => "COALESCE(i.saved, 0) = 1",
+        ItemStatus::Favorite => "COALESCE(i.liked, 0) = 1",
+        ItemStatus::Dismissed => "COALESCE(i.dismissed, 0) = 1",
+        ItemStatus::Applied => "COALESCE(i.applied, 0) = 1",
+        ItemStatus::Scheduled => {
+            "EXISTS (SELECT 1 FROM calendar_entries c WHERE c.opportunity_id = o.id)"
+        }
+    }
+}
+
+/// Items with a date in `range`: an event that starts in it or is still
+/// running when it begins, a deadline in it or, for news, publication in it.
+/// Date-only values (midnight UTC) are compared by day.
+fn push_date(qb: &mut QueryBuilder<Sqlite>, range: &DateRange) {
+    // Far enough for "no end" and still an exact integer.
+    let open_end = i64::MAX / 2;
+    let (from, to) = (
+        to_db(range.instants.0),
+        range.instants.1.map_or(open_end, to_db),
+    );
+    let (day_from, day_to) = (to_db(range.days.0), range.days.1.map_or(open_end, to_db));
+    let within = |qb: &mut QueryBuilder<Sqlite>, column: &str| {
+        qb.push(format!("(CASE WHEN {column} % 86400 = 0 THEN {column} >= "))
+            .push_bind(day_from)
+            .push(format!(" AND {column} < "))
+            .push_bind(day_to)
+            .push(format!(" ELSE {column} >= "))
+            .push_bind(from)
+            .push(format!(" AND {column} < "))
+            .push_bind(to)
+            .push(" END)");
+    };
+    qb.push(" AND (");
+    within(qb, "o.starts_at");
+    qb.push(" OR (o.starts_at < ")
+        .push_bind(from)
+        .push(" AND o.ends_at >= ")
+        .push_bind(from)
+        .push(") OR ");
+    within(qb, "o.deadline");
+    qb.push(" OR (o.content_kind = 'news' AND ");
+    within(qb, "COALESCE(o.published_at, o.discovered_at)");
+    qb.push("))");
+}
+
+fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
     let order = match (q.view, q.sort) {
         (FeedView::History, _) => " ORDER BY i.last_viewed_at DESC, o.id DESC",
         (_, SortOrder::Deadline) => {
             " ORDER BY o.deadline IS NULL, o.deadline ASC, o.discovered_at DESC, o.id DESC"
         }
+        (_, SortOrder::Soonest) => {
+            // The next date still ahead: start or deadline, whichever comes
+            // first. Past and undated items go last.
+            let now = to_db(now);
+            let next_date = |qb: &mut QueryBuilder<Sqlite>| {
+                qb.push("CASE WHEN o.starts_at >= ")
+                    .push_bind(now)
+                    .push(" AND o.deadline >= ")
+                    .push_bind(now)
+                    .push(" THEN MIN(o.starts_at, o.deadline) WHEN o.starts_at >= ")
+                    .push_bind(now)
+                    .push(" THEN o.starts_at WHEN o.deadline >= ")
+                    .push_bind(now)
+                    .push(" THEN o.deadline END");
+            };
+            qb.push(" ORDER BY ");
+            next_date(qb);
+            qb.push(" IS NULL, ");
+            next_date(qb);
+            qb.push(" ASC, o.discovered_at DESC, o.id DESC");
+            return;
+        }
         // News is ordered by publication; opportunities by discovery.
-        (FeedView::News, SortOrder::Newest | SortOrder::Relevance) => {
+        (FeedView::News, _) => {
             " ORDER BY COALESCE(o.published_at, o.discovered_at) DESC, o.id DESC"
         }
-        (_, SortOrder::Newest | SortOrder::Relevance) => {
-            " ORDER BY o.discovered_at DESC, o.id DESC"
-        }
+        (
+            _,
+            SortOrder::Newest | SortOrder::Relevance | SortOrder::Interests | SortOrder::Location,
+        ) => " ORDER BY o.discovered_at DESC, o.id DESC",
     };
     qb.push(order);
 }

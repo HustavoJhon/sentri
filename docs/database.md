@@ -17,6 +17,8 @@ defecto) en modo WAL.
 - 0006 y 0007 solo añaden índices (deduplicación por `starts_at` y por
   `(source_name, external_id)`, y orden de Noticias por fecha de
   publicación); ver [performance.md](performance.md).
+- 0008 crea el índice de búsqueda `opportunity_search` (FTS5) y lo rellena
+  una vez con lo que ya hay; no modifica datos.
 
 ## Modelo
 
@@ -29,6 +31,7 @@ defecto) en modo WAL.
 | `interaction_events` | Historial append-only de acciones. |
 | `collection_runs` | Ejecuciones de cada conector: estado, contadores, error. |
 | `sources` | Registro de fuentes configuradas. |
+| `opportunity_search` | Índice FTS5 sin contenido (solo tokens) de título, descripción, organización, lugar, categoría, etiquetas y fuente; `rowid` = id de la oportunidad. Lo mantienen triggers (cambios de columnas, borrados) y el repositorio (ítems nuevos y etiquetas). |
 
 Tablas que llegarán con sus fases (en migraciones nuevas): `calendar_links`
 (ID de evento de Google por oportunidad y tipo de fecha), `applications`

@@ -241,7 +241,7 @@ async fn counts_match_the_listed_items() {
 }
 
 #[tokio::test]
-async fn searches_text_tags_and_escapes_wildcards() {
+async fn searches_words_prefixes_fields_and_ignores_punctuation() {
     let store = seeded().await;
     let search = |text: &str| FeedQuery {
         text: Some(text.into()),
@@ -253,12 +253,23 @@ async fn searches_text_tags_and_escapes_wildcards() {
     );
     assert_eq!(titles(&store, search("RUST")).await, ["Rust 100%"]);
     assert_eq!(titles(&store, search("100%")).await, ["Rust 100%"]);
-    assert_eq!(titles(&store, search("%")).await, ["Rust 100%"]);
+    assert_eq!(titles(&store, search("devel")).await, ["Backend Developer"]);
     assert_eq!(
-        titles(&store, search("backend rust")).await,
-        Vec::<String>::new()
+        titles(&store, search("berlín")).await,
+        ["Global Fellowship"]
     );
+    assert_eq!(titles(&store, search("tag:rust")).await, ["Rust 100%"]);
+    assert_eq!(
+        titles(&store, search("category:fellowship")).await,
+        ["Global Fellowship"]
+    );
+    assert_eq!(titles(&store, search("title:berlin")).await, NONE);
+    assert_eq!(titles(&store, search("backend rust")).await, NONE);
+    // Punctuation alone is not searchable: it filters nothing out.
+    assert_eq!(titles(&store, search("% \" _")).await.len(), 3);
 }
+
+const NONE: [&str; 0] = [];
 
 #[tokio::test]
 async fn upcoming_and_past_filters_use_event_dates_without_a_deadline() {
@@ -490,4 +501,178 @@ async fn filters_by_country_region_and_published_eligibility() {
         1,
         "the limit applies after the geographic filter"
     );
+}
+
+#[tokio::test]
+async fn status_filters_add_up_and_can_show_dismissed_items() {
+    use sentri_core::{Action, ItemStatus};
+    let store = Store::in_memory().await.unwrap();
+    let mut ids = Vec::new();
+    for (n, title) in ["Seen", "Saved", "Dismissed", "Scheduled", "Untouched"]
+        .iter()
+        .enumerate()
+    {
+        let mut o = opp(&format!("https://e.example/{n}"), title, Category::Event);
+        o.dates.starts_at = Some(now() + Duration::days(2));
+        ids.push(store.upsert_opportunity(&o).await.unwrap().id());
+    }
+    store
+        .apply_action(ids[0], Action::Viewed, now())
+        .await
+        .unwrap();
+    store
+        .apply_action(ids[1], Action::Set(sentri_core::Flag::Saved), now())
+        .await
+        .unwrap();
+    store
+        .apply_action(ids[2], Action::Set(sentri_core::Flag::Dismissed), now())
+        .await
+        .unwrap();
+    store.schedule_opportunity(ids[3], now()).await.unwrap();
+    let with = |statuses: Vec<ItemStatus>| {
+        let mut q = FeedQuery {
+            statuses,
+            sort: SortOrder::Newest,
+            ..FeedQuery::default()
+        };
+        q.view = FeedView::Events;
+        q
+    };
+    let mut new = titles(&store, with(vec![ItemStatus::New])).await;
+    new.sort();
+    assert_eq!(new, ["Saved", "Scheduled", "Untouched"], "never opened");
+    let mut either = titles(&store, with(vec![ItemStatus::Saved, ItemStatus::Scheduled])).await;
+    either.sort();
+    assert_eq!(either, ["Saved", "Scheduled"]);
+    assert_eq!(
+        titles(&store, with(vec![ItemStatus::Dismissed])).await,
+        ["Dismissed"]
+    );
+    assert_eq!(
+        store
+            .count_matching(&with(vec![ItemStatus::Scheduled]), now())
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn source_filter_matches_every_source_an_item_was_seen_in() {
+    let store = Store::in_memory().await.unwrap();
+    let first = opp("https://e.example/conf", "Conf", Category::Event);
+    store.upsert_opportunity(&first).await.unwrap();
+    let mut again = first.clone();
+    again.source_name = "gdg-lima".into();
+    store.upsert_opportunity(&again).await.unwrap();
+    let mut other = opp("https://e.example/other", "Other", Category::Event);
+    other.source_name = "hack0".into();
+    store.upsert_opportunity(&other).await.unwrap();
+    let from = |names: &[&str]| FeedQuery {
+        source_names: names.iter().map(|n| (*n).to_owned()).collect(),
+        ..FeedQuery::default()
+    };
+    assert_eq!(titles(&store, from(&["gdg-lima"])).await, ["Conf"]);
+    assert_eq!(titles(&store, from(&["hack0"])).await, ["Other"]);
+    assert_eq!(titles(&store, from(&["nope"])).await, NONE);
+}
+
+#[tokio::test]
+async fn date_filter_covers_events_deadlines_and_news_in_local_days() {
+    use sentri_core::{ContentKind, DateFilter};
+    let store = Store::in_memory().await.unwrap();
+    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+    // 21:00 in Lima on 2026-11-13.
+    let now = at("2026-11-14T02:00:00Z");
+    let mut tonight = opp("https://e.example/1", "Tonight", Category::Meetup);
+    tonight.dates.starts_at = Some(at("2026-11-14T01:00:00Z"));
+    let mut due_today = opp("https://e.example/2", "Due today", Category::Scholarship);
+    due_today.dates.deadline = Some(at("2026-11-13T00:00:00Z")); // date only
+    let mut running = opp("https://e.example/3", "Running", Category::Course);
+    running.dates.starts_at = Some(at("2026-11-01T00:00:00Z"));
+    running.dates.ends_at = Some(at("2026-11-30T00:00:00Z"));
+    let mut next_week = opp("https://e.example/4", "Next week", Category::Hackathon);
+    next_week.dates.starts_at = Some(at("2026-11-18T15:00:00Z"));
+    let mut headline = opp("https://n.example/1", "Story", Category::Other);
+    headline.content = ContentKind::News;
+    headline.dates.published_at = Some(at("2026-11-13T20:00:00Z"));
+    let undated = opp("https://e.example/5", "Undated", Category::Event);
+    for o in [tonight, due_today, running, next_week, headline, undated] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let on = |date: DateFilter| FeedQuery {
+        view: FeedView::All,
+        date: Some(date),
+        utc_offset: -5 * 3600,
+        ..FeedQuery::default()
+    };
+    let sorted = |mut v: Vec<sentri_core::FeedItem>| {
+        let mut t: Vec<String> = v.drain(..).map(|i| i.opportunity.title).collect();
+        t.sort();
+        t
+    };
+    let today = sorted(store.list(&on(DateFilter::Today), now).await.unwrap());
+    assert_eq!(today, ["Due today", "Running", "Story", "Tonight"]);
+    let week = sorted(store.list(&on(DateFilter::Next7Days), now).await.unwrap());
+    assert!(week.contains(&"Next week".to_owned()));
+    let upcoming = sorted(store.list(&on(DateFilter::Upcoming), now).await.unwrap());
+    // A date-only deadline stays open until the day ends; tonight's meetup
+    // already started.
+    assert_eq!(upcoming, ["Due today", "Next week", "Running"]);
+}
+
+#[tokio::test]
+async fn soonest_orders_by_the_next_date_ahead() {
+    let store = Store::in_memory().await.unwrap();
+    let days = |n: i64| Some(now() + Duration::days(n));
+    let mut event_later = opp("https://e.example/a", "Event in 9 days", Category::Event);
+    event_later.dates.starts_at = days(9);
+    let mut deadline_soon = opp("https://e.example/b", "Deadline in 2", Category::Hackathon);
+    deadline_soon.dates.starts_at = days(20);
+    deadline_soon.dates.deadline = days(2);
+    let mut past = opp("https://e.example/c", "Past", Category::Event);
+    past.dates.starts_at = days(-3);
+    let undated = opp("https://e.example/d", "Undated", Category::Event);
+    let mut tomorrow = opp("https://e.example/e", "Tomorrow", Category::Event);
+    tomorrow.dates.starts_at = days(1);
+    for o in [event_later, deadline_soon, past, undated, tomorrow] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let got = titles(
+        &store,
+        FeedQuery {
+            sort: SortOrder::Soonest,
+            ..FeedQuery::default()
+        },
+    )
+    .await;
+    assert_eq!(got[..3], ["Tomorrow", "Deadline in 2", "Event in 9 days"]);
+    assert_eq!(got.len(), 5, "past and undated items stay, last");
+}
+
+#[tokio::test]
+async fn kind_filter_mixes_categories_and_news() {
+    use sentri_core::{ContentKind, Kind};
+    let store = Store::in_memory().await.unwrap();
+    let job = opp("https://k.example/job", "Job", Category::Job);
+    let meetup = opp("https://k.example/meetup", "Meetup", Category::Meetup);
+    let mut headline = opp("https://k.example/news", "Story", Category::Job);
+    headline.content = ContentKind::News;
+    for o in [job, meetup, headline] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let of = |kinds: Vec<Kind>| FeedQuery {
+        view: FeedView::All,
+        kinds,
+        sort: SortOrder::Newest,
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(&store, of(vec![Kind::Jobs])).await,
+        ["Job"],
+        "news is not a job"
+    );
+    let mut mixed = titles(&store, of(vec![Kind::Events, Kind::News])).await;
+    mixed.sort();
+    assert_eq!(mixed, ["Meetup", "Story"]);
 }

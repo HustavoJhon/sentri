@@ -274,27 +274,50 @@ type PlaceKey = (Option<String>, Option<String>);
 /// unusually varied data).
 const PLACE_CACHE_LIMIT: usize = 4096;
 
+/// How much of a score comes from interests and from place, for the
+/// "interests" and "location" sort orders. Same rules as the total.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Parts {
+    /// Interests, discovery topics, avoided terms and learned affinity.
+    pub interests: i32,
+    /// Distance from home and eligibility from the user's country.
+    pub location: i32,
+}
+
 impl Prepared<'_> {
     pub fn score(&self, o: &Opportunity) -> Relevance {
+        self.score_parts(o).0
+    }
+
+    /// The score and the share of it each sort order needs.
+    pub fn score_parts(&self, o: &Opportunity) -> (Relevance, Parts) {
         let mut r = Relevance::default();
         let haystack = o.haystack();
         let found = self.terms.find(&haystack);
         self.interests(o, &found, &mut r);
         self.topic(o, &mut r);
+        let mut parts = Parts {
+            interests: r.score,
+            location: 0,
+        };
         let work = self.work_reach(o);
         let eligibility = if o.eligibility == Eligibility::Unknown {
             geo::eligibility(&work, self.home)
         } else {
             o.eligibility
         };
+        let before = r.score;
         self.location(o, &work, eligibility, &mut r);
+        parts.location = r.score - before;
         self.conditions(o, eligibility, &mut r);
         self.deadline(o, &mut r);
         self.freshness(o, &mut r);
+        let before = r.score;
         self.avoid(&found, &mut r);
         self.learned(o, &mut r);
+        parts.interests += r.score - before;
         r.reasons.sort_by_key(|reason| -reason.points.abs());
-        r
+        (r, parts)
     }
 
     fn located(&self, o: &Opportunity) -> Reach {

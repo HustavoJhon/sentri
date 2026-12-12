@@ -22,6 +22,7 @@ use sentri_core::{
 pub mod calendar;
 pub mod collect;
 pub mod editor;
+pub mod filters;
 pub mod history;
 pub mod onboarding;
 pub mod presentation;
@@ -214,6 +215,8 @@ pub enum Command {
     /// Only remote opportunities.
     OnlyRemote,
     Search,
+    Filters,
+    ClearFilters,
     AddLink,
     Collect,
     Reload,
@@ -225,13 +228,13 @@ impl Command {
     pub fn label(self) -> String {
         match self {
             Self::GoTo(section) => format!("Go to {}", section.label()),
-            Self::Sort(SortOrder::Relevance) => "Sort by relevance".into(),
-            Self::Sort(SortOrder::Newest) => "Sort by newest".into(),
-            Self::Sort(SortOrder::Deadline) => "Sort by deadline".into(),
+            Self::Sort(order) => format!("Sort by {}", order.label()),
             Self::Toggle(filter) => format!("Toggle filter: {}", filter.label()),
             Self::Worldwide => "Show the whole world (clear place filters)".into(),
             Self::OnlyRemote => "Only remote".into(),
             Self::Search => "Search…".into(),
+            Self::Filters => "Filters…".into(),
+            Self::ClearFilters => "Clear all filters and search".into(),
             Self::AddLink => "Add link…".into(),
             Self::Collect => "Collect from sources now".into(),
             Self::Reload => "Reload".into(),
@@ -241,12 +244,16 @@ impl Command {
     }
 
     pub fn all() -> Vec<Self> {
-        let mut commands: Vec<Self> = vec![Self::AddLink, Self::Search, Self::Collect];
+        let mut commands: Vec<Self> = vec![
+            Self::AddLink,
+            Self::Search,
+            Self::Filters,
+            Self::ClearFilters,
+            Self::Collect,
+        ];
         commands.extend(Section::ALL.map(Self::GoTo));
+        commands.extend(SortOrder::ALL.map(Self::Sort));
         commands.extend([
-            Self::Sort(SortOrder::Relevance),
-            Self::Sort(SortOrder::Newest),
-            Self::Sort(SortOrder::Deadline),
             Self::Toggle(QuickFilter::Free),
             Self::Toggle(QuickFilter::Travel),
             Self::Toggle(QuickFilter::Upcoming),
@@ -396,7 +403,13 @@ fn region_options(home: Option<Region>, followed: &[Region]) -> Vec<Region> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     Normal,
-    Search(LineInput),
+    /// Search as you type; `before` is restored by Esc.
+    Search {
+        input: LineInput,
+        before: Option<String>,
+    },
+    /// The filter panel.
+    Filters(filters::FilterPanel),
     Palette {
         input: LineInput,
         selected: usize,
@@ -429,6 +442,9 @@ pub enum Effect {
     Load,
     /// Reload only the feed (section, filters, sort or search changed).
     LoadFeed,
+    /// Answer with [`Msg::Debounced`] after a short pause, so typing or
+    /// toggling quickly loads the feed once.
+    Debounce(u64),
     /// Refresh counters, charts and source health without reloading the list.
     RefreshOverview,
     Act(OpportunityId, Action),
@@ -566,7 +582,13 @@ pub const IMAGES_IN_MEMORY: usize = 16;
 /// Results of effects.
 #[derive(Debug, Clone)]
 pub enum Msg {
-    Loaded(Vec<Ranked>),
+    Loaded {
+        items: Vec<Ranked>,
+        /// Items matching in all (`items` holds at most the page limit).
+        total: usize,
+    },
+    /// The pause asked for by [`Effect::Debounce`] ended.
+    Debounced(u64),
     Overview(Box<Overview>),
     Acted(OpportunityId, InteractionState),
     Added(Box<AddOutcome>),
@@ -602,6 +624,14 @@ pub enum Msg {
     Failed(String),
 }
 
+impl Msg {
+    /// A whole feed that fits in one page.
+    pub fn loaded(items: Vec<Ranked>) -> Self {
+        let total = items.len();
+        Self::Loaded { items, total }
+    }
+}
+
 /// Screen areas from the last frame, used for mouse hit-testing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct HitAreas {
@@ -614,6 +644,15 @@ pub struct HitAreas {
     pub detail_visible: bool,
 }
 
+/// Changes waiting for a pause before the feed reloads.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Debounce {
+    /// Latest request; older ones are ignored when they answer.
+    pub generation: u64,
+    /// A change is waiting to reload the feed.
+    pub pending: bool,
+}
+
 /// Complete UI state.
 #[derive(Debug, Clone)]
 pub struct State {
@@ -621,8 +660,11 @@ pub struct State {
     pub focus: Focus,
     pub mode: Mode,
     pub items: Vec<Ranked>,
+    /// Items matching the current query in all, beyond the loaded page.
+    pub total: usize,
     pub selected: usize,
     pub query: FeedQuery,
+    pub debounce: Debounce,
     pub message: Option<(String, Level)>,
     pub loading: bool,
     pub detail_open: bool,
@@ -665,8 +707,10 @@ impl Default for State {
             focus: Focus::List,
             mode: Mode::Normal,
             items: Vec::new(),
+            total: 0,
             selected: 0,
             query: FeedQuery::default(),
+            debounce: Debounce::default(),
             message: None,
             loading: false,
             detail_open: false,
@@ -723,8 +767,9 @@ impl State {
             }
             Section::Dashboard | Section::Sources | Section::Settings => FeedView::Discover,
         };
-        // A search from Discover looks everywhere (opportunities and news).
-        if query.view == FeedView::Discover && query.text.is_some() {
+        // A search, or a kind filter, from Discover looks everywhere
+        // (opportunities and news).
+        if query.view == FeedView::Discover && (query.text.is_some() || !query.kinds.is_empty()) {
             query.view = FeedView::All;
         }
         query.limit = Some(500);
@@ -862,7 +907,73 @@ impl State {
     /// search: the overview's numbers stay the same.
     fn refetch(&mut self) -> Vec<Effect> {
         self.loading = true;
+        self.debounce.pending = false;
         vec![Effect::LoadFeed]
+    }
+
+    /// Reloads the feed after a short pause; another change during the
+    /// pause restarts it.
+    fn refetch_soon(&mut self) -> Vec<Effect> {
+        self.debounce.generation += 1;
+        self.debounce.pending = true;
+        vec![Effect::Debounce(self.debounce.generation)]
+    }
+
+    /// What the filter panel offers from the configuration.
+    pub fn filter_context(&self) -> filters::Context {
+        let config = &self.overview.config;
+        filters::Context {
+            home_city: config.profile.home_city.clone(),
+            home_country: config.profile.home_code().map(str::to_owned),
+            sources: config
+                .sources
+                .iter()
+                .filter(|s| s.enabled)
+                .map(|s| s.name.clone())
+                .collect(),
+        }
+    }
+
+    fn open_filters(&mut self) -> Vec<Effect> {
+        if self.current().view().is_none() {
+            // Filters apply to lists: start from Discover.
+            let effects = self.go_to(1);
+            self.mode = Mode::Filters(filters::FilterPanel::default());
+            return effects;
+        }
+        self.mode = Mode::Filters(filters::FilterPanel::default());
+        Vec::new()
+    }
+
+    fn clear_filters(&mut self) -> Vec<Effect> {
+        if !filters::any_active(&self.query) {
+            self.info("No filters to clear", Level::Info);
+            return Vec::new();
+        }
+        filters::clear_all(&mut self.query);
+        self.info("Filters cleared", Level::Info);
+        self.refetch()
+    }
+
+    fn on_filters_key(&mut self, mut panel: filters::FilterPanel, key: KeyEvent) -> Vec<Effect> {
+        let ctx = self.filter_context();
+        match panel.on_key(key, &mut self.query, &ctx) {
+            filters::Outcome::Close => {
+                self.mode = Mode::Normal;
+                if self.debounce.pending {
+                    return self.refetch();
+                }
+                Vec::new()
+            }
+            filters::Outcome::Stay => {
+                self.mode = Mode::Filters(panel);
+                Vec::new()
+            }
+            filters::Outcome::Changed => {
+                self.mode = Mode::Filters(panel);
+                self.refetch_soon()
+            }
+        }
     }
 
     fn toggle_flag(&mut self, flag: Flag) -> Vec<Effect> {
@@ -969,11 +1080,7 @@ impl State {
     }
 
     fn cycle_sort(&mut self) -> Vec<Effect> {
-        self.query.sort = match self.query.sort {
-            SortOrder::Relevance => SortOrder::Newest,
-            SortOrder::Newest => SortOrder::Deadline,
-            SortOrder::Deadline => SortOrder::Relevance,
-        };
+        self.query.sort = self.query.sort.next();
         self.refetch()
     }
 
@@ -1016,11 +1123,20 @@ impl State {
                 self.refetch()
             }
             Command::Search => {
-                self.mode = Mode::Search(LineInput::with_value(
-                    self.query.text.as_deref().unwrap_or_default(),
-                ));
-                Vec::new()
+                // Searching from a page without a list starts at Discover.
+                let effects = if self.current().view().is_none() {
+                    self.go_to(1)
+                } else {
+                    Vec::new()
+                };
+                self.mode = Mode::Search {
+                    input: LineInput::with_value(self.query.text.as_deref().unwrap_or_default()),
+                    before: self.query.text.clone(),
+                };
+                effects
             }
+            Command::Filters => self.open_filters(),
+            Command::ClearFilters => self.clear_filters(),
             Command::AddLink => {
                 self.mode = Mode::AddLink(LineInput::default());
                 Vec::new()
@@ -1108,7 +1224,8 @@ impl State {
                 }
                 Vec::new()
             }
-            Mode::Search(input) => self.on_search_key(input, key),
+            Mode::Search { input, before } => self.on_search_key(input, before, key),
+            Mode::Filters(panel) => self.on_filters_key(panel, key),
             Mode::AddLink(input) => self.on_add_key(input, key),
             Mode::Palette { input, selected } => self.on_palette_key(input, selected, key),
             Mode::Editor(mut editor) => match editor.on_key(key) {
@@ -1139,27 +1256,41 @@ impl State {
         }
     }
 
-    fn on_search_key(&mut self, mut input: LineInput, key: KeyEvent) -> Vec<Effect> {
+    /// Search as you type: each change reloads the feed after a pause;
+    /// Enter keeps the text, Esc restores what was there before.
+    fn on_search_key(
+        &mut self,
+        mut input: LineInput,
+        before: Option<String>,
+        key: KeyEvent,
+    ) -> Vec<Effect> {
         match key.code {
             KeyCode::Esc => {
                 self.mode = Mode::Normal;
+                if self.query.text != before || self.debounce.pending {
+                    self.query.text = before;
+                    return self.refetch();
+                }
                 Vec::new()
             }
             KeyCode::Enter => {
-                let text = input.value().trim().to_owned();
-                self.query.text = (!text.is_empty()).then_some(text);
                 self.mode = Mode::Normal;
-                self.selected = 0;
-                if self.current().view().is_none() {
-                    // Searching from a non-feed page jumps to Discover.
-                    self.section = 1;
+                if self.debounce.pending {
+                    return self.refetch();
                 }
-                self.refetch()
+                Vec::new()
             }
             _ => {
                 input.handle(key);
-                self.mode = Mode::Search(input);
-                Vec::new()
+                let text = input.value().trim().to_owned();
+                let text = (!text.is_empty()).then_some(text);
+                self.mode = Mode::Search { input, before };
+                if text == self.query.text {
+                    return Vec::new();
+                }
+                self.query.text = text;
+                self.selected = 0;
+                self.refetch_soon()
             }
         }
     }
@@ -1404,6 +1535,8 @@ impl State {
             KeyAction::FilterCity => self.toggle_filter(QuickFilter::City),
             KeyAction::FilterCountry => self.toggle_filter(QuickFilter::Country),
             KeyAction::FilterRegion => self.toggle_filter(QuickFilter::Region),
+            KeyAction::Filters => self.run_command(Command::Filters),
+            KeyAction::ClearFilters => self.run_command(Command::ClearFilters),
         }
     }
 
@@ -1713,7 +1846,7 @@ impl State {
                 };
                 s.resolve(Step::Profile, status, now);
             }
-            Msg::Loaded(items) => s.resolve(
+            Msg::Loaded { items, .. } => s.resolve(
                 Step::Dashboard,
                 Status::Done(format!("{} opportunities ranked", items.len())),
                 now,
@@ -1812,10 +1945,20 @@ impl State {
             Err(msg) => msg,
         };
         match msg {
-            Msg::Loaded(items) => {
+            Msg::Loaded { items, total } => {
                 self.loading = false;
+                // Stay on the same item when it is still listed.
+                let current = self.selected_id();
                 self.items = items;
-                self.selected = self.selected.min(self.items.len().saturating_sub(1));
+                self.total = total.max(self.items.len());
+                self.selected = current
+                    .and_then(|id| self.items.iter().position(|r| r.item.id == id))
+                    .unwrap_or_else(|| self.selected.min(self.items.len().saturating_sub(1)));
+            }
+            Msg::Debounced(generation) => {
+                if generation == self.debounce.generation && self.debounce.pending {
+                    return self.refetch();
+                }
             }
             Msg::Overview(overview) => {
                 if !self.settings.is_dirty() {
@@ -1972,7 +2115,7 @@ mod tests {
 
     fn loaded(n: i64) -> State {
         let mut state = State::default();
-        state.on_msg(Msg::Loaded((1..=n).map(ranked).collect()));
+        state.on_msg(Msg::loaded((1..=n).map(ranked).collect()));
         state
     }
 
@@ -2097,8 +2240,79 @@ mod tests {
         assert_eq!(s.on_key(key(KeyCode::Enter)), vec![Effect::LoadFeed]);
         assert_eq!(s.query.text.as_deref(), Some("rust"));
         assert_eq!(s.effective_query().view, FeedView::All);
+        // Esc outside the search bar clears the search.
         assert_eq!(s.on_key(key(KeyCode::Esc)), vec![Effect::LoadFeed]);
         assert_eq!(s.query.text, None);
+    }
+
+    #[test]
+    fn search_reloads_while_typing_once_per_pause() {
+        let mut s = loaded(1);
+        s.on_key(key(KeyCode::Char('/')));
+        assert_eq!(s.on_key(key(KeyCode::Char('r'))), vec![Effect::Debounce(1)]);
+        assert_eq!(s.on_key(key(KeyCode::Char('u'))), vec![Effect::Debounce(2)]);
+        assert_eq!(s.query.text.as_deref(), Some("ru"), "applied at once");
+        // The first pause was overtaken by more typing.
+        assert_eq!(s.on_msg(Msg::Debounced(1)), vec![]);
+        assert_eq!(s.on_msg(Msg::Debounced(2)), vec![Effect::LoadFeed]);
+        assert_eq!(s.on_msg(Msg::Debounced(2)), vec![], "only once");
+        // Moving the cursor changes nothing.
+        assert_eq!(s.on_key(key(KeyCode::Left)), vec![]);
+        assert_eq!(s.on_key(key(KeyCode::Enter)), vec![], "already loaded");
+        assert_eq!(s.mode, Mode::Normal);
+    }
+
+    #[test]
+    fn escape_while_searching_restores_the_previous_search() {
+        let mut s = loaded(1);
+        s.query.text = Some("rust".into());
+        s.on_key(key(KeyCode::Char('/')));
+        s.on_key(key(KeyCode::Char('x')));
+        assert_eq!(s.query.text.as_deref(), Some("rustx"));
+        assert_eq!(s.on_key(key(KeyCode::Esc)), vec![Effect::LoadFeed]);
+        assert_eq!(s.query.text.as_deref(), Some("rust"));
+    }
+
+    #[test]
+    fn searching_from_the_dashboard_starts_at_discover() {
+        let mut s = loaded(1);
+        s.go_to(0);
+        s.on_key(key(KeyCode::Char('/')));
+        assert_eq!(s.current(), Section::Feed(FeedView::Discover));
+        assert!(matches!(s.mode, Mode::Search { .. }));
+    }
+
+    #[test]
+    fn reloads_keep_the_selected_item_and_count_everything() {
+        let mut s = loaded(5);
+        s.selected = 3; // Item 4
+        s.on_msg(Msg::Loaded {
+            items: [9, 4, 1].into_iter().map(ranked).collect(),
+            total: 1200,
+        });
+        assert_eq!(s.selected, 1, "item 4 moved up");
+        assert_eq!(s.total, 1200);
+        s.on_msg(Msg::loaded(vec![ranked(7)]));
+        assert_eq!(s.selected, 0, "gone: the closest position");
+    }
+
+    #[test]
+    fn filter_panel_changes_reload_after_a_pause_and_clear_all() {
+        let mut s = loaded(2);
+        s.on_key(key(KeyCode::Char('f')));
+        assert!(matches!(s.mode, Mode::Filters(_)));
+        // Kind group, first kind (Jobs).
+        s.on_key(key(KeyCode::Char('l')));
+        s.on_key(key(KeyCode::Char('j')));
+        assert_eq!(s.on_key(key(KeyCode::Char(' '))), vec![Effect::Debounce(1)]);
+        assert_eq!(s.query.kinds, [sentri_core::Kind::Jobs]);
+        assert_eq!(s.effective_query().view, FeedView::All, "news included");
+        // Closing before the pause ends loads right away.
+        assert_eq!(s.on_key(key(KeyCode::Esc)), vec![Effect::LoadFeed]);
+        assert_eq!(s.on_msg(Msg::Debounced(1)), vec![]);
+        assert_eq!(s.on_key(key(KeyCode::Char('X'))), vec![Effect::LoadFeed]);
+        assert_eq!(s.query.kinds, []);
+        assert_eq!(s.on_key(key(KeyCode::Char('X'))), vec![], "nothing left");
     }
 
     #[test]

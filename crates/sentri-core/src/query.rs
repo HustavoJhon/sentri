@@ -1,6 +1,6 @@
 //! Feed views and filters, independent of how they are executed.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::{Category, Flag, Modality, Region, SourceKind};
@@ -136,6 +136,199 @@ pub enum PriceFilter {
     Paid,
 }
 
+/// Kinds of item offered by the filter panel. Each groups the categories a
+/// person means by it; `News` is the news feed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Jobs,
+    Internships,
+    Scholarships,
+    Hackathons,
+    Events,
+    Courses,
+    Competitions,
+    OpenSource,
+    News,
+    Communities,
+}
+
+impl Kind {
+    pub const ALL: [Self; 10] = [
+        Self::Jobs,
+        Self::Internships,
+        Self::Scholarships,
+        Self::Hackathons,
+        Self::Events,
+        Self::Courses,
+        Self::Competitions,
+        Self::OpenSource,
+        Self::News,
+        Self::Communities,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Jobs => "Jobs",
+            Self::Internships => "Internships",
+            Self::Scholarships => "Scholarships",
+            Self::Hackathons => "Hackathons",
+            Self::Events => "Events",
+            Self::Courses => "Courses",
+            Self::Competitions => "Competitions",
+            Self::OpenSource => "Open Source",
+            Self::News => "News",
+            Self::Communities => "Communities",
+        }
+    }
+
+    /// Categories of the kind; empty for news (a content kind).
+    pub const fn categories(self) -> &'static [Category] {
+        match self {
+            Self::Jobs => &[Category::Job],
+            Self::Internships => &[Category::Internship],
+            Self::Scholarships => &[
+                Category::Scholarship,
+                Category::Fellowship,
+                Category::Exchange,
+            ],
+            Self::Hackathons => &[Category::Hackathon],
+            Self::Events => &[
+                Category::Event,
+                Category::Conference,
+                Category::Workshop,
+                Category::Meetup,
+                Category::CallForSpeakers,
+            ],
+            Self::Courses => &[Category::Course, Category::Training],
+            Self::Competitions => &[Category::Competition],
+            Self::OpenSource => &[Category::OpenSource],
+            Self::News => &[],
+            Self::Communities => &[Category::Community],
+        }
+    }
+}
+
+/// What the user did with an item. A status filter keeps items in any of
+/// the selected states.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemStatus {
+    /// Never opened.
+    New,
+    Saved,
+    /// Liked.
+    Favorite,
+    Dismissed,
+    Applied,
+    /// Has an entry in SENTRI's calendar.
+    Scheduled,
+}
+
+impl ItemStatus {
+    pub const ALL: [Self; 6] = [
+        Self::New,
+        Self::Saved,
+        Self::Favorite,
+        Self::Dismissed,
+        Self::Applied,
+        Self::Scheduled,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::New => "New",
+            Self::Saved => "Saved",
+            Self::Favorite => "Favorite",
+            Self::Dismissed => "Dismissed",
+            Self::Applied => "Applied",
+            Self::Scheduled => "Scheduled",
+        }
+    }
+}
+
+/// When an item happens: its event dates, its deadline or, for news, its
+/// publication. Ranges are in the user's local days.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DateFilter {
+    Today,
+    /// Today and the next six days.
+    Next7Days,
+    /// Today and the next 29 days.
+    Next30Days,
+    /// Any date from now on (undated items excluded).
+    Upcoming,
+    /// From one local day to another, both included.
+    Custom {
+        from: NaiveDate,
+        to: NaiveDate,
+    },
+}
+
+/// Instants and day boundaries a [`DateFilter`] stands for.
+///
+/// Dates published without a time are stored at midnight UTC and compared by
+/// day (`days`); timed values by instant (`instants`). Ends are exclusive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DateRange {
+    pub instants: (DateTime<Utc>, Option<DateTime<Utc>>),
+    pub days: (DateTime<Utc>, Option<DateTime<Utc>>),
+}
+
+impl DateFilter {
+    /// Presets offered by the filter panel (custom ranges are typed).
+    pub const PRESETS: [Self; 4] = [
+        Self::Today,
+        Self::Next7Days,
+        Self::Next30Days,
+        Self::Upcoming,
+    ];
+
+    pub fn label(self) -> String {
+        match self {
+            Self::Today => "Today".into(),
+            Self::Next7Days => "Next 7 days".into(),
+            Self::Next30Days => "Next 30 days".into(),
+            Self::Upcoming => "Upcoming".into(),
+            Self::Custom { from, to } => format!("{from} → {to}"),
+        }
+    }
+
+    /// The range at `now`, for a user `utc_offset` seconds east of UTC.
+    pub fn range(self, now: DateTime<Utc>, utc_offset: i32) -> DateRange {
+        let offset = chrono::FixedOffset::east_opt(utc_offset)
+            .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).expect("zero offset"));
+        let today = now.with_timezone(&offset).date_naive();
+        let (from, to) = match self {
+            Self::Today => (today, Some(today)),
+            Self::Next7Days => (today, today.checked_add_days(chrono::Days::new(6))),
+            Self::Next30Days => (today, today.checked_add_days(chrono::Days::new(29))),
+            Self::Upcoming => (today, None),
+            Self::Custom { from, to } => (from.min(to), Some(from.max(to))),
+        };
+        let after = |day: NaiveDate| day.checked_add_days(chrono::Days::new(1));
+        let local_midnight = |day: NaiveDate| {
+            day.and_hms_opt(0, 0, 0)
+                .and_then(|t| t.and_local_timezone(offset).single())
+                .map(|t| t.to_utc())
+        };
+        let utc_midnight = |day: NaiveDate| day.and_hms_opt(0, 0, 0).map(|t| t.and_utc());
+        let start = if self == Self::Upcoming {
+            now
+        } else {
+            local_midnight(from).unwrap_or(now)
+        };
+        DateRange {
+            instants: (start, to.and_then(after).and_then(local_midnight)),
+            days: (
+                utc_midnight(from).unwrap_or(now),
+                to.and_then(after).and_then(utc_midnight),
+            ),
+        }
+    }
+}
+
 /// Sort order of the feed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -147,6 +340,54 @@ pub enum SortOrder {
     Newest,
     /// Closest upcoming deadline first.
     Deadline,
+    /// Closest upcoming date (event start or deadline) first; past and
+    /// undated items last.
+    Soonest,
+    /// Best match with the interests (configured, GitHub, learned) first.
+    Interests,
+    /// Closest to home first (city, country, region, open to you).
+    Location,
+}
+
+impl SortOrder {
+    /// Order the sort cycles through.
+    pub const ALL: [Self; 6] = [
+        Self::Relevance,
+        Self::Newest,
+        Self::Soonest,
+        Self::Deadline,
+        Self::Interests,
+        Self::Location,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Relevance => "relevance",
+            Self::Newest => "newest",
+            Self::Deadline => "deadline",
+            Self::Soonest => "soonest",
+            Self::Interests => "interests",
+            Self::Location => "location",
+        }
+    }
+
+    /// Whether the order comes from the scorer (computed in Rust over every
+    /// candidate) rather than from a stored column.
+    pub const fn by_score(self) -> bool {
+        matches!(self, Self::Relevance | Self::Interests | Self::Location)
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i] as u8 == self as u8 {
+                return Self::ALL[(i + 1) % Self::ALL.len()];
+            }
+            i += 1;
+        }
+        Self::Relevance
+    }
 }
 
 /// Every filter the feed supports. `None`/empty means "no restriction".
@@ -155,12 +396,17 @@ pub enum SortOrder {
 #[allow(clippy::struct_excessive_bools)]
 pub struct FeedQuery {
     pub view: FeedView,
-    /// Free text; every word must appear in title, summary, tags or location.
+    /// Search text; every term must match (syntax in [`crate::search`]).
     pub text: Option<String>,
     pub sources: Vec<SourceKind>,
     pub categories: Vec<Category>,
+    /// Items of any of these kinds (see [`Kind`]).
+    pub kinds: Vec<Kind>,
     pub modalities: Vec<Modality>,
     pub location: Option<String>,
+    /// Cities: items in one of them, or in one of `countries`/`regions`
+    /// (the place filters of the panel add up).
+    pub cities: Vec<String>,
     /// ISO alpha-2 codes: items in, or open to, one of these countries.
     pub countries: Vec<String>,
     /// Items in, or open to, one of these regions.
@@ -178,6 +424,14 @@ pub struct FeedQuery {
     pub only_upcoming: bool,
     /// Hide items whose date has not passed yet.
     pub only_past: bool,
+    /// Items in any of these states (see [`ItemStatus`]).
+    pub statuses: Vec<ItemStatus>,
+    pub date: Option<DateFilter>,
+    /// The user's offset from UTC in seconds, filled in by the application,
+    /// so `date` follows local days.
+    pub utc_offset: i32,
+    /// Connector names (as in `config.toml`): items seen in any of them.
+    pub source_names: Vec<String>,
     pub min_score: Option<i32>,
     pub sort: SortOrder,
     pub limit: Option<u32>,
@@ -194,7 +448,16 @@ impl FeedQuery {
     /// Whether the query filters by place in a way storage cannot express
     /// in SQL (countries, regions, eligibility read from `work_from`).
     pub fn filters_geography(&self) -> bool {
-        !self.countries.is_empty() || !self.regions.is_empty() || self.open_to_country
+        !self.countries.is_empty()
+            || !self.regions.is_empty()
+            || !self.cities.is_empty()
+            || self.open_to_country
+    }
+
+    /// Whether dismissed items are left out: views hide them unless the
+    /// status filter asks for them.
+    pub fn hides_dismissed(&self) -> bool {
+        self.view.hides_dismissed() && !self.statuses.contains(&ItemStatus::Dismissed)
     }
 
     /// Geographic part of the filter, applied to one item.
@@ -205,17 +468,27 @@ impl FeedQuery {
         {
             return false;
         }
-        crate::geo::matches(o, &self.countries, &self.regions)
+        if self.cities.is_empty() {
+            return crate::geo::matches(o, &self.countries, &self.regions);
+        }
+        let place = [o.location.as_deref(), o.country.as_deref()]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase();
+        let in_city = self
+            .cities
+            .iter()
+            .any(|c| crate::profile::contains_term(&place, &c.trim().to_lowercase()));
+        in_city
+            || ((!self.countries.is_empty() || !self.regions.is_empty())
+                && crate::geo::matches(o, &self.countries, &self.regions))
     }
 
-    /// Lowercased search words.
-    pub fn words(&self) -> Vec<String> {
-        self.text
-            .as_deref()
-            .unwrap_or_default()
-            .split_whitespace()
-            .map(str::to_lowercase)
-            .collect()
+    /// The search text, parsed (see [`crate::search`]).
+    pub fn search(&self) -> crate::Search {
+        crate::Search::parse(self.text.as_deref().unwrap_or_default())
     }
 }
 
@@ -279,11 +552,88 @@ mod tests {
     }
 
     #[test]
-    fn splits_search_words() {
-        let q = FeedQuery {
-            text: Some("  Rust  AI ".into()),
+    fn cities_add_up_with_countries_and_regions() {
+        let url = crate::CanonicalUrl::parse("https://events.example/1").unwrap();
+        let mut o = crate::Opportunity::new(
+            SourceKind::Manual,
+            "m",
+            url.as_str(),
+            &url,
+            "Meetup",
+            chrono::Utc::now(),
+        );
+        o.location = Some("Cusco, Perú".into());
+        let cusco = FeedQuery {
+            cities: vec!["cusco".into()],
             ..FeedQuery::default()
         };
-        assert_eq!(q.words(), vec!["rust", "ai"]);
+        assert!(cusco.filters_geography());
+        assert!(cusco.geo_matches(&o));
+        let lima = FeedQuery {
+            cities: vec!["Lima".into()],
+            ..FeedQuery::default()
+        };
+        assert!(!lima.geo_matches(&o));
+        let lima_or_latam = FeedQuery {
+            regions: vec![Region::LatinAmerica],
+            ..lima
+        };
+        assert!(lima_or_latam.geo_matches(&o));
+    }
+
+    #[test]
+    fn dismissed_status_shows_dismissed_items() {
+        let mut q = FeedQuery::view(FeedView::Jobs);
+        assert!(q.hides_dismissed());
+        q.statuses = vec![ItemStatus::Dismissed];
+        assert!(!q.hides_dismissed());
+    }
+
+    #[test]
+    fn date_ranges_follow_local_days() {
+        let at = |s: &str| DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+        // 23:00 in Lima (UTC-5) is already the next day in UTC.
+        let now = at("2026-12-12T04:00:00Z");
+        let lima = -5 * 3600;
+        let today = DateFilter::Today.range(now, lima);
+        assert_eq!(today.instants.0, at("2026-12-11T05:00:00Z"));
+        assert_eq!(today.instants.1, Some(at("2026-12-12T05:00:00Z")));
+        assert_eq!(today.days.0, at("2026-12-11T00:00:00Z"));
+        assert_eq!(today.days.1, Some(at("2026-12-12T00:00:00Z")));
+        let week = DateFilter::Next7Days.range(now, lima);
+        assert_eq!(week.instants.1, Some(at("2026-12-18T05:00:00Z")));
+        let upcoming = DateFilter::Upcoming.range(now, lima);
+        assert_eq!(upcoming.instants, (now, None));
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let custom = DateFilter::Custom {
+            from: d("2026-12-20"),
+            to: d("2026-12-01"),
+        }
+        .range(now, 0);
+        assert_eq!(custom.days.0, at("2026-12-01T00:00:00Z"), "reversed ends");
+        assert_eq!(custom.days.1, Some(at("2026-12-21T00:00:00Z")));
+    }
+
+    #[test]
+    fn sort_cycle_visits_every_order_once() {
+        let mut seen = vec![SortOrder::Relevance];
+        let mut sort = SortOrder::Relevance.next();
+        while sort != SortOrder::Relevance {
+            assert!(!seen.contains(&sort));
+            seen.push(sort);
+            sort = sort.next();
+        }
+        assert_eq!(seen, SortOrder::ALL);
+        assert!(SortOrder::Interests.by_score() && !SortOrder::Soonest.by_score());
+    }
+
+    #[test]
+    fn parses_the_search_text() {
+        let q = FeedQuery {
+            text: Some("  Rust  org:Acme ".into()),
+            ..FeedQuery::default()
+        };
+        assert_eq!(q.search().terms.len(), 2);
+        assert!(FeedQuery::default().search().is_empty());
     }
 }

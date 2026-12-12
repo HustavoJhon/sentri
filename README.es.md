@@ -190,6 +190,8 @@ sentri                                  # abre la TUI
 sentri add https://example.com/evento   # añade un enlace con sus metadatos
 sentri feed --view jobs --free --upcoming
 sentri search rust --category open_source
+sentri search 'tech:react org:acme' --kind jobs --status saved
+sentri feed --date week --city Cusco --sort soonest
 sentri show 42                          # detalles y explicación del score
 sentri like 42                          # alterna like
 sentri save 42
@@ -214,7 +216,7 @@ sentri backup ~/backups/sentri.db
 | `sentri add URL` | Añade un enlace y lee sus metadatos públicos. |
 | `sentri edit ID` | Corrige o completa campos; `--set campo=valor` y `--reset campo`. |
 | `sentri feed --view …` | Feed filtrado por sección: `discover`, `news`, `jobs`, `courses`, `events`, `hackathons`, `scholarships`, `volunteering`, `open-source`, `travel`… |
-| `sentri search …` | Busca por palabras con los mismos filtros del feed. |
+| `sentri search …` | Busca como en la TUI (`org:`, `place:`, `tag:`, `tech:`, frases) con los mismos filtros del feed: `--kind`, `--status`, `--date`, `--city`, `--from <fuente>`, `--sort`. |
 | `sentri show ID` | Detalles y explicación de la relevancia. |
 | `sentri like/save/dismiss ID` | Alterna una interacción. |
 | `sentri mark/unmark ID FLAG` | Estado: `applied`, `enrolled`, `completed`, `interesting`… |
@@ -245,9 +247,11 @@ sentri backup ~/backups/sentri.db
 | `o` | Abrir el enlace original |
 | `z` | Ver la imagen a pantalla completa (`Esc` cierra) |
 | `n` | Añadir un enlace |
-| `/` | Buscar |
+| `/` | Buscar mientras escribes (campos `org:`, `place:`, `tag:`, `tech:`…) |
+| `f` | Panel de filtros: tipo, lugar, modalidad, estado, fecha, fuente, orden |
+| `X` | Limpiar todos los filtros |
 | `:` `Ctrl-p` | Paleta de comandos |
-| `S` | Cambiar orden: relevancia → recientes → deadline |
+| `S` | Cambiar orden: relevancia, recientes, fecha próxima, deadline, intereses, ubicación |
 | `E` | Editar todos los campos y tus notas |
 | `v` | Densidad de las cards |
 | `R` | Recopilar ahora |

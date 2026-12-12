@@ -41,6 +41,14 @@ pub struct Sentri {
     http: SafeClient,
 }
 
+/// One page of the feed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FeedPage {
+    pub items: Vec<Ranked>,
+    /// Items matching the query in all (`items` holds at most its limit).
+    pub total: usize,
+}
+
 impl Sentri {
     /// Opens the database configured in `config`.
     pub async fn open(config: Config) -> Result<Self, AppError> {
@@ -119,16 +127,25 @@ impl Sentri {
 
     /// Ranked feed for `query`.
     pub async fn feed(&self, query: &FeedQuery) -> Result<Vec<Ranked>, AppError> {
+        Ok(self.feed_page(query).await?.items)
+    }
+
+    /// [`Sentri::feed`] plus how many items match in all, beyond `limit`.
+    pub async fn feed_page(&self, query: &FeedQuery) -> Result<FeedPage, AppError> {
         let now = Utc::now();
         let affinity = self.affinity().await?;
         let config = self.config();
         let mut storage_query = query.clone();
         // Relevance is computed here, so storage must return every candidate.
-        if query.sort == sentri_core::SortOrder::Relevance {
+        if query.sort.by_score() {
             storage_query.limit = None;
         }
         if storage_query.home_country.is_none() {
             storage_query.home_country = config.profile.home_code().map(str::to_owned);
+        }
+        if storage_query.date.is_some() && storage_query.utc_offset == 0 {
+            // "Today" is the user's day, not UTC's.
+            storage_query.utc_offset = chrono::Local::now().offset().local_minus_utc();
         }
         let profile = self.personal_profile(&config);
         let mut ranker = Ranker::new(
@@ -145,7 +162,17 @@ impl Sentri {
         self.store
             .for_each_item(&storage_query, now, |item| ranker.push(item))
             .await?;
-        Ok(ranker.finish())
+        let mut total = ranker.matched();
+        let items = ranker.finish();
+        // Storage stopped at the limit: count the rest without reading it.
+        if storage_query.limit.is_some_and(|l| total >= l as usize) && query.min_score.is_none() {
+            let unlimited = FeedQuery {
+                limit: None,
+                ..storage_query
+            };
+            total = self.store.count_matching(&unlimited, now).await?;
+        }
+        Ok(FeedPage { items, total })
     }
 
     /// The configured profile plus what public GitHub repositories add

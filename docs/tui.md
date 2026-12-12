@@ -57,9 +57,11 @@ terminal: van a `sentri.log`, junto a la base de datos (permisos `600`).
 | `o` | abrir enlace original (`xdg-open`; por SSH muestra la URL) |
 | `z` | ver la imagen en grande (`Esc` cierra) |
 | `n` | añadir enlace |
-| `/` | buscar |
+| `/` | buscar mientras escribes ([Búsqueda y filtros](#búsqueda-y-filtros)) |
+| `f` | panel de filtros |
+| `X` | limpiar todos los filtros y la búsqueda |
 | `:` `Ctrl-p` | paleta de comandos |
-| `S` | cambiar orden (relevancia → recientes → deadline) |
+| `S` | cambiar orden (relevancia → recientes → fecha próxima → deadline → intereses → ubicación) |
 | `F` `T` `U` `P` `C` | filtros: gratis, viaje, próximos, abierto a tu país, certificado |
 | `M` `L` | filtros: modalidad (remoto → híbrido → presencial), ciudad |
 | `N` | filtro de país: tu país, luego los de `discovery.countries`, luego todo el mundo. Incluye lo que está en ese país **o** está abierto a él |
@@ -190,6 +192,65 @@ la muestra.
 Los atajos de acciones se cambian en **Settings › Shortcuts** o en `[keys]`
 ([configuration.md](configuration.md)); `?` muestra siempre las teclas
 efectivas. `ascii_icons = true` dibuja toda la interfaz en ASCII.
+
+## Búsqueda y filtros
+
+`/` abre la búsqueda en la barra de estado, así la lista sigue a la vista.
+Los resultados se actualizan mientras escribes (tras una pausa de 120 ms, una
+sola consulta aunque escribas rápido); `Enter` conserva el texto y `Esc`
+vuelve a la búsqueda anterior. Desde Discover o desde una página sin lista
+(Dashboard, Calendar…) busca en todo, noticias incluidas; desde una sección,
+dentro de ella. La barra indica cuántos resultados hay y dónde.
+
+Sintaxis (sin distinguir mayúsculas ni tildes: `peru` encuentra «Perú»):
+
+| Escribes | Encuentra |
+|---|---|
+| `rust remoto` | ítems con **todas** las palabras; cada una vale como prefijo (`rus` → Rust) |
+| `"machine learning"` | la frase exacta |
+| `title:` `desc:` | solo en el título / la descripción |
+| `org:acme` (`company:`, `empresa:`) | empresa, organización o autor |
+| `place:cusco` (`city:`, `country:`, `lugar:`) | ciudad, país o desde dónde se puede postular |
+| `tag:` | etiquetas |
+| `tech:react` (`lang:`) | tecnología o lenguaje: título, descripción y etiquetas |
+| `category:hackathon` | categoría o tipo de contenido |
+| `source:devpost` | conector o plataforma |
+
+Los signos sueltos (`%`, `-`) no se buscan. `C++` y `C#` sí son palabras.
+
+`f` abre el **panel de filtros** sobre el borde derecho; se cierra con `Esc`
+o `f`. A la izquierda, los grupos (con cuántas opciones activas tienen); a la
+derecha, sus opciones:
+
+| Grupo | Opciones |
+|---|---|
+| Sort | relevancia, recientes, fecha próxima, deadline, intereses, ubicación |
+| Kind | empleos, prácticas, becas, hackathons, eventos, cursos, competencias, open source, noticias, comunidades |
+| Place | tu ciudad, tu país, Latinoamérica, Estados Unidos, Europa, Asia, África, Oceanía |
+| Modality | remoto, híbrido, presencial, desconocida |
+| Status | nuevo (nunca abierto), guardado, favorito, descartado, postulado, agendado |
+| Date | hoy, próximos 7 días, próximos 30 días, próximamente, personalizado (`2026-12-01 2026-12-31`) |
+| Source | cada fuente habilitada, por nombre |
+
+`j`/`k` eligen, `h`/`l` o `Tab` cambian de grupo, `Espacio` marca. Las
+opciones de un grupo se suman (Cusco **o** Europa) y los grupos se combinan
+(empleos **y** remotos **y** guardados). «Any» limpia el grupo, `c` también,
+y `C` o `X` limpian todo (el orden se mantiene). Los cambios se aplican al
+momento y el panel muestra el número de resultados. «Date» mira el inicio
+de un evento (o si sigue en curso), su fecha límite y, en noticias, la
+publicación, en días de tu zona horaria; una fecha límite sin hora sigue
+abierta todo ese día.
+
+Los filtros activos aparecen como etiquetas discretas en la cabecera (como
+mucho tres; el resto se resume en `+N`), y el título de la lista cuenta todo
+lo que coincide aunque solo se carguen 500 (`3/500 of 1234`). Al recargar, la
+selección se queda en el mismo elemento si sigue en la lista.
+
+Los órdenes **intereses** y **ubicación** usan las mismas reglas que la
+relevancia ([ADR-0003](adr/0003-rule-based-relevance.md)), pero solo la parte
+de intereses (configurados, lenguajes de GitHub, afinidad aprendida) o la de
+cercanía. No hay orden por popularidad: ninguna fuente la publica de forma
+fiable.
 
 ## Descubrimiento global
 

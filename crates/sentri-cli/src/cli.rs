@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use sentri_core::{Category, FeedView, Flag, Modality, Region, SortOrder, SourceKind};
+use sentri_core::{
+    Category, DateFilter, FeedView, Flag, ItemStatus, Kind, Modality, Region, SortOrder, SourceKind,
+};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -215,6 +217,25 @@ pub struct FeedArgs {
     /// `africa`, `oceania` (repeatable).
     #[arg(long, value_parser = parse_region)]
     pub region: Vec<Region>,
+    /// In or near this city (repeatable; adds up with `--country` and
+    /// `--region`).
+    #[arg(long)]
+    pub city: Vec<String>,
+    /// Kind of item: jobs, internships, scholarships, hackathons, events,
+    /// courses, competitions, open-source, news, communities (repeatable).
+    #[arg(long, value_parser = parse_kind)]
+    pub kind: Vec<Kind>,
+    /// What you did with it: new, saved, favorite, dismissed, applied,
+    /// scheduled (repeatable; any of them).
+    #[arg(long, value_parser = parse_status)]
+    pub status: Vec<ItemStatus>,
+    /// When it happens: today, week (next 7 days), month (next 30 days),
+    /// upcoming, a day (YYYY-MM-DD) or a range (YYYY-MM-DD..YYYY-MM-DD).
+    #[arg(long, value_parser = parse_date_filter)]
+    pub date: Option<DateFilter>,
+    /// Seen in this configured source, by name (repeatable).
+    #[arg(long = "from")]
+    pub from_source: Vec<String>,
     /// Only remote opportunities (same as `--modality online`).
     #[arg(long)]
     pub remote: bool,
@@ -248,6 +269,12 @@ pub enum SortArg {
     Relevance,
     Newest,
     Deadline,
+    /// Next upcoming date (event or deadline) first.
+    Soonest,
+    /// Best match with your interests first.
+    Interests,
+    /// Closest to home first.
+    Location,
 }
 
 impl From<SortArg> for SortOrder {
@@ -256,6 +283,9 @@ impl From<SortArg> for SortOrder {
             SortArg::Relevance => Self::Relevance,
             SortArg::Newest => Self::Newest,
             SortArg::Deadline => Self::Deadline,
+            SortArg::Soonest => Self::Soonest,
+            SortArg::Interests => Self::Interests,
+            SortArg::Location => Self::Location,
         }
     }
 }
@@ -356,6 +386,54 @@ fn parse_region(s: &str) -> Result<Region, String> {
     s.parse().map_err(|e| format!("{e}"))
 }
 
+/// Lowercase name with `-` for spaces ("open-source").
+fn slug(label: &str) -> String {
+    label.to_lowercase().replace([' ', '_'], "-")
+}
+
+fn parse_kind(s: &str) -> Result<Kind, String> {
+    Kind::ALL
+        .into_iter()
+        .find(|k| slug(k.label()) == slug(s))
+        .ok_or_else(|| {
+            let names: Vec<String> = Kind::ALL.iter().map(|k| slug(k.label())).collect();
+            format!("expected one of: {}", names.join(", "))
+        })
+}
+
+fn parse_status(s: &str) -> Result<ItemStatus, String> {
+    ItemStatus::ALL
+        .into_iter()
+        .find(|k| slug(k.label()) == slug(s))
+        .ok_or_else(|| {
+            let names: Vec<String> = ItemStatus::ALL.iter().map(|k| slug(k.label())).collect();
+            format!("expected one of: {}", names.join(", "))
+        })
+}
+
+pub fn parse_date_filter(s: &str) -> Result<DateFilter, String> {
+    Ok(match s.to_lowercase().as_str() {
+        "today" => DateFilter::Today,
+        "week" | "7d" => DateFilter::Next7Days,
+        "month" | "30d" => DateFilter::Next30Days,
+        "upcoming" => DateFilter::Upcoming,
+        _ => {
+            let (from, to) = s.split_once("..").unwrap_or((s, s));
+            let day = |d: &str| {
+                NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d").map_err(|_| {
+                    format!(
+                        "{d:?}: expected today, week, month, upcoming or YYYY-MM-DD[..YYYY-MM-DD]"
+                    )
+                })
+            };
+            DateFilter::Custom {
+                from: day(from)?,
+                to: day(to)?,
+            }
+        }
+    })
+}
+
 fn parse_source(s: &str) -> Result<SourceKind, String> {
     s.parse().map_err(|e| format!("{e}"))
 }
@@ -378,6 +456,41 @@ mod tests {
     #[test]
     fn cli_definition_is_valid() {
         Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn parses_panel_filters() {
+        let cli = Cli::parse_from([
+            "sentri",
+            "search",
+            "rust",
+            "--kind",
+            "open-source",
+            "--kind",
+            "News",
+            "--status",
+            "saved",
+            "--date",
+            "2026-12-01..2026-12-31",
+            "--from",
+            "gdg-lima",
+            "--city",
+            "Cusco",
+            "--sort",
+            "soonest",
+        ]);
+        let Command::Search { filters, .. } = cli.command.unwrap() else {
+            panic!("expected search");
+        };
+        assert_eq!(filters.kind, [Kind::OpenSource, Kind::News]);
+        assert_eq!(filters.status, [ItemStatus::Saved]);
+        assert!(matches!(filters.date, Some(DateFilter::Custom { .. })));
+        assert_eq!(filters.from_source, ["gdg-lima"]);
+        assert_eq!(filters.city, ["Cusco"]);
+        assert_eq!(SortOrder::from(filters.sort), SortOrder::Soonest);
+        assert_eq!(parse_date_filter("week"), Ok(DateFilter::Next7Days));
+        assert!(parse_date_filter("someday").is_err());
+        assert!(parse_kind("pets").unwrap_err().contains("open-source"));
     }
 
     #[test]

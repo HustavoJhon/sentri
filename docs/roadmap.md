@@ -32,6 +32,32 @@ un orden desde el primer día; la fase 6 lo amplía con personalización.
    se dejará documentado sin inventar credenciales).
 5. Afinidad: excluir la propia oportunidad al explicar "similar a lo que guardaste".
 
+## Evolución: búsqueda, GitHub Intelligence y Google Calendar (2026-12-11)
+
+Plan y arquitectura en [ADR-0010](adr/0010-search-github-intelligence-google-calendar.md).
+
+| Fase | Contenido | Estado |
+|---|---|---|
+| E1 | Search & Filters: índice FTS5, sintaxis por campos, filtros de tipo/estado/fecha/fuente/ciudad, órdenes por fecha próxima/intereses/ubicación, búsqueda en vivo, panel de filtros, contador | ✅ |
+| E2 | GitHub Intelligence: My Projects, tecnologías detectadas y recurrentes, matching explicable | ⏳ |
+| E3 | Open Source: repos con estrella, actividad, releases, issues para contribuir | ⏳ |
+| E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ⏳ |
+
+E1 hecho:
+
+- Migración 0008: índice FTS5 sin contenido; búsquedas 2–5× más rápidas a
+  50 000 ítems y más precisas (palabras, no subcadenas); ~170 µs más por ítem
+  nuevo ([performance.md](performance.md)).
+- `title:`, `desc:`, `org:`, `place:`, `tag:`, `tech:`, `category:`,
+  `source:`, frases y prefijos; sin tildes ni mayúsculas.
+- Filtros combinables en `FeedQuery` (tipo con noticias, estado, rango de
+  fechas en días locales, ciudad, fuente por nombre) en TUI y CLI.
+- TUI: búsqueda en la barra de estado mientras escribes, panel `f`, `X`
+  limpia todo, «3/500 of 1234», selección conservada al recargar.
+
+Pendiente de E1: los filtros no se guardan entre sesiones (cada arranque
+empieza sin filtros).
+
 ## Fase 13: Observer 3D e identidad visual (2026-11-25)
 
 Hecho:

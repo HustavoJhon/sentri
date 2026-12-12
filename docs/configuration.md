@@ -204,7 +204,10 @@ Atajos remapeables: `acción = "tecla"`. Teclas: un carácter (`l`, `S`, `?`),
 `edit`, `open`, `view_image`, `add_link`, `search`, `palette`, `density`, `sort`, `collect`,
 `reload`, `help`, `quit`, `filter_free`, `filter_travel`, `filter_upcoming`,
 `filter_past`, `filter_eligible`, `filter_certificate`, `filter_modality`,
-`filter_city`, `filter_country`, `filter_region`.
+`filter_city`, `filter_country`, `filter_region`, `filters`, `clear_filters`.
+`filters` (`f`) y `clear_filters` (`X`) llegaron después: si ya usabas esas
+teclas para otra acción, la tuya se respeta y estas quedan sin tecla
+(siguen en la paleta).
 
 ```toml
 [keys]

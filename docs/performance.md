@@ -220,6 +220,43 @@ ni escritura a disco en reposo**, latencia de navegación 1,3–3,5 ms
 | Binario release (x86_64 Linux, con strip) | 22,3 MB | 18,2 MB |
 | Build release limpio | 111 s | 168 s |
 
+## Búsqueda y filtros (FTS5, 2026-12-11)
+
+La búsqueda usaba `LIKE '%palabra%'` en título, resumen, ubicación y
+etiquetas: recorría toda la tabla en cada consulta. Desde la migración 0008
+usa un índice **FTS5** sin contenido (solo tokens) y la TUI espera 120 ms
+tras la última tecla antes de consultar. Medido con
+`cargo run --release -p sentri-storage --example perf_search -- <db>`
+(mediana de 21 ejecuciones, misma máquina, bases de `perf_seed`):
+
+| 50 000 ítems | Antes (`LIKE`) | FTS5 |
+|---|---:|---:|
+| Contar «rust» | 124 ms | 26 ms |
+| Contar «rust cloud» | 50 ms | 29 ms |
+| Contar «ru» (prefijo, mientras se escribe) | 65 ms ¹ | 34 ms |
+| Listar los 500 primeros de «rust» (como la TUI) | — | 33 ms |
+| «rust» + tipo + próximos 30 días | — | 33 ms |
+| Orden por fecha próxima, todo lo que tiene fecha | — | 67 ms |
+
+¹ `LIKE` encuentra «ru» dentro de cualquier palabra (*true*, *group*): 20 366
+coincidencias frente a 10 271 que empiezan por «ru».
+
+Con 10 000 ítems todas las consultas tardan menos de 30 ms.
+
+Coste: el índice añade ~8 % al tamaño de la base (111 → 120 MB a 50 000
+ítems) y ~170 µs por ítem **nuevo** (insertar 50 000: 34,5 s → 43,1 s en esta
+máquina; la línea base se volvió a medir porque las cifras de la tabla
+anterior son de otra sesión). Volver a ver un ítem igual en una recolección
+no cuesta nada: el trigger solo reindexa si cambió una columna indexada, y
+las etiquetas solo se reescriben si cambiaron. Dos decisiones salieron de
+medir:
+
+- **Sin índices de prefijo** (`prefix='2 3'`): triplicaban los tokens
+  escritos (inserción 52 s → 47 s sin ellos) y las búsquedas por prefijo no
+  eran más rápidas.
+- **Un solo reindexado por ítem nuevo**, después de escribir sus etiquetas,
+  en lugar de un trigger por etiqueta (47 s → 43 s).
+
 ## Limitaciones conocidas
 
 - **Noticias ordenada por relevancia lee todas las candidatas.** A 50 000

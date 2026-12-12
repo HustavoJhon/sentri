@@ -150,11 +150,20 @@ actions! {
     FilterCity => "filter_city", "L", "Filter: city";
     FilterCountry => "filter_country", "N", "Filter: country (in or open to)";
     FilterRegion => "filter_region", "W", "Filter: world region";
+    Filters => "filters", "f", "Filter panel";
+    ClearFilters => "clear_filters", "X", "Clear all filters";
 }
 
 impl KeyAction {
     pub fn from_name(name: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|a| a.name() == name)
+    }
+
+    /// Actions added after `[keys]` existed: their default key gives way to
+    /// one the user already assigned, instead of making the whole
+    /// configuration invalid. They stay reachable from the palette.
+    pub const fn yields_default(self) -> bool {
+        matches!(self, Self::Filters | Self::ClearFilters)
     }
 }
 
@@ -201,6 +210,15 @@ pub fn effective(
             Err(e) => errors.push(format!("{}: {e}", action.name())),
         }
     }
+    // A newer action's default key already taken by the user's own mapping.
+    let taken: Vec<KeySpec> = map
+        .iter()
+        .filter(|(action, _)| config.contains_key(action.name()))
+        .map(|(_, spec)| *spec)
+        .collect();
+    map.retain(|action, spec| {
+        !(action.yields_default() && !config.contains_key(action.name()) && taken.contains(spec))
+    });
     // Two actions on the same key.
     let mut seen: BTreeMap<KeySpec, KeyAction> = BTreeMap::new();
     for (action, spec) in &map {
@@ -258,5 +276,17 @@ mod tests {
         assert!(errors[0].contains("unknown action"));
         // Swapping two keys is fine.
         assert!(effective(&keys(&[("like", "s"), ("save", "l")])).is_ok());
+    }
+
+    #[test]
+    fn newer_actions_give_their_default_key_to_the_user() {
+        let map = effective(&keys(&[("like", "f")])).unwrap();
+        assert_eq!(map[&KeyAction::Like].to_string(), "f");
+        assert!(
+            !map.contains_key(&KeyAction::Filters),
+            "unbound, not an error"
+        );
+        let map = effective(&keys(&[("filters", "ctrl-f")])).unwrap();
+        assert_eq!(map[&KeyAction::Filters].to_string(), "ctrl-f");
     }
 }
