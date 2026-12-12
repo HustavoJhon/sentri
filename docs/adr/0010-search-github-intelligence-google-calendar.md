@@ -1,6 +1,6 @@
 # ADR-0010: Búsqueda, GitHub Intelligence y Google Calendar
 
-- Estado: aceptada (fase 1 en curso)
+- Estado: aceptada (fase 1 hecha; fases 2–4 pendientes)
 - Fecha: 2026-12-11
 
 ## Contexto (auditoría)
@@ -38,9 +38,11 @@ No se añaden secciones por cada idea. El sidebar actual ya cubre *Discover*,
 - Índice **SQLite FTS5** (`opportunity_search`, migración 0008) con título,
   resumen, organización, lugar, categoría, etiquetas y fuente; tokenizador
   `unicode61 remove_diacritics 2` (Perú = peru) con `+` y `#` como parte de las
-  palabras (C++, C#). Lo mantienen *triggers*, así que cualquier escritura
-  (recolección, edición manual, reclasificación) lo deja al día sin código
-  extra; la migración lo rellena una vez para bases existentes.
+  palabras (C++, C#). Los *triggers* reindexan cualquier cambio de columna
+  (recolección, edición manual, reclasificación) solo si cambió algo
+  indexado; el repositorio indexa una vez cada ítem nuevo y los cambios de
+  etiquetas (un trigger por etiqueta costaba demasiado al insertar). La
+  migración rellena el índice una vez para bases existentes.
 - Sintaxis: palabras con prefijo (`rus` encuentra Rust), frases y calificadores
   `title:`, `org:`, `place:`, `tag:`, `source:`, `category:`. El texto se
   convierte en una expresión MATCH con todos los valores entre comillas: el
@@ -58,7 +60,7 @@ No se añaden secciones por cada idea. El sidebar actual ya cubre *Discover*,
 
 ### Fase 2 — GitHub Intelligence (My Projects y matching)
 
-- Crate de red existente (`SafeClient`) y la caché de GitHub pasan a SQLite
+- El cliente HTTP existente (`SafeClient`) se reutiliza y la caché de GitHub pasa a SQLite
   (`github_repos`, `github_cache` con ETag por URL), sin borrar la caché de
   ficheros actual hasta migrarla.
 - Análisis local y determinista: lenguajes (bytes por repo), topics y
