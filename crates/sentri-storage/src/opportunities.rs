@@ -4,7 +4,8 @@
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
 use sentri_core::{
-    FeedItem, FeedQuery, FeedView, Flag, Opportunity, OpportunityId, PriceFilter, SortOrder,
+    DateRange, FeedItem, FeedQuery, FeedView, Flag, ItemStatus, Opportunity, OpportunityId,
+    PriceFilter, SortOrder,
 };
 use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -523,7 +524,7 @@ fn push_in<T>(
 
 fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
     let view = q.view;
-    if view.hides_dismissed() {
+    if q.hides_dismissed() {
         qb.push(" AND COALESCE(i.dismissed, 0) = 0");
     }
     if let Some(flag) = view.required_flag() {
@@ -578,6 +579,7 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             .push_bind(pattern)
             .push(" ESCAPE '\\')");
     }
+    push_status_source_date(qb, q, now);
     match q.price {
         Some(PriceFilter::Free) => {
             qb.push(" AND o.cost_kind IN ('free', 'free_with_paid_certificate')");
@@ -618,6 +620,79 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             .push_bind(to_db(now))
             .push(")");
     }
+}
+
+/// Filters added by the filter panel: status, source and date.
+fn push_status_source_date(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) {
+    if !q.statuses.is_empty() {
+        let mut any = qb.separated(" OR ");
+        any.push_unseparated(" AND (");
+        for status in &q.statuses {
+            any.push(status_condition(*status));
+        }
+        any.push_unseparated(")");
+    }
+    if !q.source_names.is_empty() {
+        // Any source the item was seen in, not only the first one.
+        qb.push(" AND EXISTS (SELECT 1 FROM opportunity_sightings s WHERE s.opportunity_id = o.id AND s.source_name IN (");
+        let mut names = qb.separated(", ");
+        for name in &q.source_names {
+            names.push_bind(name.clone());
+        }
+        qb.push("))");
+    }
+    if let Some(date) = q.date {
+        push_date(qb, &date.range(now, q.utc_offset));
+    }
+}
+
+/// SQL condition for one status. Fixed strings, never user input.
+const fn status_condition(status: ItemStatus) -> &'static str {
+    match status {
+        ItemStatus::New => "i.last_viewed_at IS NULL",
+        ItemStatus::Saved => "COALESCE(i.saved, 0) = 1",
+        ItemStatus::Favorite => "COALESCE(i.liked, 0) = 1",
+        ItemStatus::Dismissed => "COALESCE(i.dismissed, 0) = 1",
+        ItemStatus::Applied => "COALESCE(i.applied, 0) = 1",
+        ItemStatus::Scheduled => {
+            "EXISTS (SELECT 1 FROM calendar_entries c WHERE c.opportunity_id = o.id)"
+        }
+    }
+}
+
+/// Items with a date in `range`: an event that starts in it or is still
+/// running when it begins, a deadline in it or, for news, publication in it.
+/// Date-only values (midnight UTC) are compared by day.
+fn push_date(qb: &mut QueryBuilder<Sqlite>, range: &DateRange) {
+    // Far enough for "no end" and still an exact integer.
+    let open_end = i64::MAX / 2;
+    let (from, to) = (
+        to_db(range.instants.0),
+        range.instants.1.map_or(open_end, to_db),
+    );
+    let (day_from, day_to) = (to_db(range.days.0), range.days.1.map_or(open_end, to_db));
+    let within = |qb: &mut QueryBuilder<Sqlite>, column: &str| {
+        qb.push(format!("(CASE WHEN {column} % 86400 = 0 THEN {column} >= "))
+            .push_bind(day_from)
+            .push(format!(" AND {column} < "))
+            .push_bind(day_to)
+            .push(format!(" ELSE {column} >= "))
+            .push_bind(from)
+            .push(format!(" AND {column} < "))
+            .push_bind(to)
+            .push(" END)");
+    };
+    qb.push(" AND (");
+    within(qb, "o.starts_at");
+    qb.push(" OR (o.starts_at < ")
+        .push_bind(from)
+        .push(" AND o.ends_at >= ")
+        .push_bind(from)
+        .push(") OR ");
+    within(qb, "o.deadline");
+    qb.push(" OR (o.content_kind = 'news' AND ");
+    within(qb, "COALESCE(o.published_at, o.discovered_at)");
+    qb.push("))");
 }
 
 fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery) {

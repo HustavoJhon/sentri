@@ -502,3 +502,121 @@ async fn filters_by_country_region_and_published_eligibility() {
         "the limit applies after the geographic filter"
     );
 }
+
+#[tokio::test]
+async fn status_filters_add_up_and_can_show_dismissed_items() {
+    use sentri_core::{Action, ItemStatus};
+    let store = Store::in_memory().await.unwrap();
+    let mut ids = Vec::new();
+    for (n, title) in ["Seen", "Saved", "Dismissed", "Scheduled", "Untouched"]
+        .iter()
+        .enumerate()
+    {
+        let mut o = opp(&format!("https://e.example/{n}"), title, Category::Event);
+        o.dates.starts_at = Some(now() + Duration::days(2));
+        ids.push(store.upsert_opportunity(&o).await.unwrap().id());
+    }
+    store
+        .apply_action(ids[0], Action::Viewed, now())
+        .await
+        .unwrap();
+    store
+        .apply_action(ids[1], Action::Set(sentri_core::Flag::Saved), now())
+        .await
+        .unwrap();
+    store
+        .apply_action(ids[2], Action::Set(sentri_core::Flag::Dismissed), now())
+        .await
+        .unwrap();
+    store.schedule_opportunity(ids[3], now()).await.unwrap();
+    let with = |statuses: Vec<ItemStatus>| {
+        let mut q = FeedQuery {
+            statuses,
+            sort: SortOrder::Newest,
+            ..FeedQuery::default()
+        };
+        q.view = FeedView::Events;
+        q
+    };
+    let mut new = titles(&store, with(vec![ItemStatus::New])).await;
+    new.sort();
+    assert_eq!(new, ["Saved", "Scheduled", "Untouched"], "never opened");
+    let mut either = titles(&store, with(vec![ItemStatus::Saved, ItemStatus::Scheduled])).await;
+    either.sort();
+    assert_eq!(either, ["Saved", "Scheduled"]);
+    assert_eq!(
+        titles(&store, with(vec![ItemStatus::Dismissed])).await,
+        ["Dismissed"]
+    );
+    assert_eq!(
+        store
+            .count_matching(&with(vec![ItemStatus::Scheduled]), now())
+            .await
+            .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn source_filter_matches_every_source_an_item_was_seen_in() {
+    let store = Store::in_memory().await.unwrap();
+    let first = opp("https://e.example/conf", "Conf", Category::Event);
+    store.upsert_opportunity(&first).await.unwrap();
+    let mut again = first.clone();
+    again.source_name = "gdg-lima".into();
+    store.upsert_opportunity(&again).await.unwrap();
+    let mut other = opp("https://e.example/other", "Other", Category::Event);
+    other.source_name = "hack0".into();
+    store.upsert_opportunity(&other).await.unwrap();
+    let from = |names: &[&str]| FeedQuery {
+        source_names: names.iter().map(|n| (*n).to_owned()).collect(),
+        ..FeedQuery::default()
+    };
+    assert_eq!(titles(&store, from(&["gdg-lima"])).await, ["Conf"]);
+    assert_eq!(titles(&store, from(&["hack0"])).await, ["Other"]);
+    assert_eq!(titles(&store, from(&["nope"])).await, NONE);
+}
+
+#[tokio::test]
+async fn date_filter_covers_events_deadlines_and_news_in_local_days() {
+    use sentri_core::{ContentKind, DateFilter};
+    let store = Store::in_memory().await.unwrap();
+    let at = |s: &str| chrono::DateTime::parse_from_rfc3339(s).unwrap().to_utc();
+    // 21:00 in Lima on 2026-11-13.
+    let now = at("2026-11-14T02:00:00Z");
+    let mut tonight = opp("https://e.example/1", "Tonight", Category::Meetup);
+    tonight.dates.starts_at = Some(at("2026-11-14T01:00:00Z"));
+    let mut due_today = opp("https://e.example/2", "Due today", Category::Scholarship);
+    due_today.dates.deadline = Some(at("2026-11-13T00:00:00Z")); // date only
+    let mut running = opp("https://e.example/3", "Running", Category::Course);
+    running.dates.starts_at = Some(at("2026-11-01T00:00:00Z"));
+    running.dates.ends_at = Some(at("2026-11-30T00:00:00Z"));
+    let mut next_week = opp("https://e.example/4", "Next week", Category::Hackathon);
+    next_week.dates.starts_at = Some(at("2026-11-18T15:00:00Z"));
+    let mut headline = opp("https://n.example/1", "Story", Category::Other);
+    headline.content = ContentKind::News;
+    headline.dates.published_at = Some(at("2026-11-13T20:00:00Z"));
+    let undated = opp("https://e.example/5", "Undated", Category::Event);
+    for o in [tonight, due_today, running, next_week, headline, undated] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let on = |date: DateFilter| FeedQuery {
+        view: FeedView::All,
+        date: Some(date),
+        utc_offset: -5 * 3600,
+        ..FeedQuery::default()
+    };
+    let sorted = |mut v: Vec<sentri_core::FeedItem>| {
+        let mut t: Vec<String> = v.drain(..).map(|i| i.opportunity.title).collect();
+        t.sort();
+        t
+    };
+    let today = sorted(store.list(&on(DateFilter::Today), now).await.unwrap());
+    assert_eq!(today, ["Due today", "Running", "Story", "Tonight"]);
+    let week = sorted(store.list(&on(DateFilter::Next7Days), now).await.unwrap());
+    assert!(week.contains(&"Next week".to_owned()));
+    let upcoming = sorted(store.list(&on(DateFilter::Upcoming), now).await.unwrap());
+    // A date-only deadline stays open until the day ends; tonight's meetup
+    // already started.
+    assert_eq!(upcoming, ["Due today", "Next week", "Running"]);
+}
