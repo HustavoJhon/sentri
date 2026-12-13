@@ -120,6 +120,35 @@ async fn same_day_snapshots_are_replaced_and_old_ones_pruned() {
 }
 
 #[tokio::test]
+async fn reads_can_skip_old_snapshots() {
+    let store = Store::in_memory().await.unwrap();
+    for days_ago in [40, 20, 0] {
+        store
+            .save_github_repos("me", &[repo(1, "a", 1)], now() - Duration::days(days_ago))
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        store.github_projects("me").await.unwrap()[0]
+            .snapshots
+            .len(),
+        3
+    );
+    let since = (now() - Duration::days(30)).date_naive();
+    let recent = store.github_projects_since("me", since).await.unwrap();
+    let days: Vec<String> = recent[0]
+        .snapshots
+        .iter()
+        .map(|s| s.day.to_string())
+        .collect();
+    assert_eq!(
+        days,
+        ["2026-11-22", "2026-12-12"],
+        "older rows stay stored, unread"
+    );
+}
+
+#[tokio::test]
 async fn sync_state_backs_off_and_honors_retry_times() {
     let store = Store::in_memory().await.unwrap();
     let fresh = store.github_sync("Me").await.unwrap();

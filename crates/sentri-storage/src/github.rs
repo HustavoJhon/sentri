@@ -84,6 +84,17 @@ impl Store {
     /// Every stored repository of `account` with its analysis and
     /// snapshots (oldest first). Two queries, whatever the count.
     pub async fn github_projects(&self, account: &str) -> Result<Vec<Project>, StorageError> {
+        self.github_projects_since(account, NaiveDate::MIN).await
+    }
+
+    /// Like [`Self::github_projects`], loading only snapshots from `since`
+    /// on: growth looks at a short window, and older rows are most of the
+    /// table after months of daily syncs.
+    pub async fn github_projects_since(
+        &self,
+        account: &str,
+        since: NaiveDate,
+    ) -> Result<Vec<Project>, StorageError> {
         let account = account.to_ascii_lowercase();
         let rows = sqlx::query(
             "SELECT id, repo, analysis, missing_since FROM github_repos
@@ -112,9 +123,10 @@ impl Store {
         let snapshots = sqlx::query(
             "SELECT s.repo_id, s.day, s.stars, s.forks, s.open_issues
              FROM github_repo_snapshots s JOIN github_repos r ON r.id = s.repo_id
-             WHERE r.account = ? ORDER BY s.repo_id, s.day",
+             WHERE r.account = ? AND s.day >= ? ORDER BY s.repo_id, s.day",
         )
         .bind(&account)
+        .bind(since.to_string())
         .fetch_all(&self.pool)
         .await?;
         for row in &snapshots {

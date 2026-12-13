@@ -402,8 +402,13 @@ impl Sentri {
             self.sync_github_with(api, crate::github::SyncMode::ListOnly)
                 .await?;
         }
-        let projects = self.store().github_projects(username).await?;
-        let stack = sentri_core::github::StackProfile::build(&projects, chrono::Utc::now());
+        // Signals need no history: today's snapshot is enough.
+        let now = chrono::Utc::now();
+        let projects = self
+            .store()
+            .github_projects_since(username, now.date_naive())
+            .await?;
+        let stack = sentri_core::github::StackProfile::build(&projects, now);
         let signals = GitHubSignals::from_projects(&projects, &stack);
         self.save_github_signals(username, &signals);
         Ok(Some(signals))

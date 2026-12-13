@@ -133,6 +133,11 @@ fn needs_analysis(p: &Project, now: DateTime<Utc>) -> bool {
         || (a.weekly_commits.is_none() && age > Duration::hours(STATS_RETRY_HOURS))
 }
 
+/// First day of snapshots worth loading: growth never looks further back.
+fn growth_since(now: DateTime<Utc>) -> chrono::NaiveDate {
+    (now - chrono::Duration::days(sentri_core::github::activity::GROWTH_WINDOW_DAYS)).date_naive()
+}
+
 /// Keeps the last quota headers seen.
 fn note_quota<T>(quota: &mut Option<RateLimit>, answer: &Answer<T>) {
     if answer.rate_limit.is_some() {
@@ -179,7 +184,10 @@ impl Sentri {
                 ..ProjectsView::default()
             });
         };
-        let projects = self.store().github_projects(&account).await?;
+        let projects = self
+            .store()
+            .github_projects_since(&account, growth_since(now))
+            .await?;
         let stack = StackProfile::build(&projects, now);
         let ctx = insights::Context {
             now,
@@ -351,7 +359,10 @@ impl Sentri {
         } else {
             Visibility::Public
         };
-        let stored = self.store().github_projects(account).await?;
+        let stored = self
+            .store()
+            .github_projects_since(account, growth_since(now))
+            .await?;
         let stored_listed = stored.iter().filter(|p| p.missing_since.is_none()).count();
         let mut ids: Vec<i64> = Vec::new();
         let mut complete = true;
@@ -415,7 +426,10 @@ impl Sentri {
         now: DateTime<Utc>,
         report: &mut SyncReport,
     ) -> Result<(), AppError> {
-        let projects = self.store().github_projects(account).await?;
+        let projects = self
+            .store()
+            .github_projects_since(account, growth_since(now))
+            .await?;
         let mut todo: Vec<&Project> = projects.iter().filter(|p| needs_analysis(p, now)).collect();
         todo.sort_by_key(|p| std::cmp::Reverse(p.repo.last_push()));
         for (done, project) in todo.iter().enumerate() {
@@ -519,10 +533,15 @@ impl Sentri {
     /// Ranking signals (languages, topics, recurrent technologies) from the
     /// stored repositories, written to the cache the feed reads.
     async fn write_signals(&self, account: &str) {
-        let Ok(projects) = self.store().github_projects(account).await else {
+        let now = Utc::now();
+        let Ok(projects) = self
+            .store()
+            .github_projects_since(account, growth_since(now))
+            .await
+        else {
             return;
         };
-        let stack = StackProfile::build(&projects, Utc::now());
+        let stack = StackProfile::build(&projects, now);
         let signals = GitHubSignals::from_projects(&projects, &stack);
         self.save_github_signals(account, &signals);
     }
