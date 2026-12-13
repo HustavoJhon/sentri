@@ -9,6 +9,7 @@ pub mod devpost;
 pub mod gdg;
 pub mod getonboard;
 pub mod github;
+pub mod github_api;
 pub mod hack0;
 pub mod hackernews;
 pub mod http;
@@ -21,4 +22,5 @@ pub mod remotive;
 pub mod rss;
 
 pub use connector::{Connector, Incremental, SourceError, SourceSpec};
+pub use github_api::{GitHubApi, Visibility};
 pub use http::{FetchError, Fetched, HttpLimits, RateLimit, SafeClient, Validators};

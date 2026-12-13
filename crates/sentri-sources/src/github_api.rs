@@ -1,0 +1,476 @@
+//! Read-only GitHub REST client for "My Projects".
+//!
+//! Only `GET` requests, through [`SafeClient`] (no redirects when a token
+//! is attached). Endpoints, all documented at docs.github.com/rest:
+//!
+//! - `GET /users/{user}/repos?type=owner` — public repositories;
+//! - `GET /user/repos?affiliation=owner&visibility=all` — also private ones,
+//!   only when the user opted in and configured a token;
+//! - `GET /repos/{repo}/languages` — bytes of code per language;
+//! - `GET /repos/{repo}/git/trees/{branch}?recursive=1` — file paths;
+//! - `GET /repos/{repo}/releases?per_page=5`;
+//! - `GET /repos/{repo}/pulls?state=open&per_page=100` — counted;
+//! - `GET /repos/{repo}/stats/participation` — 52 weeks of commits
+//!   (`202` while GitHub computes it);
+//! - manifests from `raw.githubusercontent.com` (not counted against the
+//!   API quota).
+//!
+//! The token is sent only to the configured API and raw hosts, never
+//! logged and never stored by this module.
+
+use chrono::{DateTime, Utc};
+use sentri_core::github::{Release, Repo};
+use serde_json::Value;
+use url::Url;
+
+use crate::http::{FetchError, RateLimit, SafeClient, Validators};
+
+pub const API: &str = "https://api.github.com/";
+pub const RAW: &str = "https://raw.githubusercontent.com/";
+/// Repositories per listing page (GitHub's maximum).
+pub const PER_PAGE: usize = 100;
+/// Releases kept per repository.
+pub const RELEASES: usize = 5;
+
+/// Which listing to request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Visibility {
+    /// Public repositories of the user (no token needed).
+    Public,
+    /// Every repository the token's user owns, private included.
+    IncludePrivate,
+}
+
+/// One answer and the quota left after it.
+#[derive(Debug, Clone)]
+pub struct Answer<T> {
+    pub value: T,
+    pub validators: Validators,
+    pub rate_limit: Option<RateLimit>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GitHubApi {
+    http: SafeClient,
+    api: Url,
+    raw: Url,
+    token: Option<String>,
+}
+
+fn parse_error(e: impl std::fmt::Display) -> FetchError {
+    FetchError::Forbidden(format!("unexpected GitHub response: {e}"))
+}
+
+fn date(v: &Value, key: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(v.get(key)?.as_str()?)
+        .ok()
+        .map(|d| d.to_utc())
+}
+
+fn text(v: &Value, key: &str, max: usize) -> Option<String> {
+    sentri_core::text::clean_opt(v.get(key)?.as_str(), max)
+}
+
+fn number(v: &Value, key: &str) -> u64 {
+    v.get(key).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// A repository object from a listing; `None` when essential fields are
+/// missing or URLs are not `https://github.com/…`.
+pub fn parse_repo(v: &Value) -> Option<Repo> {
+    let full_name = text(v, "full_name", 140)?;
+    let html_url = v.get("html_url")?.as_str()?;
+    if !html_url.starts_with("https://") {
+        return None;
+    }
+    Some(Repo {
+        id: v.get("id")?.as_i64()?,
+        name: text(v, "name", 100)?,
+        full_name,
+        description: text(v, "description", 300),
+        html_url: html_url.to_owned(),
+        language: text(v, "language", 40),
+        topics: v
+            .get("topics")
+            .and_then(Value::as_array)
+            .map(|t| {
+                t.iter()
+                    .filter_map(Value::as_str)
+                    .map(|s| sentri_core::text::clean(s, 50))
+                    .filter(|s| !s.is_empty())
+                    .take(20)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        fork: v.get("fork").and_then(Value::as_bool).unwrap_or(false),
+        archived: v.get("archived").and_then(Value::as_bool).unwrap_or(false),
+        private: v.get("private").and_then(Value::as_bool).unwrap_or(false),
+        default_branch: text(v, "default_branch", 100).unwrap_or_else(|| "main".into()),
+        license: v
+            .get("license")
+            .and_then(|l| text(l, "spdx_id", 40))
+            .filter(|id| id != "NOASSERTION"),
+        created_at: date(v, "created_at"),
+        updated_at: date(v, "updated_at"),
+        pushed_at: date(v, "pushed_at"),
+        stars: number(v, "stargazers_count"),
+        forks: number(v, "forks_count"),
+        open_issues: number(v, "open_issues_count"),
+    })
+}
+
+fn json(body: &[u8]) -> Result<Value, FetchError> {
+    serde_json::from_slice(body).map_err(parse_error)
+}
+
+impl GitHubApi {
+    /// `token` raises the quota (5000 instead of 60 requests per hour) and
+    /// is required for private repositories.
+    pub fn new(http: SafeClient, token: Option<String>) -> Self {
+        Self::with_bases(http, API, RAW, token).expect("valid built-in URLs")
+    }
+
+    /// Other hosts (GitHub Enterprise, or a mock server in tests).
+    pub fn with_bases(
+        http: SafeClient,
+        api: &str,
+        raw: &str,
+        token: Option<String>,
+    ) -> Result<Self, FetchError> {
+        let parse = |u: &str| Url::parse(u).map_err(|e| FetchError::Forbidden(e.to_string()));
+        Ok(Self {
+            http,
+            api: parse(api)?,
+            raw: parse(raw)?,
+            token: token.filter(|t| !t.trim().is_empty()),
+        })
+    }
+
+    pub const fn has_token(&self) -> bool {
+        self.token.is_some()
+    }
+
+    fn headers(&self) -> Vec<(&'static str, String)> {
+        let mut h = vec![("x-github-api-version", "2022-11-28".to_owned())];
+        if let Some(token) = &self.token {
+            h.push(("authorization", format!("Bearer {token}")));
+        }
+        h
+    }
+
+    /// `segments` are percent-encoded one by one (names cannot inject paths).
+    fn url(&self, segments: &[&str], query: &[(&str, &str)]) -> Url {
+        let mut url = self.api.clone();
+        {
+            let mut path = url.path_segments_mut().expect("https base");
+            path.pop_if_empty();
+            for s in segments {
+                for part in s.split('/') {
+                    path.push(part);
+                }
+            }
+        }
+        if !query.is_empty() {
+            let mut q = url.query_pairs_mut();
+            for (k, v) in query {
+                q.append_pair(k, v);
+            }
+        }
+        url
+    }
+
+    async fn get(&self, url: &Url, validators: &Validators) -> Result<Answer<Value>, FetchError> {
+        let page = self.http.get_api(url, &self.headers(), validators).await?;
+        let value = if page.body.is_empty() {
+            Value::Null
+        } else {
+            json(&page.body)?
+        };
+        Ok(Answer {
+            value,
+            validators: page.validators,
+            rate_limit: page.rate_limit,
+        })
+    }
+
+    /// The URL of a listing page (also the key of its cached validators).
+    pub fn repos_url(&self, user: &str, visibility: Visibility, page: usize) -> Url {
+        let per_page = PER_PAGE.to_string();
+        let page = page.to_string();
+        match visibility {
+            Visibility::Public => self.url(
+                &["users", user, "repos"],
+                &[
+                    ("type", "owner"),
+                    ("sort", "pushed"),
+                    ("per_page", &per_page),
+                    ("page", &page),
+                ],
+            ),
+            Visibility::IncludePrivate => self.url(
+                &["user", "repos"],
+                &[
+                    ("affiliation", "owner"),
+                    ("visibility", "all"),
+                    ("sort", "pushed"),
+                    ("per_page", &per_page),
+                    ("page", &page),
+                ],
+            ),
+        }
+    }
+
+    /// One listing page. Repositories owned by someone other than `user`
+    /// (possible with a token of another account) are dropped.
+    pub async fn repos_page(
+        &self,
+        user: &str,
+        visibility: Visibility,
+        page: usize,
+        validators: &Validators,
+    ) -> Result<Answer<Vec<Repo>>, FetchError> {
+        if visibility == Visibility::IncludePrivate && self.token.is_none() {
+            return Err(FetchError::Forbidden(
+                "private repositories need a token".into(),
+            ));
+        }
+        let answer = self
+            .get(&self.repos_url(user, visibility, page), validators)
+            .await?;
+        let items = answer
+            .value
+            .as_array()
+            .ok_or_else(|| parse_error("expected a list of repositories"))?;
+        let repos = items
+            .iter()
+            .filter(|r| {
+                r.get("owner")
+                    .and_then(|o| o.get("login"))
+                    .and_then(Value::as_str)
+                    .is_none_or(|login| login.eq_ignore_ascii_case(user))
+            })
+            .filter_map(parse_repo)
+            .collect();
+        Ok(Answer {
+            value: repos,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// Bytes of code per language, largest first.
+    pub async fn languages(&self, repo: &str) -> Result<Answer<Vec<(String, u64)>>, FetchError> {
+        let answer = self
+            .get(
+                &self.url(&["repos", repo, "languages"], &[]),
+                &Validators::default(),
+            )
+            .await?;
+        let mut langs: Vec<(String, u64)> = answer
+            .value
+            .as_object()
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, v)| Some((sentri_core::text::clean(k, 40), v.as_u64()?)))
+                    .filter(|(k, _)| !k.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        langs.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        Ok(Answer {
+            value: langs,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// File paths of the default branch and whether GitHub truncated them.
+    pub async fn tree(
+        &self,
+        repo: &str,
+        branch: &str,
+    ) -> Result<Answer<(Vec<String>, bool)>, FetchError> {
+        let url = self.url(&["repos", repo, "git", "trees"], &[]);
+        // The branch is one segment (it may contain `/`, which must stay
+        // encoded rather than become a path).
+        let mut url = url;
+        url.path_segments_mut().expect("https base").push(branch);
+        url.query_pairs_mut().append_pair("recursive", "1");
+        let answer = self.get(&url, &Validators::default()).await?;
+        let truncated = answer
+            .value
+            .get("truncated")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let paths = answer
+            .value
+            .get("tree")
+            .and_then(Value::as_array)
+            .map(|entries| {
+                entries
+                    .iter()
+                    .filter(|e| e.get("type").and_then(Value::as_str) == Some("blob"))
+                    .filter_map(|e| e.get("path")?.as_str())
+                    .filter(|p| p.len() <= 300)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Answer {
+            value: (paths, truncated),
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    pub async fn releases(&self, repo: &str) -> Result<Answer<Vec<Release>>, FetchError> {
+        let per_page = RELEASES.to_string();
+        let url = self.url(&["repos", repo, "releases"], &[("per_page", &per_page)]);
+        let answer = self.get(&url, &Validators::default()).await?;
+        let releases = answer
+            .value
+            .as_array()
+            .map(|list| {
+                list.iter()
+                    .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
+                    .filter_map(|r| {
+                        Some(Release {
+                            tag: text(r, "tag_name", 80)?,
+                            name: text(r, "name", 120),
+                            published_at: date(r, "published_at"),
+                            prerelease: r
+                                .get("prerelease")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(Answer {
+            value: releases,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// Open pull requests, counted on one page (100 means "100 or more").
+    pub async fn open_pulls(&self, repo: &str) -> Result<Answer<u64>, FetchError> {
+        let url = self.url(
+            &["repos", repo, "pulls"],
+            &[("state", "open"), ("per_page", "100")],
+        );
+        let answer = self.get(&url, &Validators::default()).await?;
+        let count = answer.value.as_array().map_or(0, |a| a.len() as u64);
+        Ok(Answer {
+            value: count,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// Commits per week by all authors (52 weeks, oldest first); `None`
+    /// while GitHub is still computing them (`202`).
+    pub async fn participation(&self, repo: &str) -> Result<Answer<Option<Vec<u32>>>, FetchError> {
+        let url = self.url(&["repos", repo, "stats", "participation"], &[]);
+        let answer = self.get(&url, &Validators::default()).await?;
+        let weeks = answer.value.get("all").and_then(Value::as_array).map(|w| {
+            w.iter()
+                .map(|n| n.as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0))
+                .collect::<Vec<u32>>()
+        });
+        Ok(Answer {
+            value: weeks.filter(|w| !w.is_empty()),
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// A text file of the default branch, or `None` when it is too large or
+    /// not text. The token is sent only for private repositories.
+    pub async fn raw_file(
+        &self,
+        repo: &str,
+        branch: &str,
+        path: &str,
+        private: bool,
+        max_bytes: usize,
+    ) -> Result<Option<String>, FetchError> {
+        let mut url = self.raw.clone();
+        {
+            let mut segments = url.path_segments_mut().expect("https base");
+            segments.pop_if_empty();
+            for part in repo.split('/') {
+                segments.push(part);
+            }
+            segments.push(branch);
+            for part in path.split('/') {
+                segments.push(part);
+            }
+        }
+        let fetched = match (&self.token, private) {
+            (Some(token), true) => {
+                self.http
+                    .get_with(&url, &[("authorization", format!("Bearer {token}"))])
+                    .await?
+            }
+            _ => self.http.get(&url).await?,
+        };
+        if fetched.body.len() > max_bytes {
+            return Ok(None);
+        }
+        Ok(String::from_utf8(fetched.body).ok())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn parses_repository_objects_defensively() {
+        let v = json!({
+            "id": 7, "name": "sentri", "full_name": "me/sentri",
+            "html_url": "https://github.com/me/sentri", "description": "TUI\u{1b}[31m radar",
+            "language": "Rust", "topics": ["tui", ""], "fork": false, "archived": false,
+            "private": false, "default_branch": "dev", "license": {"spdx_id": "NOASSERTION"},
+            "created_at": "2026-01-01T00:00:00Z", "pushed_at": "2026-12-01T00:00:00Z",
+            "stargazers_count": 3, "forks_count": 1, "open_issues_count": 2
+        });
+        let r = parse_repo(&v).unwrap();
+        assert_eq!(r.full_name, "me/sentri");
+        assert_eq!(r.description.as_deref(), Some("TUI[31m radar"));
+        assert_eq!(r.topics, ["tui"]);
+        assert_eq!(r.license, None);
+        assert_eq!(r.default_branch, "dev");
+        assert_eq!((r.stars, r.forks, r.open_issues), (3, 1, 2));
+        assert!(
+            parse_repo(
+                &json!({"id": 1, "name": "x", "full_name": "a/x", "html_url": "javascript:1"})
+            )
+            .is_none()
+        );
+        assert!(parse_repo(&json!({"name": "x"})).is_none());
+    }
+
+    #[test]
+    fn urls_encode_names_and_choose_the_listing() {
+        let api = GitHubApi::new(SafeClient::new(crate::HttpLimits::default()).unwrap(), None);
+        let public = api.repos_url("me", Visibility::Public, 2);
+        assert_eq!(
+            public.as_str(),
+            "https://api.github.com/users/me/repos?type=owner&sort=pushed&per_page=100&page=2"
+        );
+        let private = api.repos_url("me", Visibility::IncludePrivate, 1);
+        assert!(
+            private
+                .as_str()
+                .starts_with("https://api.github.com/user/repos?affiliation=owner&visibility=all")
+        );
+        let odd = api.url(&["repos", "me/x", "languages"], &[]);
+        assert_eq!(odd.path(), "/repos/me/x/languages");
+        let evil = api.url(&["users", "..", "repos"], &[]);
+        assert!(!evil.path().contains("/../"), "{}", evil.path());
+    }
+}
