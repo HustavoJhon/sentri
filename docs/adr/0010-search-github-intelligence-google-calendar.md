@@ -1,6 +1,6 @@
 # ADR-0010: Búsqueda, GitHub Intelligence y Google Calendar
 
-- Estado: aceptada (fase 1 hecha; fase 2 en curso; fases 3–4 pendientes)
+- Estado: aceptada (fases 1 y 2 hechas; fases 3–4 pendientes)
 - Fecha: 2026-12-11
 
 ## Contexto (auditoría)
@@ -97,8 +97,9 @@ acepta el nombre de la rama y se trunca a 100 000 entradas.
   (migración 0009) y `sentri_app::github` (sincronización).
 - Persistencia en SQLite: `github_repos` (metadatos y análisis por repo),
   `github_repo_snapshots` (stars/forks/issues por día, para hablar de
-  crecimiento solo cuando hay historial) y `github_sync` (última sincronización,
-  ETag del listado, cuota y *back-off*). La caché de ficheros del perfil y el
+  crecimiento solo cuando hay historial), `github_sync` (última sincronización,
+  cuota, último error y *back-off*) y `github_http_cache` (ETag y
+  Last-Modified por URL). La caché de ficheros del perfil y el
   avatar se mantiene; las señales de ranking se calculan desde la tabla cuando
   existe, así no se descarga dos veces la lista de repos.
 - Sincronización incremental: el listado se pide con ETag; el análisis
@@ -112,9 +113,9 @@ acepta el nombre de la rama y se trunca a 100 000 entradas.
   tiene más de 6 h. Manual con `r`. Nunca durante el render ni bloqueando la
   interfaz; sin red se muestran los últimos datos con su fecha.
 - Detección: *detectada* = evidencia directa (manifiesto, dependencia
-  declarada, fichero característico, bytes de lenguaje); *inferida* = señal
-  indirecta (topic, driver de base de datos, servicio en compose sin
-  configuración propia). Una tecnología detectada describe un repo, no una
+  declarada, fichero característico, imagen de un servicio de compose, bytes de
+  lenguaje ≥ 1 %); *inferida* = señal indirecta (topic, driver de base de
+  datos). Una tecnología detectada describe un repo, no una
   habilidad del usuario.
 - Estados con criterios fijos: archivado (flag de GitHub), activo (push ≤ 30
   días), ocasional (31–180), sin actividad reciente (> 180). Nunca «terminado»
@@ -125,6 +126,19 @@ acepta el nombre de la rama y se trunca a 100 000 entradas.
 - Repos privados: solo con `include_private = true` **y** un token en
   `token_env` (fine-grained, «Metadata: read» y «Contents: read»). Sin eso solo
   se consulta lo público. Ninguna escritura en GitHub.
+
+**Implementado (2026-12-12).** Como se decidió, más:
+
+- Presupuesto de cuota: 5 peticiones por análisis más una reserva de 10 que
+  nunca se gasta; con 60/h sin token, unos 9 repos por hora.
+- Un rate limit detiene también la sincronización manual hasta la hora de
+  GitHub; otros errores usan el *back-off* de las fuentes.
+- Los repos que desaparecen del listado se marcan, no se borran, y solo tras
+  un listado completo sin páginas 304.
+- Fotos diarias 400 días; la lectura carga solo la ventana de crecimiento (30
+  días): abrir la sección con 300 repos tarda ~32 ms ([performance.md](../performance.md)).
+- CLI `sentri github sync|repos|stack|insights`. Detalle de uso en
+  [github.md](../github.md).
 
 ### Fase 3 — Open Source (starred) y contribuciones
 

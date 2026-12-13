@@ -97,6 +97,7 @@ deciding **which opportunity deserves your time**.
 | **Rich details** | Description with its paragraphs and lists, key facts, image (with a full-screen viewer), author, notes, edit history and custom fields. |
 | **Configurable dashboard** | Choose which widgets and metrics appear, their order, and a detailed or compact layout. |
 | **Calendar** | Month, week, day and agenda views; schedule an opportunity's dates without signing up for anything. |
+| **GitHub › My Projects** | Your repositories with activity states and their criteria, detected technologies with evidence (detected vs. inferred), a technology profile (recurrent, new, fading) and rule-based recommendations that say why. Read-only, incremental, quota-aware and usable offline. See [docs/github.md](docs/github.md). |
 | **Declarative configuration** | Profile, interests, scoring weights and sources in a commented `config.toml`, also editable from the TUI. Adding an interest needs no code. |
 | **Background daemon** | Periodic collection with a single-instance lock, crash recovery and a systemd unit. |
 | **Secure by default** | Private, loopback and cloud metadata IPs are blocked; redirects, content types and sizes are limited; text is sanitized for the terminal. |
@@ -293,7 +294,9 @@ international = true           # bonus for opportunities abroad open to you
 topics = ["hackathons", "open_source", "jobs"]
 
 [github]
-username = "your-github-user"  # public profile, avatar and repo languages; no token
+username = "your-github-user"  # profile card and GitHub › My Projects
+# token_env = "SENTRI_GITHUB_TOKEN"  # optional: the variable's NAME, never the token
+# include_private = false            # private repos need a token too
 ```
 
 Personalization only reorders the feed: nothing is hidden, international and
@@ -412,6 +415,9 @@ directly; external content is validated, truncated and never executed. See
   interests live only in `config.toml`. Only the GitHub username leaves your
   computer, in anonymous requests to GitHub's public API; logs never include
   your profile. See [docs/privacy.md](docs/privacy.md).
+- **GitHub is read-only:** SENTRI never writes to GitHub. An optional token
+  is read from the environment variable you name and never stored, logged or
+  shown; private repositories are read only with `include_private = true`.
 
 See [docs/security.md](docs/security.md).
 

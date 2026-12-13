@@ -39,7 +39,7 @@ Plan y arquitectura en [ADR-0010](adr/0010-search-github-intelligence-google-cal
 | Fase | Contenido | Estado |
 |---|---|---|
 | E1 | Search & Filters: índice FTS5, sintaxis por campos, filtros de tipo/estado/fecha/fuente/ciudad, órdenes por fecha próxima/intereses/ubicación, búsqueda en vivo, panel de filtros, contador | ✅ |
-| E2 | GitHub Intelligence: My Projects, tecnologías detectadas y recurrentes, matching explicable | ⏳ |
+| E2 | GitHub Intelligence: My Projects, tecnologías detectadas y recurrentes, matching explicable | ✅ |
 | E3 | Open Source: repos con estrella, actividad, releases, issues para contribuir | ⏳ |
 | E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ⏳ |
 
@@ -57,6 +57,23 @@ E1 hecho:
 
 Pendiente de E1: los filtros no se guardan entre sesiones (cada arranque
 empieza sin filtros).
+
+E2 hecho ([github.md](github.md)):
+
+- Sección GitHub (Repos · Stack · Insights; Open Source y Contributions
+  reservadas) y `sentri github sync|repos|stack|insights`.
+- Migración 0009: repos, análisis, fotos diarias, estado de sincronización y
+  ETags. Sincronización incremental, en serie, con reserva de cuota y
+  *back-off*; offline con la fecha de la última.
+- Detector de tecnologías extensible con evidencia (detectada / inferida),
+  perfil técnico (recurrentes, nuevas, en desuso), estados con criterios
+  visibles y 8 reglas de recomendación.
+- Token opcional por variable de entorno; privados solo con
+  `include_private` y token.
+
+Pendiente de E2: dependencias desactualizadas (exige consultar registros de
+paquetes), historial de crecimiento anterior a la primera sincronización (no
+existe) y un almacén de secretos del sistema (llega con Google Calendar).
 
 ## Fase 13: Observer 3D e identidad visual (2026-11-25)
 
