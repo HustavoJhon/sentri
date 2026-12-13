@@ -5,7 +5,10 @@ sanea antes de guardarse y nunca se ejecuta.
 
 ## Peticiones salientes (anti-SSRF)
 
-`sentri-sources::SafeClient` es el único cliente HTTP del proyecto:
+`sentri-sources::SafeClient` es el cliente HTTP de las fuentes. La única
+excepción es el cliente de Google Calendar (`sentri_sources::google`), que
+solo habla con las URLs fijas de Google por HTTPS, no sigue redirecciones,
+tiene timeouts cortos y limita las respuestas a 8 MB:
 
 | Protección | Detalle |
 |---|---|
@@ -34,8 +37,11 @@ y limita longitudes. Las URLs de imagen solo se aceptan con `https://`.
   (Secret Service: GNOME Keyring, KWallet) con `sentri github auth set`. Se
   lee sin eco o por stdin, nunca como argumento; no hay respaldo en texto
   plano si el llavero no está disponible.
-- Los tokens OAuth de Google se guardarán en `~/.local/share/sentri/` con
-  permisos `0600` (fase 7); se evaluará el keyring del sistema.
+- El refresh token de Google Calendar vive en el mismo almacén de secretos
+  (servicio `google-calendar`); el token de acceso solo en memoria. Ninguno
+  va a SQLite, `config.toml`, ficheros temporales ni logs, y su `Debug`
+  imprime `<redacted>`. Sin keyring no se conecta (no hay respaldo en texto
+  plano).
 - `.gitignore` excluye `*.db`, `.env`, `*.secret` y `secrets/`.
 - Los logs nunca incluyen tokens ni cabeceras de autorización.
 
@@ -72,6 +78,31 @@ Sin scraping de LinkedIn ni X, sin cookies de sesión de cuentas personales
   comenta, asigna, cierra ni abre un issue o PR.
 - Todo dato de GitHub se trata como no confiable: URLs solo `https`, textos
   saneados, manifiestos de 512 KB como máximo y nunca ejecutados.
+
+## Google Calendar
+
+- OAuth 2.0 para apps instaladas: redirección **loopback**
+  (`127.0.0.1`, puerto aleatorio), **PKCE S256** y **`state`** aleatorio
+  comparado en tiempo constante; una respuesta con otro `state` se rechaza.
+  El servidor local acepta una sola respuesta, caduca a los 5 minutos y se
+  cierra al terminar o cancelar.
+- El *client secret* de una app de escritorio no es confidencial (Google lo
+  asume público); aun así no se imprime y ninguna credencial real está en el
+  repositorio. Se lee de `SENTRI_GOOGLE_CLIENT_ID`/`SECRET` o del JSON con
+  permisos `0600`.
+- Un único scope, `calendar.events`. Solo se escribe en Google tras una
+  confirmación explícita (publicar, enviar cambios, borrar en Google), con
+  `sendUpdates=none`. Borrar aquí nunca borra en Google; las invitaciones de
+  otros no se editan ni se borran.
+- Las actualizaciones usan `If-Match`: un cambio hecho en Google entretanto
+  no se sobrescribe, se convierte en conflicto. Un fallo de sincronización no
+  borra entradas locales.
+- Lo que llega de Google se trata como no confiable: textos sin caracteres de
+  control ni bidi, enlaces solo `https`, zonas validadas contra la base IANA.
+- Los tests usan servidores simulados (wiremock): ninguno escribe en un
+  calendario real.
+- Desconectar (`sentri calendar auth disconnect`) revoca el token en Google y
+  lo borra del keyring.
 
 ## Perfil de GitHub e IA
 
