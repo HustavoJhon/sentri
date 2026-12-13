@@ -31,7 +31,7 @@ pub use calendar::NewEntry;
 pub use error::StorageError;
 pub use github::{GitHubSync, HttpValidators, SNAPSHOT_RETENTION_DAYS};
 pub use github_oss::{ResourceSync, resource};
-pub use google_calendar::{Applied, CalendarSync};
+pub use google_calendar::{Applied, CalendarSync, EntryConflict};
 pub use insights::{Daily, DayActivity, DayEntry, Insights};
 pub use interactions::{AffinitySignal, HistoryEntry};
 pub use layers::{EditState, Override, Sighting};

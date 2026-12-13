@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use chrono::{DateTime, Utc};
+use sentri_core::CalendarEntry;
 use sentri_core::calendar::EventFields;
 use sentri_core::calendar_sync::{Known, Reconcile, RemoteEvent, reconcile};
 use sqlx::sqlite::SqliteRow;
@@ -300,6 +301,15 @@ impl CalendarSync {
     }
 }
 
+/// The Google version of an entry in conflict.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EntryConflict {
+    pub remote: EventFields,
+    pub remote_etag: Option<String>,
+    pub remote_updated: Option<DateTime<Utc>>,
+    pub detected_at: DateTime<Utc>,
+}
+
 impl Store {
     /// The value stored under `key`, storing `value` first when missing.
     pub async fn meta_or_insert(&self, key: &str, value: &str) -> Result<String, StorageError> {
@@ -456,6 +466,164 @@ impl Store {
             })
             .collect();
         self.apply_remote_events(&gone, at).await
+    }
+
+    /// One visible entry.
+    pub async fn calendar_entry(&self, id: i64) -> Result<CalendarEntry, StorageError> {
+        let row = sqlx::query("SELECT * FROM calendar_entries WHERE id = ? AND hidden = 0")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(StorageError::NotFound(id))?;
+        entry(&row)
+    }
+
+    /// Entries waiting for a decision or a publish: changed here, in
+    /// conflict, or deleted in Google.
+    pub async fn pending_entries(&self) -> Result<Vec<CalendarEntry>, StorageError> {
+        let rows = sqlx::query(
+            "SELECT * FROM calendar_entries
+             WHERE hidden = 0 AND sync_state IN ('modified', 'conflict', 'remote_deleted')
+             ORDER BY starts_at, id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        rows.iter().map(entry).collect()
+    }
+
+    /// Gives a local entry the Google id it will be published with, before
+    /// sending it: a retry after an interruption reuses the same id, so it
+    /// cannot create a duplicate. An entry already linked keeps its link.
+    pub async fn reserve_google_event(
+        &self,
+        id: i64,
+        calendar_id: &str,
+        event_id: &str,
+    ) -> Result<CalendarEntry, StorageError> {
+        sqlx::query(
+            "UPDATE calendar_entries SET google_event_id = ?, google_calendar_id = ?
+             WHERE id = ? AND google_event_id IS NULL",
+        )
+        .bind(event_id)
+        .bind(calendar_id)
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        self.calendar_entry(id).await
+    }
+
+    /// Records the event Google stored after a publish or update you
+    /// confirmed: the entry is now in sync with that version.
+    pub async fn mark_published(
+        &self,
+        id: i64,
+        ev: &RemoteEvent,
+        at: DateTime<Utc>,
+    ) -> Result<CalendarEntry, StorageError> {
+        let q = sqlx::query(
+            "UPDATE calendar_entries SET
+                google_etag = ?, google_updated = ?, html_link = ?, google_status = ?,
+                recurring_event_id = ?, google_editable = ?, google_snapshot = ?,
+                google_event_id = ?, google_calendar_id = ?, sync_state = 'synced',
+                updated_at = ?
+             WHERE id = ?",
+        );
+        bind_link(q, ev)
+            .bind(&ev.id)
+            .bind(&ev.calendar_id)
+            .bind(to_db(at))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        sqlx::query("DELETE FROM calendar_conflicts WHERE entry_id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        self.calendar_entry(id).await
+    }
+
+    /// The Google version kept for an entry in conflict.
+    pub async fn entry_conflict(&self, id: i64) -> Result<Option<EntryConflict>, StorageError> {
+        let Some(row) = sqlx::query("SELECT * FROM calendar_conflicts WHERE entry_id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await?
+        else {
+            return Ok(None);
+        };
+        Ok(Some(EntryConflict {
+            remote: parse_snapshot(row.try_get("remote")?, "remote")?.unwrap_or_default(),
+            remote_etag: row.try_get("remote_etag")?,
+            remote_updated: opt_from_db(row.try_get("remote_updated")?, "remote_updated")?,
+            detected_at: crate::time::from_db(row.try_get("detected_at")?, "detected_at")?,
+        }))
+    }
+
+    /// Settles a conflict with the fields you chose. Nothing is sent to
+    /// Google: when the result differs from Google's version the entry is
+    /// left "modified" (checked against Google's current version), ready
+    /// for a publish you confirm.
+    pub async fn resolve_conflict(
+        &self,
+        id: i64,
+        chosen: &EventFields,
+        at: DateTime<Utc>,
+    ) -> Result<CalendarEntry, StorageError> {
+        let conflict = self
+            .entry_conflict(id)
+            .await?
+            .ok_or_else(|| StorageError::Invalid("this entry has no conflict".into()))?;
+        let state = if *chosen == conflict.remote {
+            "synced"
+        } else {
+            "modified"
+        };
+        let mut tx = self.write_tx().await?;
+        let q = sqlx::query(
+            "UPDATE calendar_entries SET
+                title = ?, starts_at = ?, ends_at = ?, all_day = ?, notes = ?,
+                location = ?, time_zone = ?,
+                google_etag = ?, google_updated = ?, google_snapshot = ?,
+                sync_state = ?, updated_at = ?
+             WHERE id = ?",
+        );
+        bind_fields(q, chosen)
+            .bind(conflict.remote_etag.as_deref())
+            .bind(opt_to_db(conflict.remote_updated))
+            .bind(snapshot(&conflict.remote))
+            .bind(state)
+            .bind(to_db(at))
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM calendar_conflicts WHERE entry_id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        self.calendar_entry(id).await
+    }
+
+    /// Keeps an entry only in SENTRI, dropping its link to Google (for an
+    /// entry deleted there, or one you no longer want to sync).
+    pub async fn unlink_entry(
+        &self,
+        id: i64,
+        at: DateTime<Utc>,
+    ) -> Result<CalendarEntry, StorageError> {
+        let mut tx = self.write_tx().await?;
+        unlink(&mut tx, id, at).await?;
+        tx.commit().await?;
+        self.calendar_entry(id).await
+    }
+
+    /// Removes an entry for good (after it was deleted in Google too).
+    pub async fn purge_entry(&self, id: i64) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM calendar_entries WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 
     /// Forgets every calendar's sync state (after disconnecting).

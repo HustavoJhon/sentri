@@ -218,3 +218,121 @@ mod apply {
         assert_eq!(titles, ["Kept"]);
     }
 }
+
+mod publish {
+    use super::*;
+
+    use sentri_core::calendar::{EventFields, Field, Origin, SyncState};
+    use sentri_core::calendar_sync::RemoteEvent;
+    use sentri_storage::NewEntry;
+
+    fn local() -> NewEntry {
+        NewEntry {
+            title: "Rust meetup".into(),
+            starts_at: now() + Duration::days(2),
+            ends_at: Some(now() + Duration::days(2) + Duration::hours(2)),
+            time_zone: Some("America/Lima".into()),
+            ..NewEntry::default()
+        }
+    }
+
+    fn stored(id: &str, fields: EventFields, etag: &str) -> RemoteEvent {
+        RemoteEvent {
+            calendar_id: "primary".into(),
+            id: id.into(),
+            cancelled: false,
+            status: Some("confirmed".into()),
+            fields,
+            etag: Some(etag.into()),
+            updated: Some(now()),
+            html_link: Some("https://calendar.google.com/x".into()),
+            recurring_event_id: None,
+            editable: true,
+        }
+    }
+
+    #[tokio::test]
+    async fn publishing_reserves_one_id_and_marks_synced() {
+        let store = Store::in_memory().await.unwrap();
+        let entry = store.create_entry(&local(), now()).await.unwrap();
+        let reserved = store
+            .reserve_google_event(entry.id, "primary", "sentriabc")
+            .await
+            .unwrap();
+        // A retry asks again with a new id: the first one is kept.
+        let retried = store
+            .reserve_google_event(entry.id, "primary", "sentrixyz")
+            .await
+            .unwrap();
+        assert_eq!(retried.google, reserved.google);
+        assert_eq!(retried.google.unwrap().event_id, "sentriabc");
+        assert_eq!(retried.sync_state, SyncState::Local, "not confirmed yet");
+
+        let published = store
+            .mark_published(entry.id, &stored("sentriabc", entry.fields(), "1"), now())
+            .await
+            .unwrap();
+        assert_eq!(published.sync_state, SyncState::Synced);
+        assert_eq!(published.origin, Origin::Local, "created in SENTRI");
+        assert!(published.in_google());
+    }
+
+    #[tokio::test]
+    async fn conflicts_resolve_field_by_field_without_sending() {
+        let store = Store::in_memory().await.unwrap();
+        let entry = store.create_entry(&local(), now()).await.unwrap();
+        store
+            .reserve_google_event(entry.id, "primary", "sentriabc")
+            .await
+            .unwrap();
+        store
+            .mark_published(entry.id, &stored("sentriabc", entry.fields(), "1"), now())
+            .await
+            .unwrap();
+        store
+            .update_entry(
+                entry.id,
+                &NewEntry {
+                    location: Some("Lima".into()),
+                    ..local()
+                },
+                now(),
+            )
+            .await
+            .unwrap();
+        let mut remote = entry.fields();
+        remote.title = "Rust meetup (room 2)".into();
+        store
+            .apply_remote_events(&[stored("sentriabc", remote.clone(), "2")], now())
+            .await
+            .unwrap();
+        let conflict = store.entry_conflict(entry.id).await.unwrap().unwrap();
+        let mine = store.calendar_entry(entry.id).await.unwrap();
+        assert_eq!(mine.sync_state, SyncState::Conflict);
+        assert_eq!(
+            mine.fields().changed(&conflict.remote),
+            [Field::Title, Field::Location]
+        );
+
+        // Keep my location, take Google's title.
+        let chosen = mine.fields().take(&conflict.remote, &[Field::Title]);
+        let resolved = store
+            .resolve_conflict(entry.id, &chosen, now())
+            .await
+            .unwrap();
+        assert_eq!(resolved.title, "Rust meetup (room 2)");
+        assert_eq!(resolved.location.as_deref(), Some("Lima"));
+        assert_eq!(
+            resolved.sync_state,
+            SyncState::Modified,
+            "waits for a publish"
+        );
+        assert_eq!(resolved.google.unwrap().etag.as_deref(), Some("2"));
+        assert!(store.entry_conflict(entry.id).await.unwrap().is_none());
+        assert_eq!(store.pending_entries().await.unwrap().len(), 1);
+
+        let kept = store.unlink_entry(entry.id, now()).await.unwrap();
+        assert_eq!(kept.sync_state, SyncState::Local);
+        assert!(kept.google.is_none());
+    }
+}
