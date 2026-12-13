@@ -17,6 +17,8 @@ queda en tu equipo.
 | Proyectos con estrella, su actividad e issues para contribuir | Base de datos, tablas `github_*` (0010) | Datos públicos de GitHub y tus decisiones locales (seguir, ignorar, guardar, descartar, notas). Nada de esto se envía a GitHub. |
 | Token de GitHub (opcional) | Llavero del sistema (`sentri github auth set`) o la variable de entorno que nombra `token_env` | SENTRI no lo copia a ningún fichero, base de datos ni log, y no lo muestra. `sentri github auth remove` lo borra del llavero. |
 | Avatar | `~/.cache/sentri/images/` | |
+| Eventos de Google Calendar (si lo conectas) | Base de datos, `calendar_entries` y tablas de 0011 | Título, descripción, lugar, horas, zona, enlace y `etag` de los eventos del calendario configurado dentro de la ventana de sincronización, y el `syncToken`. Ningún token de acceso. |
+| Refresh token de Google | Llavero del sistema (servicio `google-calendar`) | Nunca en ficheros, base de datos ni logs. `sentri calendar auth disconnect` lo revoca y lo borra. |
 
 Salvo los repositorios, nada de esto se escribe en la base de datos, y nada
 en `sentri.log`. Los registros
@@ -55,6 +57,17 @@ ningún sitio**: solo se usan en tu equipo para ordenar el feed. Las fuentes
 que consulta SENTRI son las de `config.toml`, con las mismas peticiones que
 sin perfil.
 
+Y a **Google Calendar**, solo si lo conectas
+([calendar.md](calendar.md)):
+
+- Lectura de los eventos del calendario configurado (`primary`), al
+  sincronizar (a mano o cada `auto_sync_minutes` con la TUI abierta).
+- Escritura solo cuando confirmas: el evento que publicas (título,
+  descripción, lugar, horas y zona) o la orden de borrarlo. Sin invitados ni
+  notificaciones.
+- Ni tu perfil, ni tus intereses, ni el resto de tus oportunidades salen hacia
+  Google.
+
 SENTRI no usa IA al ejecutarse ni envía datos a servicios de IA
 ([AI_USAGE.md](../AI_USAGE.md)).
 
@@ -67,3 +80,6 @@ SENTRI no usa IA al ejecutarse ni envía datos a servicios de IA
   `config.toml.bak-*` y los ficheros `github-*.json` de `~/.cache/sentri/`.
 - Para borrar los repositorios guardados: vacía las tablas `github_*` de la
   base (se vuelven a llenar al sincronizar).
+- Google Calendar: `sentri calendar auth disconnect` revoca el acceso y borra
+  el token; los eventos importados siguen en la base hasta que los borres
+  (`x` › `l` en la TUI quita uno solo de SENTRI).

@@ -4,6 +4,7 @@
 //! reused from the TUI, the CLI, the daemon and a future HTTP API.
 
 pub mod calendar;
+pub mod calendar_sync;
 pub mod category;
 pub mod classify;
 pub mod country;
@@ -24,6 +25,7 @@ pub mod scoring;
 pub mod search;
 pub mod source;
 pub mod text;
+pub mod zone;
 
 pub use calendar::{CalendarEntry, EntryKind, SyncPolicy};
 pub use category::Category;

@@ -53,7 +53,7 @@ terminal: van a `sentri.log`, junto a la base de datos (permisos `600`).
 | `d` | descartar |
 | `i` | interesante |
 | `p` `e` `c` | postulado / inscrito / completado |
-| `a` | agregar al calendario (fase 7; hoy muestra aviso) |
+| `a` | agregar al calendario: abre el formulario con el evento propuesto (no inventa fechas) |
 | `o` | abrir enlace original (`xdg-open`; por SSH muestra la URL) |
 | `z` | ver la imagen en grande (`Esc` cierra) |
 | `n` | añadir enlace |
@@ -87,7 +87,7 @@ estado los atajos de la sección actual (con tus atajos personalizados).
 | Tech News | Noticias con naturaleza (Reported, Official, Unconfirmed, Opinion, Discussion), tema, medio y autor |
 | Jobs … Travel | Vistas por categoría |
 | Saved, Likes, Applications | Listas personales (oportunidades y noticias) |
-| Calendar | Mes, semana, día y agenda ([calendar.md](calendar.md)) |
+| Calendar | Mes, semana, día y agenda, con las entradas marcadas por origen (`▪` SENTRI, `↑` publicada, `G` de Google, `·` sugerencia, `!` pendiente). `Enter` detalle, `n` nuevo evento, `e` editar, `p` publicar en Google, `x` borrar (pregunta si también en Google), `o` abrir en el navegador, `g` sincronizar; el pie muestra la conexión y la última/próxima sincronización ([calendar.md](calendar.md)) |
 | GitHub | My Projects: repositorios con estado y detalle, perfil técnico e insights. Open Source: proyectos con estrella o seguidos, actividad, releases y sugerencias. Contributions: issues para contribuir puntuados con sus motivos. `t` cambia de pestaña, `/` filtra, `f` estado o preset, `S` orden, `r` sincroniza la pestaña, `o` abre en GitHub; en Open Source y Contributions `s` sigue/guarda, `d` ignora/descarta, `E` nota y `Enter` lleva de un proyecto a sus issues ([github.md](github.md#tui)) |
 | History | Mapa de actividad anual, rachas y resumen por día (`h`/`l` día, `H`/`L` semana, `t` hoy) |
 | Sources | Gestor: añadir/editar/activar/borrar/refrescar fuentes, último éxito y último error ([sources.md](sources.md)) |

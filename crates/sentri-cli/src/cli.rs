@@ -48,14 +48,19 @@ pub enum Command {
     },
     /// List editable fields.
     Fields,
-    /// Upcoming calendar entries and dated opportunities.
+    /// Calendar: upcoming entries (without a subcommand), Google Calendar
+    /// authorization, sync, and entries. Nothing is written to Google
+    /// without your confirmation.
     Calendar {
+        /// Days shown when no subcommand is given.
         #[arg(long, default_value_t = 30)]
         days: i64,
+        #[command(subcommand)]
+        command: Option<CalendarCommand>,
     },
     /// Add an opportunity's dates to SENTRI's calendar (does not enroll you).
     Schedule { id: i64 },
-    /// Synchronize with Google Calendar.
+    /// Read changes from Google Calendar (same as `calendar sync`).
     Sync,
     /// Check the Google Calendar setup (never sends anything to Google).
     CalendarDoctor,
@@ -216,6 +221,130 @@ pub enum GithubCommand {
     Stack,
     /// Rule-based recommendations with their evidence (no network).
     Insights,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CalendarCommand {
+    /// Google Calendar authorization.
+    #[command(subcommand)]
+    Auth(CalendarAuthCommand),
+    /// Upcoming entries with their ids, origin and sync state.
+    List {
+        #[arg(long, default_value_t = 30)]
+        days: i64,
+    },
+    /// Read changes from Google Calendar. It never writes to Google.
+    Sync,
+    /// Create an entry. It stays in SENTRI unless `--google` (asks first).
+    Create {
+        /// Title.
+        #[arg(required = true)]
+        title: Vec<String>,
+        #[command(flatten)]
+        event: EventArgs,
+        /// Also create it in Google Calendar (after confirmation).
+        #[arg(long)]
+        google: bool,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Review and add an opportunity's event. Only dates published by the
+    /// source are used; without one, `--date` is required.
+    Add {
+        /// Opportunity id.
+        id: i64,
+        /// Title (default: the opportunity's).
+        #[arg(long)]
+        title: Option<String>,
+        #[command(flatten)]
+        event: EventArgs,
+        /// Also create it in Google Calendar (after confirmation).
+        #[arg(long)]
+        google: bool,
+        /// Do not ask for confirmation.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Send an entry to Google Calendar: create it, or send the changes made
+    /// here. Asks for confirmation.
+    Publish {
+        id: i64,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Delete an entry here. With `--google`, delete it in Google Calendar
+    /// too (asks for confirmation).
+    Delete {
+        id: i64,
+        #[arg(long)]
+        google: bool,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Open an event in Google Calendar in the browser.
+    Open { id: i64 },
+    /// Entries changed here, in conflict, or deleted in Google.
+    Pending,
+    /// Settle a conflict. Lists both versions without options; nothing is
+    /// sent to Google (publish afterwards).
+    Resolve {
+        id: i64,
+        /// Fields to take from Google (title, description, location, start,
+        /// end, all-day, time-zone); the rest keep your version.
+        #[arg(long, value_delimiter = ',')]
+        take_google: Vec<String>,
+        /// Take every field from Google.
+        #[arg(long, conflicts_with = "take_google")]
+        all_google: bool,
+        /// Keep every field of your version.
+        #[arg(long, conflicts_with_all = ["take_google", "all_google"])]
+        keep_mine: bool,
+    },
+    /// Keep an entry only in SENTRI, dropping its link to Google (nothing
+    /// changes in Google).
+    Unlink { id: i64 },
+}
+
+/// When and where an event happens.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct EventArgs {
+    /// Date, `YYYY-MM-DD`.
+    #[arg(long)]
+    pub date: Option<String>,
+    /// Start time `HH:MM`; without it the event is all-day.
+    #[arg(long)]
+    pub start: Option<String>,
+    /// End time `HH:MM`.
+    #[arg(long)]
+    pub end: Option<String>,
+    /// Last day, for events over several days or past midnight.
+    #[arg(long)]
+    pub end_date: Option<String>,
+    /// IANA time zone of the times (default: your local zone).
+    #[arg(long)]
+    pub zone: Option<String>,
+    #[arg(long)]
+    pub location: Option<String>,
+    #[arg(long)]
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CalendarAuthCommand {
+    /// Whether SENTRI is authorized, where the OAuth client comes from, and
+    /// the sync state. Offline.
+    Status,
+    /// Authorize SENTRI in your browser (scope: calendar events only).
+    Connect,
+    /// Revoke SENTRI's access in Google and forget it here (asks first).
+    Disconnect {
+        /// Only forget it here; do not contact Google.
+        #[arg(long)]
+        local_only: bool,
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -696,6 +825,90 @@ mod tests {
         assert_eq!(parse_date_filter("week"), Ok(DateFilter::Next7Days));
         assert!(parse_date_filter("someday").is_err());
         assert!(parse_kind("pets").unwrap_err().contains("open-source"));
+    }
+
+    #[test]
+    fn parses_calendar_commands() {
+        let cli = Cli::try_parse_from(["sentri", "calendar"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Calendar {
+                days: 30,
+                command: None
+            })
+        ));
+        for args in [
+            &["sentri", "calendar", "auth", "status"][..],
+            &["sentri", "calendar", "auth", "connect"],
+            &["sentri", "calendar", "auth", "disconnect", "--local-only"],
+            &["sentri", "calendar", "sync"],
+            &["sentri", "calendar", "list", "--days", "7"],
+            &["sentri", "calendar", "open", "4"],
+            &["sentri", "calendar", "publish", "4", "--yes"],
+            &["sentri", "calendar", "delete", "4", "--google"],
+            &[
+                "sentri",
+                "calendar",
+                "add",
+                "12",
+                "--date",
+                "2026-12-20",
+                "--start",
+                "18:00",
+            ],
+            &[
+                "sentri",
+                "calendar",
+                "resolve",
+                "4",
+                "--take-google",
+                "title,start",
+            ],
+        ] {
+            assert!(Cli::try_parse_from(args).is_ok(), "{args:?}");
+        }
+        let cli = Cli::try_parse_from([
+            "sentri",
+            "calendar",
+            "create",
+            "Rust",
+            "meetup",
+            "--date",
+            "2026-12-20",
+            "--start",
+            "18:00",
+            "--zone",
+            "America/Lima",
+            "--google",
+        ])
+        .unwrap();
+        let Some(Command::Calendar {
+            command:
+                Some(CalendarCommand::Create {
+                    title,
+                    event,
+                    google,
+                    yes,
+                }),
+            ..
+        }) = cli.command
+        else {
+            panic!("expected calendar create");
+        };
+        assert_eq!(title, ["Rust", "meetup"]);
+        assert_eq!(event.zone.as_deref(), Some("America/Lima"));
+        assert!(google && !yes, "Google needs a confirmation unless --yes");
+        assert!(
+            Cli::try_parse_from([
+                "sentri",
+                "calendar",
+                "resolve",
+                "4",
+                "--all-google",
+                "--keep-mine"
+            ])
+            .is_err()
+        );
     }
 
     #[test]

@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use sentri_app::{CalendarData, NewEntry};
-use sentri_core::{Category, EntryKind, FeedItem, OpportunityId};
+use sentri_app::{CalendarData, GoogleStatus, NewEntry};
+use sentri_core::calendar::{EventFields, Field, Origin, SyncState};
+use sentri_core::{CalendarEntry, Category, EntryKind, FeedItem, OpportunityId};
 
+use super::calendar_form::{EventFormState, Outcome, Target};
 use crate::input::LineInput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -60,19 +62,118 @@ pub struct CalItem {
     /// SENTRI entry id when it is in the calendar; `None` for suggestions.
     pub entry_id: Option<i64>,
     pub opportunity_id: Option<OpportunityId>,
+    /// The entry itself (origin, Google link, sync state); `None` for
+    /// suggestions.
+    pub entry: Option<Box<CalendarEntry>>,
+}
+
+/// Where an item comes from, as shown on the calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Only in SENTRI.
+    Local,
+    /// Created in SENTRI and published to Google.
+    Published,
+    /// Imported from Google Calendar.
+    Google,
+    /// A dated opportunity not added yet.
+    Suggestion,
+}
+
+impl Source {
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Local => "▪",
+            Self::Published => "↑",
+            Self::Google => "G",
+            Self::Suggestion => "·",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Local => "SENTRI only",
+            Self::Published => "SENTRI, published to Google",
+            Self::Google => "Google Calendar",
+            Self::Suggestion => "suggestion (not added)",
+        }
+    }
 }
 
 impl CalItem {
     pub const fn is_scheduled(&self) -> bool {
         self.entry_id.is_some()
     }
+
+    pub fn source(&self) -> Source {
+        match &self.entry {
+            None => Source::Suggestion,
+            Some(e) if e.origin == Origin::Google => Source::Google,
+            Some(e) if e.in_google() => Source::Published,
+            Some(_) => Source::Local,
+        }
+    }
+
+    /// Needs attention: changed here, in conflict, or deleted in Google.
+    pub fn sync_state(&self) -> SyncState {
+        self.entry
+            .as_ref()
+            .map_or(SyncState::Local, |e| e.sync_state)
+    }
 }
 
-/// Text input currently open in the calendar.
+/// The quick one-line entry (`+`) when open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalInput {
     New(LineInput),
-    Edit(i64, LineInput),
+}
+
+/// A window open over the calendar.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dialog {
+    /// Everything about one entry, with its actions.
+    Detail(Box<CalendarEntry>),
+    /// Asks before deleting; for an entry in Google it asks where.
+    Delete(Box<CalendarEntry>),
+    /// Asks before sending an entry to Google Calendar.
+    Publish(Box<CalendarEntry>),
+    /// Both versions of an entry changed here and in Google.
+    Conflict(Box<ConflictChoice>),
+}
+
+/// Choosing, field by field, between your version and Google's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictChoice {
+    pub entry: CalendarEntry,
+    pub remote: EventFields,
+    /// Fields that differ, with `true` when Google's value is chosen.
+    pub fields: Vec<(Field, bool)>,
+    pub cursor: usize,
+}
+
+impl ConflictChoice {
+    pub fn new(entry: CalendarEntry, remote: EventFields) -> Self {
+        let fields = entry
+            .fields()
+            .changed(&remote)
+            .into_iter()
+            .map(|f| (f, false))
+            .collect();
+        Self {
+            entry,
+            remote,
+            fields,
+            cursor: 0,
+        }
+    }
+
+    pub fn from_google(&self) -> Vec<Field> {
+        self.fields
+            .iter()
+            .filter(|(_, google)| *google)
+            .map(|(f, _)| *f)
+            .collect()
+    }
 }
 
 /// Work the calendar asks the runtime to do.
@@ -80,13 +181,32 @@ pub enum CalInput {
 pub enum CalEffect {
     Load(DateTime<Utc>, DateTime<Utc>),
     Create(NewEntry),
-    Update(i64, NewEntry),
+    /// What the event form saves; `publish` only after its explicit `y`.
+    Save {
+        target: Target,
+        entry: NewEntry,
+        date_source: sentri_core::calendar::DateSource,
+        publish: bool,
+    },
+    /// Propose the event of an opportunity, to review in the form.
+    LoadDraft(OpportunityId),
+    /// Delete here only (an entry in Google stays there).
     Delete(i64),
-    Schedule(OpportunityId),
+    /// Delete in Google Calendar and here (confirmed).
+    DeleteInGoogle(i64),
+    /// Send to Google Calendar (confirmed).
+    Publish(i64),
+    /// Keep only in SENTRI, dropping the Google link.
+    Unlink(i64),
+    /// Read the Google version of an entry in conflict.
+    LoadConflict(i64),
+    /// Settle a conflict here, taking these fields from Google.
+    Resolve(i64, Vec<Field>),
+    /// Read changes from Google Calendar.
+    Sync,
+    OpenLink(String),
     Open(Box<FeedItem>),
     Message(String),
-    /// Run the Google Calendar setup diagnosis.
-    Doctor,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,10 +219,19 @@ pub struct CalendarState {
     /// Index of the selected item within the cursor day (or agenda).
     pub selected: usize,
     pub input: Option<CalInput>,
-    pub confirm_delete: Option<i64>,
+    pub dialog: Option<Dialog>,
     pub loaded: Option<(NaiveDate, NaiveDate)>,
     /// Weeks start on Sunday instead of Monday.
     pub sunday_first: bool,
+    /// Google Calendar state (local data only); `None` until loaded.
+    pub google: Option<Box<GoogleStatus>>,
+    /// A sync started from here is running.
+    pub syncing: bool,
+    /// The event form, over any section (an opportunity can be added from
+    /// its detail).
+    pub form: Option<Box<EventFormState>>,
+    /// Your IANA zone (`[profile] timezone` or the system's).
+    pub zone: Option<String>,
 }
 
 impl Default for CalendarState {
@@ -116,9 +245,13 @@ impl Default for CalendarState {
             opportunities: HashMap::new(),
             selected: 0,
             input: None,
-            confirm_delete: None,
+            dialog: None,
             loaded: None,
             sunday_first: false,
+            google: None,
+            syncing: false,
+            form: None,
+            zone: None,
         }
     }
 }
@@ -191,7 +324,7 @@ pub fn parse_entry(text: &str, date: NaiveDate) -> Result<NewEntry, String> {
         starts_at,
         ends_at,
         all_day: start.is_none(),
-        notes: None,
+        ..NewEntry::default()
     })
 }
 
@@ -201,8 +334,8 @@ fn to_item(
     title: String,
     kind: EntryKind,
     category: Option<Category>,
-    entry_id: Option<i64>,
     opportunity_id: Option<OpportunityId>,
+    entry: Option<CalendarEntry>,
 ) -> CalItem {
     let local = at.with_timezone(&Local);
     let whole_day = all_day || sentri_core::dates::is_all_day(at);
@@ -213,12 +346,20 @@ fn to_item(
         title,
         kind,
         category,
-        entry_id,
+        entry_id: entry.as_ref().map(|e| e.id),
         opportunity_id,
+        entry: entry.map(Box::new),
     }
 }
 
 impl CalendarState {
+    /// Opens the conflict of `entry` with Google's version.
+    pub fn open_conflict(&mut self, entry: CalendarEntry, remote: EventFields) {
+        self.dialog = Some(Dialog::Conflict(Box::new(ConflictChoice::new(
+            entry, remote,
+        ))));
+    }
+
     /// Range to load for the current cursor and view (generous, so moving
     /// around rarely needs a new query).
     fn range(&self) -> (NaiveDate, NaiveDate) {
@@ -263,11 +404,11 @@ impl CalendarState {
             items.push(to_item(
                 e.starts_at,
                 e.all_day,
-                e.title,
+                e.title.clone(),
                 e.kind,
                 category,
-                Some(e.id),
                 e.opportunity_id.map(OpportunityId),
+                Some(e),
             ));
         }
         for item in data.suggestions {
@@ -278,8 +419,8 @@ impl CalendarState {
                     item.opportunity.title.clone(),
                     kind,
                     Some(item.opportunity.category),
-                    None,
                     Some(item.id),
+                    None,
                 ));
             }
             opportunities.insert(item.id.0, item);
@@ -328,15 +469,60 @@ impl CalendarState {
         }
     }
 
+    fn connected(&self) -> bool {
+        self.google.as_ref().is_some_and(|g| g.is_connected())
+    }
+
+    /// Opens the form to review an opportunity's event.
+    pub fn open_draft(&mut self, id: OpportunityId, draft: &sentri_core::calendar::EventDraft) {
+        self.form = Some(Box::new(EventFormState::opportunity(
+            id,
+            draft,
+            self.connected(),
+        )));
+    }
+
+    fn open_edit(&mut self, entry: &CalendarEntry) -> Vec<CalEffect> {
+        if entry.read_only() {
+            return vec![CalEffect::Message(
+                "Organized by someone else: change it in Google Calendar.".into(),
+            )];
+        }
+        self.form = Some(Box::new(EventFormState::edit(entry, self.connected())));
+        Vec::new()
+    }
+
+    /// A key for the open form.
+    pub fn on_form_key(&mut self, key: KeyEvent) -> Vec<CalEffect> {
+        let Some(mut form) = self.form.take() else {
+            return Vec::new();
+        };
+        match form.on_key(key, self.zone.as_deref()) {
+            Outcome::Open => {
+                self.form = Some(form);
+                Vec::new()
+            }
+            Outcome::Cancelled => vec![CalEffect::Message("Nothing was saved.".into())],
+            Outcome::Save {
+                target,
+                entry,
+                date_source,
+                publish,
+            } => vec![CalEffect::Save {
+                target,
+                entry,
+                date_source,
+                publish,
+            }],
+        }
+    }
+
     fn on_input_key(&mut self, mut input: CalInput, key: KeyEvent) -> Vec<CalEffect> {
-        let (CalInput::New(line) | CalInput::Edit(_, line)) = &mut input;
+        let CalInput::New(line) = &mut input;
         match key.code {
             KeyCode::Esc => Vec::new(),
             KeyCode::Enter => match parse_entry(&line.value(), self.cursor) {
-                Ok(entry) => match input {
-                    CalInput::New(_) => vec![CalEffect::Create(entry)],
-                    CalInput::Edit(id, _) => vec![CalEffect::Update(id, entry)],
-                },
+                Ok(entry) => vec![CalEffect::Create(entry)],
                 Err(e) => {
                     self.input = Some(input);
                     vec![CalEffect::Message(e)]
@@ -350,20 +536,121 @@ impl CalendarState {
         }
     }
 
-    /// Handles a key in the Calendar section. Returns `None` when the key is
-    /// not a calendar key (so global bindings apply).
-    pub fn on_key(&mut self, key: KeyEvent) -> Option<Vec<CalEffect>> {
-        if let Some(input) = self.input.take() {
-            return Some(self.on_input_key(input, key));
+    /// Asks to publish `entry`, or says why there is nothing to send.
+    fn ask_publish(&mut self, entry: Box<CalendarEntry>) -> Vec<CalEffect> {
+        let why = if entry.read_only() {
+            Some("Organized by someone else: change it in Google Calendar.")
+        } else {
+            match entry.sync_state {
+                SyncState::Synced => Some("Already up to date in Google Calendar."),
+                SyncState::Conflict => Some(
+                    "Changed here and in Google: open it (Enter) and resolve the conflict first.",
+                ),
+                SyncState::Local | SyncState::Modified | SyncState::RemoteDeleted => None,
+            }
+        };
+        if let Some(why) = why {
+            return vec![CalEffect::Message(why.into())];
         }
-        if let Some(id) = self.confirm_delete.take() {
-            let yes = matches!(key.code, KeyCode::Char('y' | 'Y'));
-            return Some(if yes {
-                vec![CalEffect::Delete(id)]
-            } else {
+        let connected = self.google.as_ref().is_some_and(|g| g.is_connected());
+        if !connected {
+            return vec![CalEffect::Message(
+                "Google Calendar is not connected: run `sentri calendar auth connect`.".into(),
+            )];
+        }
+        self.dialog = Some(Dialog::Publish(entry));
+        Vec::new()
+    }
+
+    fn on_dialog_key(&mut self, dialog: Dialog, key: KeyEvent) -> Vec<CalEffect> {
+        let ch = match key.code {
+            KeyCode::Char(c) => Some(c),
+            _ => None,
+        };
+        match dialog {
+            Dialog::Publish(entry) => match ch {
+                Some('y' | 'Y') => vec![CalEffect::Publish(entry.id)],
+                _ => vec![CalEffect::Message("Nothing was sent to Google.".into())],
+            },
+            Dialog::Delete(entry) if entry.in_google() => match ch {
+                Some('l') => vec![CalEffect::Delete(entry.id)],
+                Some('G') if !entry.read_only() => vec![CalEffect::DeleteInGoogle(entry.id)],
+                _ => vec![CalEffect::Message("Nothing was deleted.".into())],
+            },
+            Dialog::Delete(entry) => match ch {
+                Some('y' | 'Y') => vec![CalEffect::Delete(entry.id)],
+                _ => Vec::new(),
+            },
+            Dialog::Conflict(mut choice) => {
+                let last = choice.fields.len().saturating_sub(1);
+                match key.code {
+                    KeyCode::Esc => {
+                        return vec![CalEffect::Message("Conflict kept for later.".into())];
+                    }
+                    KeyCode::Enter => {
+                        return vec![CalEffect::Resolve(choice.entry.id, choice.from_google())];
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        choice.cursor = choice.cursor.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        choice.cursor = (choice.cursor + 1).min(last);
+                    }
+                    KeyCode::Char(' ') | KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
+                        if let Some((_, google)) = choice.fields.get_mut(choice.cursor) {
+                            *google = !*google;
+                        }
+                    }
+                    KeyCode::Char('g') => choice.fields.iter_mut().for_each(|(_, g)| *g = true),
+                    KeyCode::Char('m') => choice.fields.iter_mut().for_each(|(_, g)| *g = false),
+                    _ => {}
+                }
+                self.dialog = Some(Dialog::Conflict(choice));
                 Vec::new()
-            });
+            }
+            Dialog::Detail(entry) => match ch {
+                Some('e') => self.open_edit(&entry),
+                Some('r') if entry.sync_state == SyncState::Conflict => {
+                    vec![CalEffect::LoadConflict(entry.id)]
+                }
+                Some('p') => self.ask_publish(entry),
+                Some('x') => {
+                    self.dialog = Some(Dialog::Delete(entry));
+                    Vec::new()
+                }
+                Some('o') => {
+                    if let Some(link) = entry.google.as_ref().and_then(|g| g.html_link.clone()) {
+                        vec![CalEffect::OpenLink(link)]
+                    } else {
+                        self.dialog = Some(Dialog::Detail(entry));
+                        vec![CalEffect::Message("Not in Google Calendar.".into())]
+                    }
+                }
+                Some('u') if entry.google.is_some() => vec![CalEffect::Unlink(entry.id)],
+                Some('i') => {
+                    let item = entry
+                        .opportunity_id
+                        .and_then(|id| self.opportunities.get(&id).cloned());
+                    if let Some(item) = item {
+                        vec![CalEffect::Open(Box::new(item))]
+                    } else {
+                        self.dialog = Some(Dialog::Detail(entry));
+                        Vec::new()
+                    }
+                }
+                _ if matches!(key.code, KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q')) => {
+                    Vec::new()
+                }
+                _ => {
+                    self.dialog = Some(Dialog::Detail(entry));
+                    Vec::new()
+                }
+            },
         }
+    }
+
+    /// Moves the cursor or the view; `false` when the key is not a move.
+    fn navigate(&mut self, key: KeyEvent) -> bool {
         let agenda = self.view == CalView::Agenda;
         let count = if agenda {
             self.agenda().len()
@@ -397,38 +684,83 @@ impl CalendarState {
                 self.view = self.view.next();
                 self.selected = 0;
             }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Handles a key in the Calendar section. Returns `None` when the key is
+    /// not a calendar key (so global bindings apply).
+    pub fn on_key(&mut self, key: KeyEvent) -> Option<Vec<CalEffect>> {
+        if let Some(input) = self.input.take() {
+            return Some(self.on_input_key(input, key));
+        }
+        if let Some(dialog) = self.dialog.take() {
+            return Some(self.on_dialog_key(dialog, key));
+        }
+        if self.navigate(key) {
+            return Some(self.ensure_loaded().into_iter().collect());
+        }
+        match key.code {
             KeyCode::Char('+') => self.input = Some(CalInput::New(LineInput::default())),
             KeyCode::Char('e') => {
-                let item = self.selected_item()?.clone();
-                let id = item.entry_id?;
-                let text = match item.time {
-                    Some(t) => format!("{t} {}", item.title),
-                    None => item.title,
-                };
-                self.input = Some(CalInput::Edit(id, LineInput::with_value(&text)));
+                let entry = self.selected_item()?.entry.clone()?;
+                return Some(self.open_edit(&entry));
+            }
+            KeyCode::Char('n') => {
+                self.form = Some(Box::new(EventFormState::new_on(
+                    self.cursor,
+                    self.connected(),
+                )));
             }
             KeyCode::Char('x') => {
-                if let Some(id) = self.selected_item().and_then(|i| i.entry_id) {
-                    self.confirm_delete = Some(id);
+                if let Some(entry) = self.selected_item().and_then(|i| i.entry.clone()) {
+                    self.dialog = Some(Dialog::Delete(entry));
                 } else {
                     return Some(vec![CalEffect::Message(
-                        "Only SENTRI calendar entries can be deleted; suggestions are just dates of opportunities.".into(),
+                        "Only calendar entries can be deleted; suggestions are just dates of opportunities.".into(),
                     )]);
                 }
+            }
+            KeyCode::Char('p') => {
+                let entry = self.selected_item()?.entry.clone()?;
+                return Some(self.ask_publish(entry));
+            }
+            KeyCode::Char('o') => {
+                let link = self
+                    .selected_item()?
+                    .entry
+                    .as_ref()?
+                    .google
+                    .as_ref()?
+                    .html_link
+                    .clone()?;
+                return Some(vec![CalEffect::OpenLink(link)]);
             }
             KeyCode::Char('a') => {
                 let item = self.selected_item()?;
                 if item.is_scheduled() {
                     return Some(vec![CalEffect::Message("Already in your calendar.".into())]);
                 }
-                return Some(vec![CalEffect::Schedule(item.opportunity_id?)]);
+                return Some(vec![CalEffect::LoadDraft(item.opportunity_id?)]);
             }
             KeyCode::Enter => {
-                let id = self.selected_item()?.opportunity_id?;
+                let selected = self.selected_item()?;
+                if let Some(entry) = selected.entry.clone() {
+                    self.dialog = Some(Dialog::Detail(entry));
+                    return Some(Vec::new());
+                }
+                let id = selected.opportunity_id?;
                 let item = self.opportunities.get(&id.0)?.clone();
                 return Some(vec![CalEffect::Open(Box::new(item))]);
             }
-            KeyCode::Char('g') => return Some(vec![CalEffect::Doctor]),
+            KeyCode::Char('g') => {
+                if self.syncing {
+                    return Some(vec![CalEffect::Message("Already syncing…".into())]);
+                }
+                self.syncing = true;
+                return Some(vec![CalEffect::Sync]);
+            }
             _ => return None,
         }
         Some(self.ensure_loaded().into_iter().collect())
@@ -502,26 +834,152 @@ mod tests {
         );
     }
 
-    #[test]
-    fn deleting_requires_a_sentri_entry_and_confirmation() {
+    fn entry(id: i64, sync_state: SyncState, linked: bool) -> CalendarEntry {
+        CalendarEntry {
+            id,
+            opportunity_id: None,
+            kind: EntryKind::Personal,
+            title: format!("Entry {id}"),
+            starts_at: Utc::now(),
+            ends_at: None,
+            all_day: false,
+            notes: None,
+            location: None,
+            time_zone: None,
+            origin: Origin::Local,
+            google: linked.then(|| sentri_core::calendar::GoogleLink {
+                calendar_id: "primary".into(),
+                event_id: format!("sentri{id}"),
+                etag: Some("1".into()),
+                html_link: Some("https://calendar.google.com/x".into()),
+                editable: true,
+                ..sentri_core::calendar::GoogleLink::default()
+            }),
+            sync_state,
+            date_source: None,
+        }
+    }
+
+    fn with_entry(e: CalendarEntry) -> CalendarState {
         let mut c = CalendarState::default();
         let today = c.cursor;
         c.items = vec![CalItem {
             at: Utc::now(),
             date: today,
             time: None,
-            title: "Mine".into(),
+            title: e.title.clone(),
             kind: EntryKind::Personal,
             category: None,
-            entry_id: Some(4),
+            entry_id: Some(e.id),
             opportunity_id: None,
+            entry: Some(Box::new(e)),
         }];
         c.loaded = Some((today - Duration::days(40), today + Duration::days(40)));
+        c
+    }
+
+    #[test]
+    fn deleting_requires_an_entry_and_confirmation() {
+        let mut c = with_entry(entry(4, SyncState::Local, false));
         assert_eq!(c.on_key(key(KeyCode::Char('x'))), Some(vec![]));
-        assert_eq!(c.confirm_delete, Some(4));
+        assert!(matches!(c.dialog, Some(Dialog::Delete(_))));
         assert_eq!(
             c.on_key(key(KeyCode::Char('y'))),
             Some(vec![CalEffect::Delete(4)])
+        );
+    }
+
+    #[test]
+    fn deleting_a_published_entry_asks_where() {
+        let mut c = with_entry(entry(5, SyncState::Synced, true));
+        c.on_key(key(KeyCode::Char('x')));
+        assert_eq!(
+            c.on_key(key(KeyCode::Char('l'))),
+            Some(vec![CalEffect::Delete(5)]),
+            "l deletes here only"
+        );
+        c.on_key(key(KeyCode::Char('x')));
+        assert_eq!(
+            c.on_key(key(KeyCode::Char('y'))),
+            Some(vec![CalEffect::Message("Nothing was deleted.".into())]),
+            "y is not an answer for a Google entry"
+        );
+        c.on_key(key(KeyCode::Char('x')));
+        assert_eq!(
+            c.on_key(KeyEvent::new(KeyCode::Char('G'), KeyModifiers::SHIFT)),
+            Some(vec![CalEffect::DeleteInGoogle(5)])
+        );
+    }
+
+    #[test]
+    fn publishing_needs_a_connection_and_a_yes() {
+        let mut c = with_entry(entry(6, SyncState::Local, false));
+        let effects = c.on_key(key(KeyCode::Char('p'))).unwrap();
+        assert!(matches!(&effects[0], CalEffect::Message(m) if m.contains("not connected")));
+        c.google = Some(Box::new(sentri_app::GoogleStatus {
+            client: Err(String::new()),
+            keyring: sentri_app::secrets::StoreStatus::Available,
+            connection: sentri_app::Connection::Connected,
+            calendar_id: "primary".into(),
+            sync: sentri_app::CalendarSync::default(),
+            pending: 0,
+            next_auto: None,
+        }));
+        assert_eq!(c.on_key(key(KeyCode::Char('p'))), Some(vec![]));
+        assert!(matches!(c.dialog, Some(Dialog::Publish(_))));
+        assert_eq!(
+            c.on_key(key(KeyCode::Char('n'))),
+            Some(vec![CalEffect::Message(
+                "Nothing was sent to Google.".into()
+            )])
+        );
+        c.on_key(key(KeyCode::Char('p')));
+        assert_eq!(
+            c.on_key(key(KeyCode::Char('y'))),
+            Some(vec![CalEffect::Publish(6)])
+        );
+
+        let mut synced = with_entry(entry(7, SyncState::Synced, true));
+        synced.google = c.google.clone();
+        let effects = synced.on_key(key(KeyCode::Char('p'))).unwrap();
+        assert!(matches!(&effects[0], CalEffect::Message(m) if m.contains("up to date")));
+        // Enter shows the detail; o opens the event in Google.
+        assert_eq!(synced.on_key(key(KeyCode::Enter)), Some(vec![]));
+        assert!(matches!(synced.dialog, Some(Dialog::Detail(_))));
+        assert_eq!(
+            synced.on_key(key(KeyCode::Char('o'))),
+            Some(vec![CalEffect::OpenLink(
+                "https://calendar.google.com/x".into()
+            )])
+        );
+        assert_eq!(
+            synced.on_key(key(KeyCode::Char('g'))),
+            Some(vec![CalEffect::Sync])
+        );
+        assert!(synced.syncing);
+    }
+
+    #[test]
+    fn conflicts_are_resolved_field_by_field() {
+        let mut mine = entry(8, SyncState::Conflict, true);
+        mine.location = Some("Room 4".into());
+        let mut remote = mine.fields();
+        remote.title = "Renamed in Google".into();
+        remote.location = None;
+        let mut c = with_entry(mine.clone());
+        c.open_conflict(mine, remote);
+        let Some(Dialog::Conflict(choice)) = &c.dialog else {
+            panic!("conflict dialog");
+        };
+        assert_eq!(
+            choice.fields,
+            [(Field::Title, false), (Field::Location, false)],
+            "your version by default"
+        );
+        c.on_key(key(KeyCode::Char(' ')));
+        assert_eq!(
+            c.on_key(key(KeyCode::Enter)),
+            Some(vec![CalEffect::Resolve(8, vec![Field::Title])])
         );
     }
 }

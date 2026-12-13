@@ -23,6 +23,11 @@ defecto) en modo WAL.
 - 0010 crea las tablas de Open Source y Contributions; no toca las
   existentes (un test migra una base en versión 9 con datos y comprueba que
   se conservan).
+- 0011 integra Google Calendar sin destruir nada: añade columnas a
+  `calendar_entries` (con valores por defecto: las entradas existentes quedan
+  como locales, y las de oportunidades con fecha confirmada) y crea
+  `google_calendars`, `calendar_conflicts` y `app_meta`. Un test migra una
+  base en versión 10 con entradas y comprueba que se conservan.
 
 ## Modelo
 
@@ -37,8 +42,7 @@ defecto) en modo WAL.
 | `sources` | Registro de fuentes configuradas. |
 | `opportunity_search` | Índice FTS5 sin contenido (solo tokens) de título, descripción, organización, lugar, categoría, etiquetas y fuente; `rowid` = id de la oportunidad. Lo mantienen triggers (cambios de columnas, borrados) y el repositorio (ítems nuevos y etiquetas). |
 
-Tablas que llegarán con sus fases (en migraciones nuevas): `calendar_links`
-(ID de evento de Google por oportunidad y tipo de fecha), `applications`
+Tablas que llegarán con sus fases (en migraciones nuevas): `applications`
 (postulaciones con estado), `learning_items` (progreso de cursos),
 `profile_documents` (metadatos del CV, nunca el contenido en claro en logs).
 
@@ -63,6 +67,18 @@ Tablas que llegarán con sus fases (en migraciones nuevas): `calendar_links`
 | `github_sync_resources` | Por cuenta y recurso (`stars`, `activity`, `issues`): última sincronización, error, *back-off* y la cuota propia del recurso (búsqueda). La cuota *core* sigue en `github_sync`. |
 
 Ninguna guarda tokens. Detalle en [github.md](github.md).
+
+### Calendario y Google Calendar (0002, 0011)
+
+| Tabla | Contenido |
+|---|---|
+| `calendar_entries` | Una entrada del calendario: tipo, título, notas, lugar, inicio/fin en UTC, `all_day`, zona IANA, origen (`local`/`google`), estado de sincronización, origen de la fecha (`confirmed`/`user`), `hidden` (borrada aquí, se conserva en Google) y, si está en Google, calendario, id, `etag`, `updated`, enlace, estado, serie recurrente, si es editable y la última versión vista en Google (JSON). Únicos: `(opportunity_id, kind)` y el id de Google. |
+| `google_calendars` | Por calendario: `syncToken`, ventana de la primera sincronización, último intento y éxito, error, fallos seguidos y reintento. |
+| `calendar_conflicts` | La versión de Google de una entrada en conflicto (JSON, `etag`, fecha), hasta que la resuelves. Se borra con la entrada. |
+| `app_meta` | Claves de la instalación (p. ej. el id que hace idempotente la publicación). |
+
+Ninguna guarda tokens: el refresh token está en el keyring y el de acceso
+solo en memoria. Un fallo de sincronización nunca borra entradas locales.
 
 ## Deduplicación
 

@@ -11,7 +11,7 @@ Las fases son incrementales; cada una termina con funcionalidad probada.
 | 4 | TUI: Gruvbox, dashboard, feed, detalles, atajos, command palette | ✅ |
 | 5 | Conectores: RSS/Atom ✅, GitHub ✅, Peruanos.dev, hack0.dev y dev.events ✅, Get on Board ✅, Remotive ✅ (empleo global, 2026-11-29), GDG ✅, Hacker News, iCalendar (Reddit descartado, ver sources.md) | 🚧 |
 | 6 | Intereses, scoring, explicaciones, personalización | 🚧 (base hecha en fase 1) |
-| 7 | Eventos y Google Calendar (OAuth2) | 🚧 calendario local completo; Google sin conectar |
+| 7 | Eventos y Google Calendar (OAuth2) | ✅ (2026-12-13, ver E4) |
 | 8 | Cursos, certificados, proyectos open source, aprendizaje | ⏳ |
 | 9 | Empleos, perfil profesional, compatibilidad | ⏳ |
 | 10 | Asistencia a inscripciones con confirmación explícita | ⏳ |
@@ -28,9 +28,7 @@ un orden desde el primer día; la fase 6 lo amplía con personalización.
 1. Formulario de edición y de alta completo en la TUI (hoy: alta por URL y `sentri edit`).
 2. Conectores Hacker News (*Who is hiring?*), iCalendar (Luma/GDG/Meetup) y Microsoft Learn.
 3. Reintentos con backoff por fuente en el daemon y límite de frecuencia por fuente.
-4. Fase 7: Google Calendar con OAuth2 (requiere crear credenciales en Google Cloud;
-   se dejará documentado sin inventar credenciales).
-5. Afinidad: excluir la propia oportunidad al explicar "similar a lo que guardaste".
+4. Afinidad: excluir la propia oportunidad al explicar "similar a lo que guardaste".
 
 ## Evolución: búsqueda, GitHub Intelligence y Google Calendar (2026-12-11)
 
@@ -41,7 +39,25 @@ Plan y arquitectura en [ADR-0010](adr/0010-search-github-intelligence-google-cal
 | E1 | Search & Filters: índice FTS5, sintaxis por campos, filtros de tipo/estado/fecha/fuente/ciudad, órdenes por fecha próxima/intereses/ubicación, búsqueda en vivo, panel de filtros, contador | ✅ |
 | E2 | GitHub Intelligence: My Projects, tecnologías detectadas y recurrentes, matching explicable | ✅ |
 | E3 | Open Source y Contributions: repos con estrella, actividad, releases, seguimiento, issues para contribuir puntuados, token en el llavero | ✅ |
-| E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ⏳ |
+| E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ✅ |
+
+E4 hecho ([ADR-0012](adr/0012-google-calendar-integration.md),
+[calendar.md](calendar.md)):
+
+- OAuth loopback con PKCE y `state`, scope `calendar.events`, refresh token
+  en el llavero; `sentri calendar auth status|connect|disconnect`.
+- Migración 0011 (no destructiva): origen, estado de sincronización, zona
+  IANA, lugar, enlace y `etag` por entrada; estado por calendario; conflictos.
+- Sincronización incremental con `syncToken` (410 → completa), paginada, con
+  backoff y automática en segundo plano; nunca borra entradas locales.
+- Publicar, enviar cambios y borrar en Google solo con confirmación;
+  publicación idempotente e `If-Match` contra sobrescrituras; conflictos
+  resueltos campo por campo.
+- Zonas horarias (DST, todo el día, varios días); formulario completo en la
+  TUI; «Agregar al calendario» sin inventar fechas.
+
+Pendiente: elegir otro calendario desde la TUI, editar series recurrentes,
+recordatorios.
 
 E1 hecho:
 
@@ -285,7 +301,6 @@ detección de conflictos, modo ASCII real.
 
 Pendiente:
 
-- OAuth y sincronización con Google Calendar (requiere credenciales del usuario).
 - Probar Kaggle contra la API real cuando haya credenciales.
 - Eventbrite (solo con token y por organizador) y HackerRank: sin conector.
 - Conectores de empleo remoto (Remotive, RemoteOK, Arbeitnow) y Microsoft Learn.

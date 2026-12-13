@@ -6,6 +6,7 @@
 
 mod ascii;
 mod calendar;
+mod calendar_form;
 mod card;
 mod charts;
 mod dashboard;
@@ -76,6 +77,9 @@ pub fn draw(frame: &mut Frame, state: &mut State, theme: &Theme) {
     popups::render(frame, state, theme);
     if let crate::state::Mode::Editor(editor) = &state.mode {
         editor::render(frame, editor, theme);
+    }
+    if let Some(form) = &state.calendar.form {
+        calendar_form::render(frame, form, state.calendar.zone.as_deref(), theme);
     }
     widgets::normalize_widths(frame.buffer_mut());
     if state.ui.ascii_icons {
@@ -998,13 +1002,30 @@ mod tests {
             kind: sentri_core::EntryKind::Personal,
             category: None,
             entry_id: Some(1),
+            entry: None,
             opportunity_id: None,
         }];
+        let status = |connection| {
+            Some(Box::new(sentri_app::GoogleStatus {
+                client: Err("missing".into()),
+                keyring: sentri_app::secrets::StoreStatus::Available,
+                connection,
+                calendar_id: "primary".into(),
+                sync: sentri_app::CalendarSync::default(),
+                pending: 2,
+                next_auto: None,
+            }))
+        };
+        state.calendar.google = status(sentri_app::Connection::NotConnected);
         let screen = render(160, 44, &mut state);
         assert!(screen.contains("Month view"));
         assert!(screen.contains("Mon"));
         assert!(screen.contains("Rust meetup"));
         assert!(screen.contains("Google Calendar: not connected"));
+        state.calendar.google = status(sentri_app::Connection::Connected);
+        let screen = render(160, 44, &mut state);
+        assert!(screen.contains("synced never"), "offline-safe footer");
+        assert!(screen.contains("2 pending"));
         state.calendar.sunday_first = true;
         let sunday = render(160, 44, &mut state);
         let header = sunday
@@ -1017,6 +1038,66 @@ mod tests {
         );
         state.calendar.view = crate::state::calendar::CalView::Agenda;
         assert!(render(160, 44, &mut state).contains("Agenda from"));
+
+        // A published entry: its detail and the delete question.
+        let published = sentri_core::CalendarEntry {
+            id: 9,
+            opportunity_id: None,
+            kind: sentri_core::EntryKind::Personal,
+            title: "Team retro".into(),
+            starts_at: Utc::now(),
+            ends_at: None,
+            all_day: false,
+            notes: Some("Bring notes".into()),
+            location: Some("Room 2".into()),
+            time_zone: Some("Europe/Madrid".into()),
+            origin: sentri_core::calendar::Origin::Local,
+            google: Some(sentri_core::calendar::GoogleLink {
+                calendar_id: "primary".into(),
+                event_id: "sentri9".into(),
+                html_link: Some("https://calendar.google.com/e9".into()),
+                editable: true,
+                ..sentri_core::calendar::GoogleLink::default()
+            }),
+            sync_state: sentri_core::calendar::SyncState::Modified,
+            date_source: None,
+        };
+        state.calendar.dialog = Some(crate::state::calendar::Dialog::Detail(Box::new(
+            published.clone(),
+        )));
+        let screen = render(160, 44, &mut state);
+        assert!(screen.contains("SENTRI, published to Google"));
+        assert!(screen.contains("changed here, not sent to Google"));
+        assert!(screen.contains("Room 2"));
+        state.calendar.dialog = Some(crate::state::calendar::Dialog::Delete(Box::new(published)));
+        let screen = render(160, 44, &mut state);
+        assert!(screen.contains("it stays in Google Calendar"));
+        assert!(screen.contains("DELETE FROM GOOGLE CALENDAR"));
+    }
+
+    #[test]
+    fn event_form_draws_over_any_section() {
+        let mut state = State::default();
+        state.calendar.zone = Some("America/Lima".into());
+        let draft = sentri_core::calendar::EventDraft {
+            kind: sentri_core::EntryKind::Deadline,
+            title: "Grant deadline".into(),
+            description: None,
+            location: None,
+            starts_at: None,
+            ends_at: None,
+            all_day: true,
+            date_source: None,
+        };
+        state
+            .calendar
+            .open_draft(sentri_core::OpportunityId(1), &draft);
+        let screen = render(140, 44, &mut state);
+        assert!(screen.contains("Add to calendar"));
+        assert!(screen.contains("Grant deadline"));
+        assert!(screen.contains("No date published"));
+        assert!(screen.contains("(America/Lima)"), "zone hint");
+        assert!(screen.contains("does not register"));
     }
 
     #[test]

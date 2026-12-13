@@ -10,6 +10,7 @@ pub mod gdg;
 pub mod getonboard;
 pub mod github;
 pub mod github_api;
+pub mod google;
 pub mod hack0;
 pub mod hackernews;
 pub mod http;

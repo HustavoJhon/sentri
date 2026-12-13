@@ -210,7 +210,14 @@ Todo lo anterior también se edita desde **Settings** en la TUI
 |---|---|
 | `week_start` | `monday` (por defecto) o `sunday` |
 | `default_view` | `month`, `week`, `day`, `agenda` |
-| `google_credentials` | Fichero OAuth (por defecto `~/.config/sentri/google-oauth.json`). Ver `sentri calendar-doctor`. |
+| `google_credentials` | Fichero del cliente OAuth *Desktop app* (por defecto `~/.config/sentri/google-oauth.json`, `chmod 600`). `SENTRI_GOOGLE_CLIENT_ID` y `SENTRI_GOOGLE_CLIENT_SECRET` tienen prioridad. Ver `sentri calendar-doctor`. |
+| `google_calendar` | Id del calendario de Google que se lee y donde se publica (`primary` por defecto). |
+| `sync_past_days` | Días hacia atrás que lee la primera sincronización (30). |
+| `sync_future_days` | Días hacia delante que lee la primera sincronización (365). |
+| `auto_sync_minutes` | Sincronización automática (solo lectura) con la TUI abierta: `0` la desactiva; si no, mínimo 5 (30 por defecto). |
+
+Los tokens de Google nunca van en este fichero: el refresh token vive en el
+keyring del sistema. Ver [calendar.md](calendar.md).
 
 ## `[keys]`
 

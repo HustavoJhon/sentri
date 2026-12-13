@@ -1,20 +1,26 @@
 //! Calendar views inspired by Google Calendar: month grid, week columns,
 //! day agenda and an upcoming list. Scheduled entries are solid; dated
-//! opportunities not yet added appear dimmed as suggestions.
+//! opportunities not yet added appear dimmed as suggestions. A marker
+//! tells where each entry lives: `▪` SENTRI only, `↑` published to Google,
+//! `G` imported from Google, `·` suggestion; `!` asks for attention.
 
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
+use sentri_app::Connection;
 use sentri_core::EntryKind;
+use sentri_core::calendar::SyncState;
 
 use super::widgets::panel;
 use crate::state::calendar::{
-    CalInput, CalItem, CalView, CalendarState, first_of_month, week_start_on,
+    CalInput, CalItem, CalView, CalendarState, ConflictChoice, Dialog, first_of_month,
+    week_start_on,
 };
 use crate::theme::Theme;
+use sentri_core::calendar::Field;
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS_SUNDAY: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -46,7 +52,15 @@ fn item_span<'a>(theme: &Theme, item: &'a CalItem, width: usize, selected: bool)
     if selected {
         style = style.add_modifier(Modifier::REVERSED);
     }
-    let marker = if item.is_scheduled() { "▪" } else { "·" };
+    let marker = format!(
+        "{}{}",
+        item.source().marker(),
+        if matches!(item.sync_state(), SyncState::Local | SyncState::Synced) {
+            ""
+        } else {
+            "!"
+        }
+    );
     let time = item
         .time
         .as_deref()
@@ -73,10 +87,7 @@ pub fn render(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
         CalView::Agenda => format!("Agenda from {}", c.cursor.format("%d %b %Y")),
     };
     let heading = format!("▦ {title} · {} view", c.view.label());
-    let block = panel(theme, &heading, true).title_bottom(Line::from(Span::styled(
-        " Google Calendar: not connected ",
-        theme.muted(),
-    )));
+    let block = panel(theme, &heading, true).title_bottom(google_line(c, theme));
     let inner = block.inner(main);
     frame.render_widget(block, main);
     let [body, help] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
@@ -88,7 +99,7 @@ pub fn render(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
     }
     frame.render_widget(
         Paragraph::new(Span::styled(
-            "←→ day · ↑↓ week · < > period · t today · v view · J/K pick · Enter open · a add · + new · e edit · x delete · g sync",
+            "←→ day · ↑↓ week · < > period · t today · v view · J/K pick · Enter details · a add · n new · + quick · e edit · x delete · p publish · o open · g sync",
             theme.muted(),
         )),
         help,
@@ -100,6 +111,62 @@ pub fn render(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
         day(frame, inner, c, theme, c.cursor);
     }
     draw_input(frame, area, c, theme);
+}
+
+fn ago(t: chrono::DateTime<Utc>) -> String {
+    let minutes = (Utc::now() - t).num_minutes();
+    match minutes {
+        ..1 => "just now".into(),
+        1..60 => format!("{minutes} min ago"),
+        60..1440 => format!("{} h ago", minutes / 60),
+        _ => t.with_timezone(&Local).format("%d %b %H:%M").to_string(),
+    }
+}
+
+/// Connection and sync state, from local data only.
+fn google_line<'a>(c: &CalendarState, theme: &Theme) -> Line<'a> {
+    let Some(g) = &c.google else {
+        return Line::default();
+    };
+    let now = Utc::now();
+    let (text, style) = match &g.connection {
+        _ if c.syncing => ("Google Calendar: syncing…".to_owned(), theme.accent()),
+        Connection::NotConnected => (
+            "Google Calendar: not connected · sentri calendar auth connect".to_owned(),
+            theme.muted(),
+        ),
+        Connection::Unknown(why) => (format!("Google Calendar: {why}"), theme.warn()),
+        Connection::Connected => {
+            let mut parts = vec![format!(
+                "Google Calendar: synced {}",
+                g.sync.last_success_at.map_or_else(|| "never".into(), ago)
+            )];
+            let failing = g.sync.failures > 0;
+            if failing && let Some(error) = &g.sync.last_error {
+                let short: String = error.chars().take(50).collect();
+                parts.push(format!("offline view · {short}"));
+            }
+            match (g.sync.retry_at.filter(|r| *r > now), g.next_auto) {
+                (Some(retry), _) => parts.push(format!(
+                    "retry {}",
+                    retry.with_timezone(&Local).format("%H:%M")
+                )),
+                (None, Some(next)) if next > now => parts.push(format!(
+                    "next {}",
+                    next.with_timezone(&Local).format("%H:%M")
+                )),
+                _ => {}
+            }
+            if g.pending > 0 {
+                parts.push(format!("{} pending", g.pending));
+            }
+            (
+                parts.join(" · "),
+                if failing { theme.warn() } else { theme.muted() },
+            )
+        }
+    };
+    Line::from(Span::styled(format!(" {text} "), style))
 }
 
 fn month(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
@@ -244,11 +311,17 @@ fn day(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme, date: Na
                 },
             ),
         ]));
-        if !item.is_scheduled() {
-            lines.push(Line::from(Span::styled(
-                "  suggestion · a adds it to your calendar",
-                theme.muted(),
-            )));
+        let note = match (item.source(), item.sync_state()) {
+            (crate::state::calendar::Source::Suggestion, _) => {
+                Some("suggestion · a adds it to your calendar".to_owned())
+            }
+            (_, SyncState::Modified) => Some("changed here · p publishes it".to_owned()),
+            (_, SyncState::Conflict) => Some("conflict · Enter to resolve".to_owned()),
+            (_, SyncState::RemoteDeleted) => Some("deleted in Google · kept here".to_owned()),
+            (source, _) => Some(source.label().to_owned()),
+        };
+        if let Some(note) = note {
+            lines.push(Line::from(Span::styled(format!("  {note}"), theme.muted())));
         }
     }
     frame.render_widget(Paragraph::new(lines), area);
@@ -287,23 +360,297 @@ fn agenda(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
     );
 }
 
+/// Date and time of an entry in your zone, with its own zone when it
+/// differs.
+fn entry_when(e: &sentri_core::CalendarEntry) -> String {
+    if e.all_day {
+        let last = e
+            .ends_at
+            .map(|end| (end - Duration::days(1)).date_naive())
+            .filter(|last| *last > e.starts_at.date_naive());
+        return match last {
+            Some(last) => format!(
+                "{} → {} · all day",
+                e.starts_at.format("%a %d %b %Y"),
+                last.format("%a %d %b %Y")
+            ),
+            None => format!("{} · all day", e.starts_at.format("%a %d %b %Y")),
+        };
+    }
+    let start = e.starts_at.with_timezone(&Local);
+    let mut text = start.format("%a %d %b %Y · %H:%M").to_string();
+    if let Some(end) = e.ends_at.map(|t| t.with_timezone(&Local)) {
+        let format = if end.date_naive() == start.date_naive() {
+            "–%H:%M"
+        } else {
+            " → %a %d %b %H:%M"
+        };
+        text.push_str(&end.format(format).to_string());
+    }
+    if let Some(zone) = &e.time_zone
+        && let Ok(there) = sentri_core::zone::wall_clock(e.starts_at, zone)
+        && there != start.naive_local()
+    {
+        text = format!("{text} ({} in {zone})", there.format("%H:%M"));
+    }
+    text
+}
+
+fn state_label(e: &sentri_core::CalendarEntry) -> &'static str {
+    e.sync_state.label()
+}
+
+fn detail(frame: &mut Frame, area: Rect, e: &sentri_core::CalendarEntry, theme: &Theme) {
+    let source = if e.origin == sentri_core::calendar::Origin::Google {
+        crate::state::calendar::Source::Google
+    } else if e.in_google() {
+        crate::state::calendar::Source::Published
+    } else {
+        crate::state::calendar::Source::Local
+    };
+    let row = |label: &'static str, value: String| {
+        Line::from(vec![
+            Span::styled(format!("{label:<10}"), theme.muted()),
+            Span::raw(value),
+        ])
+    };
+    let mut lines = vec![
+        Line::from(Span::styled(e.title.clone(), theme.title())),
+        Line::default(),
+        row("When", entry_when(e)),
+        row("Kind", format!("{} {}", e.kind.icon(), e.kind.label())),
+        row("Origin", source.label().to_owned()),
+    ];
+    if let Some(g) = &e.google {
+        lines.push(row("Calendar", g.calendar_id.clone()));
+        lines.push(row("Sync", state_label(e).to_owned()));
+        if !g.editable {
+            lines.push(row("", "invitation or special event: read-only".to_owned()));
+        }
+    }
+    if let Some(source) = e.date_source {
+        lines.push(row(
+            "Date",
+            match source {
+                sentri_core::calendar::DateSource::Confirmed => "published by the source",
+                sentri_core::calendar::DateSource::User => "entered by you (not official)",
+            }
+            .to_owned(),
+        ));
+    }
+    if let Some(location) = &e.location {
+        lines.push(row("Where", location.clone()));
+    }
+    if let Some(link) = e.google.as_ref().and_then(|g| g.html_link.clone()) {
+        lines.push(row("Link", link));
+    }
+    if let Some(notes) = &e.notes {
+        lines.push(Line::default());
+        for line in notes.lines().take(8) {
+            lines.push(Line::from(Span::raw(line.to_owned())));
+        }
+    }
+    let mut actions = vec!["Esc close", "x delete"];
+    if !e.read_only() {
+        actions.insert(1, "p publish to Google");
+    }
+    if e.google
+        .as_ref()
+        .and_then(|g| g.html_link.as_ref())
+        .is_some()
+    {
+        actions.push("o open in browser");
+    }
+    if e.google.is_some() {
+        actions.push("u keep only here");
+    }
+    if e.sync_state == SyncState::Conflict {
+        actions.insert(1, "r resolve conflict");
+    }
+    if e.opportunity_id.is_some() {
+        actions.push("i opportunity");
+    }
+    let popup = super::widgets::centered(area, 76, u16::try_from(lines.len() + 4).unwrap_or(20));
+    frame.render_widget(ratatui::widgets::Clear, popup);
+    let block = panel(theme, "Entry", true).title_bottom(Line::from(Span::styled(
+        format!(" {} ", actions.join(" · ")),
+        theme.muted(),
+    )));
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(block),
+        popup,
+    );
+}
+
+fn confirm(frame: &mut Frame, area: Rect, theme: &Theme, title: &str, lines: Vec<Line<'_>>) {
+    let popup = super::widgets::centered(area, 72, u16::try_from(lines.len() + 2).unwrap_or(6));
+    frame.render_widget(ratatui::widgets::Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines)
+            .wrap(ratatui::widgets::Wrap { trim: false })
+            .block(panel(theme, title, true)),
+        popup,
+    );
+}
+
+fn show_field(fields: &sentri_core::calendar::EventFields, field: Field) -> String {
+    let at = |t: chrono::DateTime<Utc>| {
+        if fields.all_day {
+            t.format("%a %d %b %Y").to_string()
+        } else {
+            t.with_timezone(&Local).format("%a %d %b %H:%M").to_string()
+        }
+    };
+    let text = match field {
+        Field::Title => fields.title.clone(),
+        Field::Description => fields.description.clone().unwrap_or_else(|| "—".into()),
+        Field::Location => fields.location.clone().unwrap_or_else(|| "—".into()),
+        Field::Start => at(fields.starts_at),
+        Field::End => fields.ends_at.map_or_else(|| "—".into(), at),
+        Field::AllDay => if fields.all_day { "yes" } else { "no" }.into(),
+        Field::TimeZone => fields.time_zone.clone().unwrap_or_else(|| "local".into()),
+    };
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(40)
+        .collect()
+}
+
+fn conflict(frame: &mut Frame, area: Rect, choice: &ConflictChoice, theme: &Theme) {
+    let mine = choice.entry.fields();
+    let mut lines = vec![
+        Line::from(Span::styled(choice.entry.title.clone(), theme.title())),
+        Line::from(Span::styled(
+            "Changed here and in Google Calendar. Choose a version per field:",
+            theme.muted(),
+        )),
+        Line::default(),
+    ];
+    for (i, (field, google)) in choice.fields.iter().enumerate() {
+        let selected = i == choice.cursor;
+        let pick = |on: bool| {
+            if on {
+                Style::new().fg(theme.p.green).add_modifier(Modifier::BOLD)
+            } else {
+                theme.muted()
+            }
+        };
+        lines.push(Line::from(vec![
+            Span::styled(if selected { "▌" } else { " " }, theme.accent()),
+            Span::styled(format!("{:<12}", field.label()), theme.title()),
+            Span::styled(
+                format!("◉ here: {:<40}", show_field(&mine, *field)),
+                pick(!google),
+            ),
+            Span::raw("  "),
+            Span::styled(
+                format!("◉ Google: {}", show_field(&choice.remote, *field)),
+                pick(*google),
+            ),
+        ]));
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        "j/k field · Space switch · g all Google · m all mine · Enter apply here · Esc later",
+        theme.muted(),
+    )));
+    lines.push(Line::from(Span::styled(
+        "Nothing is sent to Google now; publish (p) afterwards if your version should win.",
+        theme.muted(),
+    )));
+    let popup = super::widgets::centered(area, 120, u16::try_from(lines.len() + 2).unwrap_or(12));
+    frame.render_widget(ratatui::widgets::Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).block(panel(theme, "Conflict", true)),
+        popup,
+    );
+}
+
+fn draw_dialog(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
+    match &c.dialog {
+        None => {}
+        Some(Dialog::Conflict(choice)) => conflict(frame, area, choice, theme),
+        Some(Dialog::Detail(e)) => detail(frame, area, e, theme),
+        Some(Dialog::Publish(e)) => {
+            let what = match e.sync_state {
+                SyncState::Modified => {
+                    "Send your changes to Google Calendar? Its title, \
+                     description, location and times there are replaced."
+                }
+                SyncState::RemoteDeleted => "It was deleted in Google. Create it there again?",
+                _ => "Create this event in your Google Calendar?",
+            };
+            let calendar = c
+                .google
+                .as_ref()
+                .map_or("primary", |g| g.calendar_id.as_str());
+            confirm(
+                frame,
+                area,
+                theme,
+                "Publish to Google Calendar",
+                vec![
+                    Line::from(Span::styled(e.title.clone(), theme.title())),
+                    Line::from(entry_when(e)),
+                    Line::from(format!("Calendar: {calendar} · guests are not notified")),
+                    Line::default(),
+                    Line::from(Span::styled(what, theme.warn())),
+                    Line::from(Span::styled(
+                        "y = publish · any other key = cancel",
+                        theme.muted(),
+                    )),
+                ],
+            );
+        }
+        Some(Dialog::Delete(e)) if e.in_google() => {
+            let mut lines = vec![
+                Line::from(Span::styled(e.title.clone(), theme.title())),
+                Line::from(entry_when(e)),
+                Line::default(),
+                Line::from("l = delete only in SENTRI (it stays in Google Calendar)"),
+            ];
+            if e.read_only() {
+                lines.push(Line::from(Span::styled(
+                    "Organized by someone else: SENTRI never deletes it in Google.",
+                    theme.muted(),
+                )));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    "G = DELETE FROM GOOGLE CALENDAR too",
+                    theme.warn(),
+                )));
+            }
+            lines.push(Line::from(Span::styled(
+                "any other key = cancel",
+                theme.muted(),
+            )));
+            confirm(frame, area, theme, "Delete", lines);
+        }
+        Some(Dialog::Delete(e)) => confirm(
+            frame,
+            area,
+            theme,
+            "Delete",
+            vec![
+                Line::from(Span::styled(e.title.clone(), theme.title())),
+                Line::from(Span::styled(
+                    "Delete this SENTRI entry? y = delete · any other key = cancel",
+                    theme.warn(),
+                )),
+            ],
+        ),
+    }
+}
+
 fn draw_input(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
     let (title, input) = match &c.input {
         Some(CalInput::New(i)) => ("New entry", i),
-        Some(CalInput::Edit(_, i)) => ("Edit entry", i),
         None => {
-            if c.confirm_delete.is_some() {
-                let popup = super::widgets::centered(area, 60, 3);
-                frame.render_widget(ratatui::widgets::Clear, popup);
-                frame.render_widget(
-                    Paragraph::new(Span::styled(
-                        "Delete this SENTRI entry? y = delete · any key = cancel",
-                        theme.warn(),
-                    ))
-                    .block(panel(theme, "Confirm", true)),
-                    popup,
-                );
-            }
+            draw_dialog(frame, area, c, theme);
             return;
         }
     };

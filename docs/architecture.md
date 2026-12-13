@@ -43,7 +43,21 @@ recomendaciones; `oss` y `contrib` para Open Source y Contributions; puro),
 `sentri_app::secrets` (token en el llavero del sistema). La TUI solo lee las
 vistas ya calculadas ([github.md](github.md)).
 
-Módulos previstos (`calendar`, `applications`, `daemon`, `api`) se crearán como
+Google Calendar también atraviesa las capas, con cada pieza separada
+([calendar.md](calendar.md), [ADR-0012](adr/0012-google-calendar-integration.md)):
+
+| Pieza | Dónde |
+|---|---|
+| Modelo, zonas IANA, borrador de evento de una oportunidad | `sentri_core::calendar`, `zone` (puros) |
+| Reconciliación y conflictos (qué hacer con cada evento remoto) | `sentri_core::calendar_sync` (puro) |
+| Cliente OAuth (PKCE, `state`, tokens, revocación) y servidor loopback | `sentri_sources::google::oauth`, `loopback` |
+| Cliente de la Calendar API y adaptador JSON ↔ evento | `sentri_sources::google::calendar`, `event` |
+| Credenciales del cliente y refresh token | `sentri_app::google`, `secrets` (keyring) |
+| Persistencia (entradas, estado de sincronización, conflictos) | `sentri_storage::calendar`, `google_calendar` (migración 0011) |
+| Servicio de sincronización, publicación y conflictos | `sentri_app::gcal` |
+| TUI y CLI | `sentri-tui` (sección Calendar, formulario), `sentri calendar …` |
+
+Módulos previstos (`applications`, `daemon`, `api`) se crearán como
 crates **cuando se implementen**, no antes (ver ADR-0001). Mientras tanto la
 recomendación vive en `sentri-core::scoring`, porque es lógica pura.
 
