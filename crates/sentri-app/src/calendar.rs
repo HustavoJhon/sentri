@@ -52,6 +52,11 @@ impl Sentri {
         Ok(self.store().schedule_opportunity(id, Utc::now()).await?)
     }
 
+    /// One entry (hidden ones are not found).
+    pub async fn calendar_entry(&self, id: i64) -> Result<CalendarEntry, AppError> {
+        Ok(self.store().calendar_entry(id).await?)
+    }
+
     pub async fn create_entry(&self, new: &NewEntry) -> Result<CalendarEntry, AppError> {
         Ok(self.store().create_entry(new, Utc::now()).await?)
     }

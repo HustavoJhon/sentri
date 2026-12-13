@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod collect;
 pub mod config;
 pub mod daemon;
+pub mod gcal;
 pub mod github;
 pub mod google;
 pub mod image_source;
@@ -29,12 +30,14 @@ pub use config::{
     HttpConfig, ImageMode, OnboardingConfig, SourceConfig, UiConfig,
 };
 pub use daemon::DaemonError;
+pub use gcal::{Connection, GoogleStatus, GoogleSyncReport, Published, SyncTrigger};
 pub use github::{ProjectsView, SyncMode, SyncReport, TokenCheck, TokenStatus};
 pub use images::{ImageError, Thumbnail};
 pub use links::{AddLinkError, AddOutcome, LinkOverrides};
 pub use opensource::{OpenSourceView, OssScope, OssSyncReport, Scored};
 pub use profile::{GitHubProfile, GitHubSignals, Lookup};
 pub use ranking::{Ranked, rank};
+pub use sentri_storage::{Applied, CalendarSync, EntryConflict};
 pub use sentri_storage::{
     CollectionRun, Daily, DayActivity, DayEntry, EditState, HistoryEntry, Insights, NewEntry,
     Override, ResourceSync, RunStatus, Sighting, SourceState, StanceChange, Stats,

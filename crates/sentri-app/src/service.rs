@@ -29,6 +29,10 @@ pub enum AppError {
     Image(#[from] crate::ImageError),
     #[error("GitHub profile: {0}")]
     Profile(String),
+    #[error(transparent)]
+    Google(#[from] sentri_sources::google::GoogleError),
+    #[error("{0}")]
+    Calendar(String),
 }
 
 /// Application context: configuration, storage and network access.
@@ -40,6 +44,7 @@ pub struct Sentri {
     store: Store,
     http: SafeClient,
     secrets: crate::secrets::Secrets,
+    pub(crate) google: crate::gcal::GoogleContext,
 }
 
 /// One page of the feed.
@@ -77,6 +82,7 @@ impl Sentri {
             config: std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(config))),
             store,
             secrets: crate::secrets::Secrets::disabled(),
+            google: crate::gcal::GoogleContext::default(),
         })
     }
 
