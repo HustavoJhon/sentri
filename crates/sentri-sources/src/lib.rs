@@ -21,4 +21,4 @@ pub mod remotive;
 pub mod rss;
 
 pub use connector::{Connector, Incremental, SourceError, SourceSpec};
-pub use http::{FetchError, Fetched, HttpLimits, SafeClient, Validators};
+pub use http::{FetchError, Fetched, HttpLimits, RateLimit, SafeClient, Validators};
