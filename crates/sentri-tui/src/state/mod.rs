@@ -649,6 +649,9 @@ pub enum Msg {
     GoogleStatus(Box<sentri_app::GoogleStatus>),
     /// A calendar action failed; the calendar and its state reload.
     CalendarFailed(String),
+    /// An automatic sync ran in the background (`true` when it changed
+    /// something), or failed; the calendar refreshes quietly.
+    AutoSynced(bool),
     /// The event proposed for an opportunity, to review.
     Draft(OpportunityId, Box<sentri_core::calendar::EventDraft>),
     /// An entry and Google's version of it.
@@ -1066,6 +1069,18 @@ impl State {
             Msg::Draft(id, draft) => {
                 self.calendar.open_draft(id, &draft);
                 return Vec::new();
+            }
+            Msg::AutoSynced(changed) => {
+                let mut effects = vec![Effect::LoadGoogleStatus];
+                if changed {
+                    effects.extend(
+                        self.calendar
+                            .reload()
+                            .map(|e| self.cal_effect(e))
+                            .unwrap_or_default(),
+                    );
+                }
+                return effects;
             }
             Msg::CalendarChanged(text) => {
                 self.detail_requested = None;
@@ -2286,6 +2301,7 @@ impl State {
             | Msg::CalendarFailed(_)
             | Msg::Conflict(..)
             | Msg::Draft(..)
+            | Msg::AutoSynced(_)
             | Msg::CalendarChanged(_)) => return self.on_calendar_msg(msg),
             Msg::Activity(days) => self.history.set_activity(days),
             Msg::Profile(profile) => self.profile = profile,
@@ -2380,6 +2396,19 @@ fn log_source_health(s: &mut startup::Startup, o: &Overview, now: std::time::Ins
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn automatic_sync_refreshes_quietly() {
+        let mut state = State::default();
+        assert_eq!(
+            state.on_msg(Msg::AutoSynced(false)),
+            vec![Effect::LoadGoogleStatus]
+        );
+        assert!(state.message.is_none(), "no message for a background sync");
+        state.calendar.syncing = true;
+        state.on_msg(Msg::CalendarFailed("offline".into()));
+        assert!(!state.calendar.syncing, "a failed sync can be retried");
+    }
     use chrono::Utc;
     use sentri_core::{CanonicalUrl, FeedItem, Opportunity, Relevance, SourceKind};
 

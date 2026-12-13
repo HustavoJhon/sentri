@@ -88,6 +88,7 @@ async fn event_loop(
     let mut loads = Loads::new(app.clone(), config_path.clone(), done_tx);
     loads.request(&state, &Effect::Load);
     execute(&app, Effect::LoadProfile, &config_path, &msg_tx);
+    spawn_auto_sync(app.clone(), msg_tx.clone());
 
     let mut frames: u64 = 0;
     while !state.quit {
@@ -322,6 +323,37 @@ fn home_relative(path: &std::path::Path) -> String {
                 .map(|rest| format!("~/{}", rest.display()))
         })
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// Reads Google Calendar changes in the background when due
+/// (`[calendar] auto_sync_minutes`). It starts after the first screen,
+/// never blocks drawing, and only reads: nothing is sent to Google.
+fn spawn_auto_sync(app: Sentri, tx: UnboundedSender<Msg>) {
+    if app.config().calendar.auto_sync_minutes == 0 {
+        return;
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(20)).await;
+        loop {
+            // The app decides whether a sync is due (interval, backoff,
+            // connection); most ticks do nothing.
+            let msg = match app.sync_google(SyncTrigger::Auto).await {
+                Ok(report) if report.not_run.is_some() => None,
+                Ok(report) => Some(Msg::AutoSynced(report.applied.changed() > 0)),
+                // Already recorded with a retry time; the footer shows it.
+                Err(_) => Some(Msg::AutoSynced(false)),
+            };
+            if let Some(msg) = msg
+                && tx.send(msg).is_err()
+            {
+                return;
+            }
+            if tx.is_closed() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        }
+    });
 }
 
 fn spawn_terminal_reader(tx: UnboundedSender<Event>) {
