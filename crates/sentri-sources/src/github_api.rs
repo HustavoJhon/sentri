@@ -49,12 +49,23 @@ pub struct Answer<T> {
     pub rate_limit: Option<RateLimit>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GitHubApi {
     http: SafeClient,
     api: Url,
     raw: Url,
     token: Option<String>,
+}
+
+/// Never prints the token, only whether there is one.
+impl std::fmt::Debug for GitHubApi {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitHubApi")
+            .field("api", &self.api.as_str())
+            .field("raw", &self.raw.as_str())
+            .field("token", &self.token.as_ref().map(|_| "<redacted>"))
+            .finish_non_exhaustive()
+    }
 }
 
 fn parse_error(e: impl std::fmt::Display) -> FetchError {

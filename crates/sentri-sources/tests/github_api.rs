@@ -265,3 +265,13 @@ async fn private_listing_needs_a_token() {
         .unwrap();
     assert_eq!(with.value.len(), 1);
 }
+
+#[tokio::test]
+async fn debug_output_never_contains_the_token() {
+    let server = MockServer::start().await;
+    let shown = format!("{:?}", api(&server, Some("ghp_secretsecretsecret")));
+    assert!(!shown.contains("ghp_"), "{shown}");
+    assert!(shown.contains("<redacted>"));
+    let anonymous = format!("{:?}", api(&server, None));
+    assert!(anonymous.contains("token: None"), "{anonymous}");
+}
