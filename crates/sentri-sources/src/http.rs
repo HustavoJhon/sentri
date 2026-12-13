@@ -41,8 +41,12 @@ pub enum FetchError {
     NotModified,
     /// An API refused the request for exceeding its rate limit (HTTP 403 or
     /// 429 with `x-ratelimit-remaining: 0` or `retry-after`).
-    #[error("rate limited{}", retry_at.map(|t| format!(" until {t}")).unwrap_or_default())]
+    #[error(
+        "rate limited (HTTP {status}){}",
+        retry_at.map(|t| format!(" until {}", t.format("%H:%M UTC"))).unwrap_or_default()
+    )]
     RateLimited {
+        status: u16,
         /// When to try again (from `retry-after` or `x-ratelimit-reset`).
         retry_at: Option<chrono::DateTime<chrono::Utc>>,
     },
@@ -85,6 +89,7 @@ fn rate_limited(
     let exhausted = quota.filter(|q| q.remaining == 0).map(|q| q.reset);
     if retry_after.is_some() || exhausted.is_some() || status.as_u16() == 429 {
         return Some(FetchError::RateLimited {
+            status: status.as_u16(),
             retry_at: retry_after.or(exhausted),
         });
     }

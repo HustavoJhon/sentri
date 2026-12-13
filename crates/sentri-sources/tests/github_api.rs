@@ -123,13 +123,17 @@ async fn rate_limits_say_when_to_retry() {
         .await;
     let gh = api(&server, None);
     match gh.languages("me/a").await {
-        Err(FetchError::RateLimited { retry_at: Some(t) }) => {
+        Err(FetchError::RateLimited {
+            retry_at: Some(t), ..
+        }) => {
             assert_eq!(t.timestamp(), 1_800_000_000);
         }
         other => panic!("expected a primary rate limit, got {other:?}"),
     }
     match gh.languages("me/b").await {
-        Err(FetchError::RateLimited { retry_at: Some(t) }) => {
+        Err(FetchError::RateLimited {
+            retry_at: Some(t), ..
+        }) => {
             let wait = (t - chrono::Utc::now()).num_seconds();
             assert!((50..=60).contains(&wait), "{wait}");
         }
