@@ -24,6 +24,7 @@ pub mod scoring;
 pub mod search;
 pub mod source;
 pub mod text;
+pub mod zone;
 
 pub use calendar::{CalendarEntry, EntryKind, SyncPolicy};
 pub use category::Category;
