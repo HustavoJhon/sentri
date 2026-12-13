@@ -85,8 +85,14 @@ fn rate_limited(
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.trim().parse::<i64>().ok())
         .map(|secs| chrono::Utc::now() + chrono::Duration::seconds(secs.clamp(0, 86_400)));
-    let quota = RateLimit::from_headers(headers);
-    let exhausted = quota.filter(|q| q.remaining == 0).map(|q| q.reset);
+    // `remaining: 0` and `reset` are enough (the limit itself may be
+    // missing, for example on secondary limits).
+    let number =
+        |name: &str| -> Option<i64> { headers.get(name)?.to_str().ok()?.trim().parse().ok() };
+    let exhausted = (number("x-ratelimit-remaining") == Some(0))
+        .then(|| number("x-ratelimit-reset"))
+        .flatten()
+        .and_then(|t| chrono::DateTime::from_timestamp(t, 0));
     if retry_after.is_some() || exhausted.is_some() || status.as_u16() == 429 {
         return Some(FetchError::RateLimited {
             status: status.as_u16(),
