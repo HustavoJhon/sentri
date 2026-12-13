@@ -87,6 +87,248 @@ pub struct CalendarEntry {
     pub google_event_id: Option<String>,
 }
 
+/// Where an entry comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum Origin {
+    /// Created in SENTRI (it may also be published to Google).
+    #[default]
+    Local,
+    /// Imported from Google Calendar.
+    Google,
+}
+
+impl Origin {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Google => "google",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "local" => Some(Self::Local),
+            "google" => Some(Self::Google),
+            _ => None,
+        }
+    }
+}
+
+/// How an entry stands with Google Calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SyncState {
+    /// Only in SENTRI.
+    #[default]
+    Local,
+    /// Same as the last version seen in Google.
+    Synced,
+    /// Changed in SENTRI; not sent to Google yet.
+    Modified,
+    /// Changed on both sides: both versions are kept until you choose.
+    Conflict,
+    /// Deleted in Google; kept here until you decide.
+    RemoteDeleted,
+}
+
+impl SyncState {
+    pub const ALL: [Self; 5] = [
+        Self::Local,
+        Self::Synced,
+        Self::Modified,
+        Self::Conflict,
+        Self::RemoteDeleted,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Local => "local",
+            Self::Synced => "synced",
+            Self::Modified => "modified",
+            Self::Conflict => "conflict",
+            Self::RemoteDeleted => "remote_deleted",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Local => "only in SENTRI",
+            Self::Synced => "synced with Google",
+            Self::Modified => "changed here, not sent to Google",
+            Self::Conflict => "conflict: changed here and in Google",
+            Self::RemoteDeleted => "deleted in Google, kept here",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|x| x.as_str() == s)
+    }
+}
+
+/// Whether a date came from the source or was typed by the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DateSource {
+    /// Published by the opportunity's source.
+    Confirmed,
+    /// Entered by you; not an official date.
+    User,
+}
+
+impl DateSource {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirmed => "confirmed",
+            Self::User => "user",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "confirmed" => Some(Self::Confirmed),
+            "user" => Some(Self::User),
+            _ => None,
+        }
+    }
+}
+
+/// The link between an entry and a Google Calendar event.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct GoogleLink {
+    pub calendar_id: String,
+    pub event_id: String,
+    /// Version of the event last seen in Google.
+    pub etag: Option<String>,
+    pub updated: Option<DateTime<Utc>>,
+    pub html_link: Option<String>,
+    /// `confirmed` or `tentative`.
+    pub status: Option<String>,
+    /// Set for an instance of a recurring series.
+    pub recurring_event_id: Option<String>,
+    /// You organize it (false for invitations, which SENTRI never edits).
+    pub editable: bool,
+}
+
+/// What can be edited in an event, on either side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct EventFields {
+    pub title: String,
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub starts_at: DateTime<Utc>,
+    /// For all-day events, midnight UTC of the exclusive end day.
+    pub ends_at: Option<DateTime<Utc>>,
+    pub all_day: bool,
+    /// IANA zone the times were written in.
+    pub time_zone: Option<String>,
+}
+
+/// One editable field, to compare versions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Field {
+    Title,
+    Description,
+    Location,
+    Start,
+    End,
+    AllDay,
+    TimeZone,
+}
+
+impl Field {
+    pub const ALL: [Self; 7] = [
+        Self::Title,
+        Self::Description,
+        Self::Location,
+        Self::Start,
+        Self::End,
+        Self::AllDay,
+        Self::TimeZone,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Title => "title",
+            Self::Description => "description",
+            Self::Location => "location",
+            Self::Start => "start",
+            Self::End => "end",
+            Self::AllDay => "all day",
+            Self::TimeZone => "time zone",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        let s = s.trim().to_ascii_lowercase().replace(['-', '_'], " ");
+        Self::ALL.into_iter().find(|f| f.label() == s)
+    }
+}
+
+impl EventFields {
+    fn same(&self, other: &Self, field: Field) -> bool {
+        match field {
+            Field::Title => self.title == other.title,
+            Field::Description => self.description == other.description,
+            Field::Location => self.location == other.location,
+            Field::Start => self.starts_at == other.starts_at,
+            Field::End => self.ends_at == other.ends_at,
+            Field::AllDay => self.all_day == other.all_day,
+            Field::TimeZone => self.time_zone == other.time_zone,
+        }
+    }
+
+    /// Fields that differ.
+    pub fn changed(&self, other: &Self) -> Vec<Field> {
+        Field::ALL
+            .into_iter()
+            .filter(|f| !self.same(other, *f))
+            .collect()
+    }
+
+    /// `self` with the `fields` of `other`.
+    #[must_use]
+    pub fn take(&self, other: &Self, fields: &[Field]) -> Self {
+        let mut out = self.clone();
+        for field in fields {
+            match field {
+                Field::Title => out.title.clone_from(&other.title),
+                Field::Description => out.description.clone_from(&other.description),
+                Field::Location => out.location.clone_from(&other.location),
+                Field::Start => out.starts_at = other.starts_at,
+                Field::End => out.ends_at = other.ends_at,
+                Field::AllDay => out.all_day = other.all_day,
+                Field::TimeZone => out.time_zone.clone_from(&other.time_zone),
+            }
+        }
+        out
+    }
+}
+
+/// The Google event id SENTRI gives an entry it publishes: stable for the
+/// same entry of the same installation, so a repeated insert is detected
+/// (Google answers 409) instead of creating a duplicate. Base32hex
+/// (`0-9a-v`), as Google requires.
+pub fn google_event_id(installation: &str, entry_id: i64) -> String {
+    use sha2::{Digest, Sha256};
+    const DIGITS: &[u8; 32] = b"0123456789abcdefghijklmnopqrstuv";
+    // 25 base32hex characters = 125 bits of the digest.
+    let digest = Sha256::digest(format!("{installation}:{entry_id}").as_bytes());
+    let mut out = String::from("sentri");
+    let mut bits: u32 = 0;
+    let mut acc: u32 = 0;
+    for byte in digest.iter().take(16) {
+        acc = (acc << 8) | u32::from(*byte);
+        bits += 8;
+        while bits >= 5 {
+            bits -= 5;
+            out.push(char::from(DIGITS[((acc >> bits) & 31) as usize]));
+        }
+    }
+    out
+}
+
 /// The dates of an opportunity that can become calendar entries.
 pub fn schedulable_dates(o: &Opportunity) -> Vec<(EntryKind, DateTime<Utc>)> {
     let learning = o.category.is_learning();
@@ -186,6 +428,45 @@ mod tests {
         let mut meetup = opp(Category::Meetup);
         meetup.dates.starts_at = Some(now);
         assert_eq!(schedulable_dates(&meetup)[0].0, EntryKind::Event);
+    }
+
+    #[test]
+    fn google_ids_are_stable_base32hex_and_distinct() {
+        let a = google_event_id("install-1", 7);
+        assert_eq!(a, google_event_id("install-1", 7), "stable");
+        assert_ne!(a, google_event_id("install-1", 8));
+        assert_ne!(a, google_event_id("install-2", 7));
+        assert!((5..=1024).contains(&a.len()));
+        assert!(
+            a.chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='v').contains(&c))
+        );
+    }
+
+    #[test]
+    fn fields_diff_and_merge_by_choice() {
+        let now = Utc::now();
+        let local = EventFields {
+            title: "Rust meetup".into(),
+            location: Some("Lima".into()),
+            starts_at: now,
+            ..EventFields::default()
+        };
+        let remote = EventFields {
+            title: "Rust meetup (moved)".into(),
+            location: Some("Lima".into()),
+            starts_at: now + Duration::hours(1),
+            ..EventFields::default()
+        };
+        assert_eq!(local.changed(&remote), [Field::Title, Field::Start]);
+        let merged = local.take(&remote, &[Field::Start]);
+        assert_eq!(merged.title, "Rust meetup", "local title kept");
+        assert_eq!(merged.starts_at, remote.starts_at, "remote start taken");
+        assert_eq!(Field::parse("all-day"), Some(Field::AllDay));
+        assert_eq!(
+            SyncState::parse("remote_deleted"),
+            Some(SyncState::RemoteDeleted)
+        );
     }
 
     #[test]
