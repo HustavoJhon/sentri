@@ -1,5 +1,6 @@
-//! The GitHub token: kept in the operating system's secret store, never in
-//! SQLite, `config.toml`, temporary files or logs.
+//! Credentials (the GitHub token, the Google Calendar refresh token): kept
+//! in the operating system's secret store, never in SQLite, `config.toml`,
+//! temporary files or logs.
 //!
 //! On Linux the store is the Secret Service (GNOME Keyring, `KWallet`…),
 //! reached over D-Bus. Elsewhere it is reported as unavailable and only
@@ -22,9 +23,19 @@ impl Token {
     /// the text cannot be a GitHub token (spaces or control characters
     /// inside, or longer than any real token).
     pub fn new(text: &str) -> Option<Self> {
+        Self::with_limit(text, 255)
+    }
+
+    /// Like [`Token::new`] for longer credentials (Google allows refresh
+    /// tokens of up to 512 bytes).
+    pub fn long(text: &str) -> Option<Self> {
+        Self::with_limit(text, 2048)
+    }
+
+    fn with_limit(text: &str, max: usize) -> Option<Self> {
         let text = text.trim();
         let plausible =
-            !text.is_empty() && text.len() <= 255 && text.chars().all(|c| c.is_ascii_graphic());
+            !text.is_empty() && text.len() <= max && text.chars().all(|c| c.is_ascii_graphic());
         plausible.then(|| Self(text.to_owned()))
     }
 
@@ -80,6 +91,37 @@ pub enum SecretError {
     Other(String),
 }
 
+/// What a stored credential is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Service {
+    GitHub,
+    GoogleCalendar,
+}
+
+impl Service {
+    /// The `service` attribute of the keyring item.
+    const fn attribute(self) -> &'static str {
+        match self {
+            Self::GitHub => "github-token",
+            Self::GoogleCalendar => "google-calendar",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::GitHub => "GitHub token",
+            Self::GoogleCalendar => "Google Calendar authorization",
+        }
+    }
+
+    fn token(self, text: &str) -> Option<Token> {
+        match self {
+            Self::GitHub => Token::new(text),
+            Self::GoogleCalendar => Token::long(text),
+        }
+    }
+}
+
 /// The secret store SENTRI talks to.
 #[derive(Clone)]
 pub struct Secrets {
@@ -91,7 +133,7 @@ enum Backend {
     /// The operating system's store.
     System,
     /// In memory, for tests.
-    Memory(Arc<Mutex<Vec<(String, Token)>>>),
+    Memory(Arc<Mutex<Vec<(Service, String, Token)>>>),
     /// No store (tests that must not touch the real keyring, or an explicit
     /// opt-out).
     Disabled,
@@ -135,42 +177,68 @@ impl Secrets {
         }
     }
 
-    /// The token stored for `account`. `prompt` allows an unlock dialog
-    /// (interactive commands only); without it a locked store answers
-    /// [`SecretError::Locked`].
+    /// The GitHub token stored for `account`. `prompt` allows an unlock
+    /// dialog (interactive commands only); without it a locked store
+    /// answers [`SecretError::Locked`].
     pub async fn get(&self, account: &str, prompt: bool) -> Result<Option<Token>, SecretError> {
+        self.get_for(Service::GitHub, account, prompt).await
+    }
+
+    /// Stores (or replaces) the GitHub token for `account`.
+    pub async fn set(&self, account: &str, token: &Token) -> Result<(), SecretError> {
+        self.set_for(Service::GitHub, account, token).await
+    }
+
+    /// Deletes the GitHub token for `account`; `false` when there was none.
+    pub async fn remove(&self, account: &str) -> Result<bool, SecretError> {
+        self.remove_for(Service::GitHub, account).await
+    }
+
+    /// The credential of `service` stored for `account`.
+    pub async fn get_for(
+        &self,
+        service: Service,
+        account: &str,
+        prompt: bool,
+    ) -> Result<Option<Token>, SecretError> {
         match &self.backend {
-            Backend::System => system::get(account, prompt).await,
+            Backend::System => system::get(service, account, prompt).await,
             Backend::Memory(m) => Ok(lock(m)
                 .iter()
-                .find(|(a, _)| a == account)
-                .map(|(_, t)| t.clone())),
+                .find(|(s, a, _)| *s == service && a == account)
+                .map(|(_, _, t)| t.clone())),
             Backend::Disabled => Err(SecretError::Unavailable("disabled".into())),
         }
     }
 
-    /// Stores (or replaces) the token for `account`.
-    pub async fn set(&self, account: &str, token: &Token) -> Result<(), SecretError> {
+    /// Stores (or replaces) the credential of `service` for `account`.
+    pub async fn set_for(
+        &self,
+        service: Service,
+        account: &str,
+        token: &Token,
+    ) -> Result<(), SecretError> {
         match &self.backend {
-            Backend::System => system::set(account, token).await,
+            Backend::System => system::set(service, account, token).await,
             Backend::Memory(m) => {
                 let mut m = lock(m);
-                m.retain(|(a, _)| a != account);
-                m.push((account.to_owned(), token.clone()));
+                m.retain(|(s, a, _)| !(*s == service && a == account));
+                m.push((service, account.to_owned(), token.clone()));
                 Ok(())
             }
             Backend::Disabled => Err(SecretError::Unavailable("disabled".into())),
         }
     }
 
-    /// Deletes the token for `account`; `false` when there was none.
-    pub async fn remove(&self, account: &str) -> Result<bool, SecretError> {
+    /// Deletes the credential of `service` for `account`; `false` when
+    /// there was none.
+    pub async fn remove_for(&self, service: Service, account: &str) -> Result<bool, SecretError> {
         match &self.backend {
-            Backend::System => system::remove(account).await,
+            Backend::System => system::remove(service, account).await,
             Backend::Memory(m) => {
                 let mut m = lock(m);
                 let before = m.len();
-                m.retain(|(a, _)| a != account);
+                m.retain(|(s, a, _)| !(*s == service && a == account));
                 Ok(m.len() != before)
             }
             Backend::Disabled => Err(SecretError::Unavailable("disabled".into())),
@@ -182,9 +250,9 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Item attributes: they identify SENTRI's GitHub token for one account.
+/// Item attributes: they identify one of SENTRI's credentials (`service`)
+/// for one account.
 const APPLICATION: &str = "sentri";
-const SERVICE: &str = "github-token";
 
 #[cfg(target_os = "linux")]
 mod system {
@@ -192,12 +260,12 @@ mod system {
 
     use secret_service::{EncryptionType, Error, SecretService};
 
-    use super::{APPLICATION, SERVICE, SecretError, StoreStatus, Token};
+    use super::{APPLICATION, SecretError, Service, StoreStatus, Token};
 
-    fn attributes(account: &str) -> HashMap<&str, &str> {
+    fn attributes(service: Service, account: &str) -> HashMap<&str, &str> {
         HashMap::from([
             ("application", APPLICATION),
-            ("service", SERVICE),
+            ("service", service.attribute()),
             ("account", account),
         ])
     }
@@ -242,14 +310,24 @@ mod system {
         }
     }
 
-    pub async fn get(account: &str, prompt: bool) -> Result<Option<Token>, SecretError> {
+    pub async fn get(
+        service: Service,
+        account: &str,
+        prompt: bool,
+    ) -> Result<Option<Token>, SecretError> {
         let ss = connect().await?;
-        let found = ss.search_items(attributes(account)).await.map_err(map)?;
+        let found = ss
+            .search_items(attributes(service, account))
+            .await
+            .map_err(map)?;
         let item = match (found.unlocked.into_iter().next(), found.locked.first()) {
             (Some(item), _) => item,
             (None, Some(locked)) if prompt => {
                 locked.unlock().await.map_err(map)?;
-                let again = ss.search_items(attributes(account)).await.map_err(map)?;
+                let again = ss
+                    .search_items(attributes(service, account))
+                    .await
+                    .map_err(map)?;
                 let Some(item) = again.unlocked.into_iter().next() else {
                     return Err(SecretError::Locked);
                 };
@@ -261,18 +339,18 @@ mod system {
         let bytes = item.get_secret().await.map_err(map)?;
         let text = String::from_utf8(bytes)
             .map_err(|_| SecretError::Other("stored token is not text".into()))?;
-        Ok(Token::new(&text))
+        Ok(service.token(&text))
     }
 
-    pub async fn set(account: &str, token: &Token) -> Result<(), SecretError> {
+    pub async fn set(service: Service, account: &str, token: &Token) -> Result<(), SecretError> {
         let ss = connect().await?;
         let collection = ss.get_default_collection().await.map_err(map)?;
         collection.ensure_unlocked().await.map_err(map)?;
-        let label = format!("SENTRI GitHub token ({account})");
+        let label = format!("SENTRI {} ({account})", service.label());
         collection
             .create_item(
                 &label,
-                attributes(account),
+                attributes(service, account),
                 token.expose().as_bytes(),
                 true,
                 "text/plain",
@@ -282,9 +360,12 @@ mod system {
         Ok(())
     }
 
-    pub async fn remove(account: &str) -> Result<bool, SecretError> {
+    pub async fn remove(service: Service, account: &str) -> Result<bool, SecretError> {
         let ss = connect().await?;
-        let found = ss.search_items(attributes(account)).await.map_err(map)?;
+        let found = ss
+            .search_items(attributes(service, account))
+            .await
+            .map_err(map)?;
         let mut removed = false;
         for item in found.unlocked.iter().chain(&found.locked) {
             item.delete().await.map_err(map)?;
@@ -296,23 +377,23 @@ mod system {
 
 #[cfg(not(target_os = "linux"))]
 mod system {
-    use super::{SecretError, StoreStatus, Token};
+    use super::{SecretError, Service, StoreStatus, Token};
 
-    const WHY: &str = "only the Linux Secret Service is supported; use token_env";
+    const WHY: &str = "only the Linux Secret Service is supported";
 
     pub async fn status() -> StoreStatus {
         StoreStatus::Unavailable(WHY.into())
     }
 
-    pub async fn get(_: &str, _: bool) -> Result<Option<Token>, SecretError> {
+    pub async fn get(_: Service, _: &str, _: bool) -> Result<Option<Token>, SecretError> {
         Err(SecretError::Unavailable(WHY.into()))
     }
 
-    pub async fn set(_: &str, _: &Token) -> Result<(), SecretError> {
+    pub async fn set(_: Service, _: &str, _: &Token) -> Result<(), SecretError> {
         Err(SecretError::Unavailable(WHY.into()))
     }
 
-    pub async fn remove(_: &str) -> Result<bool, SecretError> {
+    pub async fn remove(_: Service, _: &str) -> Result<bool, SecretError> {
         Err(SecretError::Unavailable(WHY.into()))
     }
 }
@@ -343,6 +424,36 @@ mod tests {
         assert!(!secrets.remove("me").await.unwrap());
         assert_eq!(secrets.get("me", false).await.unwrap(), None);
         assert!(format!("{secrets:?}").contains("memory"));
+    }
+
+    #[tokio::test]
+    async fn services_are_kept_apart() {
+        let secrets = Secrets::memory();
+        let github = Token::new("ghp_one").unwrap();
+        let google = Token::long(&format!("1//{}", "a".repeat(500))).unwrap();
+        secrets.set("me", &github).await.unwrap();
+        secrets
+            .set_for(Service::GoogleCalendar, "me", &google)
+            .await
+            .unwrap();
+        assert_eq!(secrets.get("me", false).await.unwrap(), Some(github));
+        assert_eq!(
+            secrets
+                .get_for(Service::GoogleCalendar, "me", false)
+                .await
+                .unwrap(),
+            Some(google)
+        );
+        assert!(
+            secrets
+                .remove_for(Service::GoogleCalendar, "me")
+                .await
+                .unwrap()
+        );
+        assert!(
+            secrets.get("me", false).await.unwrap().is_some(),
+            "GitHub kept"
+        );
     }
 
     #[tokio::test]
