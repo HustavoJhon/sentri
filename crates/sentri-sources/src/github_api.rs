@@ -19,6 +19,7 @@
 //! logged and never stored by this module.
 
 use chrono::{DateTime, Utc};
+use sentri_core::github::oss::plain_summary;
 use sentri_core::github::{Release, Repo};
 use serde_json::Value;
 use url::Url;
@@ -353,6 +354,15 @@ impl GitHubApi {
                                 .get("prerelease")
                                 .and_then(Value::as_bool)
                                 .unwrap_or(false),
+                            url: r
+                                .get("html_url")
+                                .and_then(Value::as_str)
+                                .filter(|u| u.starts_with("https://"))
+                                .map(|u| u.chars().take(300).collect()),
+                            summary: r
+                                .get("body")
+                                .and_then(Value::as_str)
+                                .and_then(|b| plain_summary(b, 200)),
                         })
                     })
                     .collect()

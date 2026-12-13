@@ -128,7 +128,7 @@ impl RepoFilter {
 }
 
 /// Lowercase words, keeping `+` and `#` (C++, C#) like the feed index.
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     text.to_lowercase()
         .split(|c: char| !(c.is_alphanumeric() || c == '+' || c == '#'))
         .filter(|w| !w.is_empty())
@@ -168,11 +168,17 @@ fn texts(p: &Project, field: Option<SearchField>) -> Vec<String> {
 }
 
 fn term_matches(term: &Term, p: &Project) -> bool {
+    term_matches_in(term, &texts(p, term.field))
+}
+
+/// Whether one search term matches any of `texts` (words as prefixes,
+/// quoted phrases exactly). Shared by every GitHub list.
+pub(crate) fn term_matches_in(term: &Term, texts: &[String]) -> bool {
     let wanted = words(&term.text);
     if wanted.is_empty() {
         return true;
     }
-    texts(p, term.field).iter().any(|text| {
+    texts.iter().any(|text| {
         let have = words(text);
         if term.exact {
             have.windows(wanted.len()).any(|w| w == wanted.as_slice())

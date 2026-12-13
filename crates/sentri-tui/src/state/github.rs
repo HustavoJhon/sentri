@@ -355,6 +355,8 @@ mod tests {
                     text: "tech:\"Rust\"".into(),
                     kinds: vec![],
                 }),
+                techs: vec![],
+                activity: None,
             }],
             now: now(),
             ..ProjectsView::default()
