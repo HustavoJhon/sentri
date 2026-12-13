@@ -386,6 +386,66 @@ pub fn schedulable_dates(o: &Opportunity) -> Vec<(EntryKind, DateTime<Utc>)> {
     out
 }
 
+/// A calendar event proposed for an opportunity, for you to review before
+/// it is saved. Only dates published by the source are filled in: with no
+/// date, `starts_at` is `None` and you have to enter one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EventDraft {
+    pub kind: EntryKind,
+    pub title: String,
+    /// Summary plus the original link.
+    pub description: Option<String>,
+    pub location: Option<String>,
+    pub starts_at: Option<DateTime<Utc>>,
+    pub ends_at: Option<DateTime<Utc>>,
+    /// The source gave a date without a time.
+    pub all_day: bool,
+    /// `Confirmed` when the date comes from the source; `None` while no date.
+    pub date_source: Option<DateSource>,
+}
+
+/// Proposes an event for `o`: its start (event or course), else its
+/// deadline, else no date. Never estimates.
+pub fn draft_for(o: &Opportunity) -> EventDraft {
+    let learning = o.category.is_learning();
+    let start_kind = if learning {
+        EntryKind::CourseStart
+    } else {
+        EntryKind::Event
+    };
+    let (kind, starts_at, ends_at) = match (o.dates.starts_at, o.dates.deadline) {
+        (Some(start), _) => (
+            start_kind,
+            Some(start),
+            o.dates.ends_at.filter(|end| !learning && *end >= start),
+        ),
+        (None, Some(deadline)) => (EntryKind::Deadline, Some(deadline), None),
+        (None, None) => (start_kind, None, None),
+    };
+    let mut description = o
+        .summary
+        .as_deref()
+        .map(|s| crate::text::clean(s, 1000))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_default();
+    if !o.original_url.is_empty() {
+        if !description.is_empty() {
+            description.push_str("\n\n");
+        }
+        description.push_str(&o.original_url);
+    }
+    EventDraft {
+        kind,
+        title: o.title.clone(),
+        description: Some(description).filter(|d| !d.is_empty()),
+        location: o.location.clone().filter(|l| !l.trim().is_empty()),
+        all_day: starts_at.is_some_and(crate::dates::is_all_day),
+        starts_at,
+        ends_at,
+        date_source: starts_at.map(|_| DateSource::Confirmed),
+    }
+}
+
 /// How an opportunity's dates should reach Google Calendar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncPolicy {
@@ -437,6 +497,41 @@ mod tests {
             home_city: Some("Cusco".into()),
             ..Profile::default()
         }
+    }
+
+    #[test]
+    fn drafts_use_only_published_dates() {
+        let now = Utc::now();
+        let mut event = opp(Category::Conference);
+        event.summary = Some("Talks about Rust".into());
+        event.location = Some("Lima".into());
+        event.dates.starts_at = Some(now);
+        event.dates.ends_at = Some(now + Duration::hours(8));
+        let d = draft_for(&event);
+        assert_eq!(d.kind, EntryKind::Event);
+        assert_eq!(
+            (d.starts_at, d.ends_at),
+            (Some(now), Some(now + Duration::hours(8)))
+        );
+        assert_eq!(d.date_source, Some(DateSource::Confirmed));
+        let description = d.description.unwrap();
+        assert!(description.starts_with("Talks about Rust"));
+        assert!(
+            description.ends_with("https://x.example/"),
+            "original link kept"
+        );
+        assert_eq!(d.location.as_deref(), Some("Lima"));
+
+        let mut scholarship = opp(Category::Scholarship);
+        let day = crate::dates::all_day(now.date_naive());
+        scholarship.dates.deadline = Some(day);
+        let d = draft_for(&scholarship);
+        assert_eq!(d.kind, EntryKind::Deadline);
+        assert!(d.all_day, "a date without a time stays all-day");
+
+        let undated = draft_for(&opp(Category::Hackathon));
+        assert_eq!(undated.starts_at, None, "no invented date");
+        assert_eq!(undated.date_source, None);
     }
 
     #[test]
