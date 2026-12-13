@@ -12,6 +12,7 @@ pub mod discovery;
 pub mod edit;
 pub mod error;
 pub mod geo;
+pub mod github;
 pub mod interaction;
 pub mod link;
 pub mod modality;
