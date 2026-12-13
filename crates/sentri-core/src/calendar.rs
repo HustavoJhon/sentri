@@ -10,7 +10,7 @@ use crate::profile::contains_term;
 use crate::{Modality, Opportunity, Profile};
 
 /// What a calendar entry represents. Each one is kept separate on purpose.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     /// The event itself (conference, meetup, hackathon…).
@@ -21,6 +21,7 @@ pub enum EntryKind {
     CourseEnd,
     Reminder,
     /// Created by hand, not linked to an opportunity.
+    #[default]
     Personal,
 }
 
@@ -82,9 +83,42 @@ pub struct CalendarEntry {
     pub starts_at: DateTime<Utc>,
     pub ends_at: Option<DateTime<Utc>>,
     pub all_day: bool,
+    /// Description (plain text; Google may send HTML).
     pub notes: Option<String>,
-    /// Set once synchronized with Google Calendar.
-    pub google_event_id: Option<String>,
+    pub location: Option<String>,
+    /// IANA zone the times were written in; `None` means the system zone.
+    pub time_zone: Option<String>,
+    pub origin: Origin,
+    /// Set once linked to a Google Calendar event.
+    pub google: Option<GoogleLink>,
+    pub sync_state: SyncState,
+    /// For opportunity dates: confirmed by the source or typed by you.
+    pub date_source: Option<DateSource>,
+}
+
+impl CalendarEntry {
+    /// The editable fields.
+    pub fn fields(&self) -> EventFields {
+        EventFields {
+            title: self.title.clone(),
+            description: self.notes.clone(),
+            location: self.location.clone(),
+            starts_at: self.starts_at,
+            ends_at: self.ends_at,
+            all_day: self.all_day,
+            time_zone: self.time_zone.clone(),
+        }
+    }
+
+    /// Linked to an event that exists in Google.
+    pub fn in_google(&self) -> bool {
+        self.google.is_some() && self.sync_state != SyncState::Local
+    }
+
+    /// An invitation organized by someone else: SENTRI never edits it.
+    pub fn read_only(&self) -> bool {
+        self.google.as_ref().is_some_and(|g| !g.editable)
+    }
 }
 
 /// Where an entry comes from.

@@ -1,10 +1,9 @@
-//! SENTRI's own calendar entries.
-//!
-//! Every row here belongs to SENTRI; the user's personal Google events are
-//! never stored or modified. `google_event_id` keeps the sync identifier.
+//! Calendar entries: local ones, events imported from Google Calendar and
+//! local entries published there. Nothing here talks to Google; the sync
+//! state columns record what the app layer did.
 
 use chrono::{DateTime, Utc};
-use sentri_core::calendar::schedulable_dates;
+use sentri_core::calendar::{DateSource, GoogleLink, Origin, SyncState, schedulable_dates};
 use sentri_core::{Action, CalendarEntry, EntryKind, FeedItem, OpportunityId};
 use sqlx::Row;
 use sqlx::sqlite::SqliteRow;
@@ -14,17 +13,49 @@ use crate::time::{from_db, opt_from_db, to_db};
 use crate::{StorageError, Store};
 
 /// Fields to create or update an entry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct NewEntry {
     pub kind: EntryKind,
     pub title: String,
     pub starts_at: DateTime<Utc>,
     pub ends_at: Option<DateTime<Utc>>,
     pub all_day: bool,
+    /// Description.
     pub notes: Option<String>,
+    pub location: Option<String>,
+    /// IANA zone the times were written in.
+    pub time_zone: Option<String>,
 }
 
-fn entry(row: &SqliteRow) -> Result<CalendarEntry, StorageError> {
+fn parsed<T>(
+    value: Option<String>,
+    column: &'static str,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Result<Option<T>, StorageError> {
+    value
+        .map(|v| parse(&v).ok_or(StorageError::Corrupt { column, value: v }))
+        .transpose()
+}
+
+fn google_link(row: &SqliteRow) -> Result<Option<GoogleLink>, StorageError> {
+    let event: Option<String> = row.try_get("google_event_id")?;
+    let calendar: Option<String> = row.try_get("google_calendar_id")?;
+    let (Some(event_id), Some(calendar_id)) = (event, calendar) else {
+        return Ok(None);
+    };
+    Ok(Some(GoogleLink {
+        calendar_id,
+        event_id,
+        etag: row.try_get("google_etag")?,
+        updated: opt_from_db(row.try_get("google_updated")?, "google_updated")?,
+        html_link: row.try_get("html_link")?,
+        status: row.try_get("google_status")?,
+        recurring_event_id: row.try_get("recurring_event_id")?,
+        editable: row.try_get("google_editable")?,
+    }))
+}
+
+pub(crate) fn entry(row: &SqliteRow) -> Result<CalendarEntry, StorageError> {
     let kind: String = row.try_get("kind")?;
     Ok(CalendarEntry {
         id: row.try_get("id")?,
@@ -38,11 +69,29 @@ fn entry(row: &SqliteRow) -> Result<CalendarEntry, StorageError> {
         ends_at: opt_from_db(row.try_get("ends_at")?, "ends_at")?,
         all_day: row.try_get("all_day")?,
         notes: row.try_get("notes")?,
-        google_event_id: row.try_get("google_event_id")?,
+        location: row.try_get("location")?,
+        time_zone: row.try_get("time_zone")?,
+        origin: parsed(row.try_get("origin")?, "origin", Origin::parse)?.unwrap_or_default(),
+        google: google_link(row)?,
+        sync_state: parsed(row.try_get("sync_state")?, "sync_state", SyncState::parse)?
+            .unwrap_or_default(),
+        date_source: parsed(
+            row.try_get("date_source")?,
+            "date_source",
+            DateSource::parse,
+        )?,
     })
 }
 
-fn validate(new: &NewEntry) -> Result<String, StorageError> {
+/// A new or edited entry, cleaned and checked.
+pub(crate) struct Clean {
+    pub title: String,
+    pub notes: Option<String>,
+    pub location: Option<String>,
+    pub time_zone: Option<String>,
+}
+
+pub(crate) fn validate(new: &NewEntry) -> Result<Clean, StorageError> {
     let title = sentri_core::text::clean(&new.title, 300);
     if title.is_empty() {
         return Err(StorageError::Invalid("calendar entry needs a title".into()));
@@ -52,7 +101,21 @@ fn validate(new: &NewEntry) -> Result<String, StorageError> {
             "an entry cannot end before it starts".into(),
         ));
     }
-    Ok(title)
+    let time_zone = match new.time_zone.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(name) => Some(
+            sentri_core::zone::parse(name)
+                .map_err(|e| StorageError::Invalid(e.to_string()))?
+                .name()
+                .to_owned(),
+        ),
+    };
+    Ok(Clean {
+        title,
+        notes: sentri_core::text::clean_block_opt(new.notes.as_deref(), 8000),
+        location: sentri_core::text::clean_opt(new.location.as_deref(), 500),
+        time_zone,
+    })
 }
 
 impl Store {
@@ -117,18 +180,21 @@ impl Store {
         new: &NewEntry,
         at: DateTime<Utc>,
     ) -> Result<CalendarEntry, StorageError> {
-        let title = validate(new)?;
+        let clean = validate(new)?;
         let row = sqlx::query(
             "INSERT INTO calendar_entries
-                (kind, title, starts_at, ends_at, all_day, notes, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+                (kind, title, starts_at, ends_at, all_day, notes, location, time_zone,
+                 created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
         )
         .bind(new.kind.as_str())
-        .bind(title)
+        .bind(clean.title)
         .bind(to_db(new.starts_at))
         .bind(new.ends_at.map(to_db))
         .bind(new.all_day)
-        .bind(&new.notes)
+        .bind(clean.notes)
+        .bind(clean.location)
+        .bind(clean.time_zone)
         .bind(to_db(at))
         .bind(to_db(at))
         .fetch_one(&self.pool)
@@ -142,18 +208,39 @@ impl Store {
         new: &NewEntry,
         at: DateTime<Utc>,
     ) -> Result<CalendarEntry, StorageError> {
-        let title = validate(new)?;
+        let clean = validate(new)?;
+        let read_only: Option<bool> = sqlx::query_scalar(
+            "SELECT google_calendar_id IS NOT NULL AND google_editable = 0
+             FROM calendar_entries WHERE id = ? AND hidden = 0",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        match read_only {
+            None => return Err(StorageError::NotFound(id)),
+            Some(true) => {
+                return Err(StorageError::Invalid(
+                    "this event is organized by someone else; change it in Google Calendar".into(),
+                ));
+            }
+            Some(false) => {}
+        }
+        // An entry synced with Google becomes "modified": the change stays
+        // here until you publish it.
         let row = sqlx::query(
             "UPDATE calendar_entries SET kind = ?, title = ?, starts_at = ?, ends_at = ?,
-                all_day = ?, notes = ?, updated_at = ?
+                all_day = ?, notes = ?, location = ?, time_zone = ?, updated_at = ?,
+                sync_state = CASE sync_state WHEN 'synced' THEN 'modified' ELSE sync_state END
              WHERE id = ? RETURNING *",
         )
         .bind(new.kind.as_str())
-        .bind(title)
+        .bind(clean.title)
         .bind(to_db(new.starts_at))
         .bind(new.ends_at.map(to_db))
         .bind(new.all_day)
-        .bind(&new.notes)
+        .bind(clean.notes)
+        .bind(clean.location)
+        .bind(clean.time_zone)
         .bind(to_db(at))
         .bind(id)
         .fetch_optional(&self.pool)
@@ -181,7 +268,8 @@ impl Store {
         to: DateTime<Utc>,
     ) -> Result<Vec<CalendarEntry>, StorageError> {
         let rows = sqlx::query(
-            "SELECT * FROM calendar_entries WHERE starts_at >= ? AND starts_at < ?
+            "SELECT * FROM calendar_entries
+             WHERE hidden = 0 AND starts_at >= ? AND starts_at < ?
              ORDER BY starts_at, id",
         )
         .bind(to_db(from))

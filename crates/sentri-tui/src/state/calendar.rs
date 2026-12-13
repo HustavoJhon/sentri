@@ -191,7 +191,7 @@ pub fn parse_entry(text: &str, date: NaiveDate) -> Result<NewEntry, String> {
         starts_at,
         ends_at,
         all_day: start.is_none(),
-        notes: None,
+        ..NewEntry::default()
     })
 }
 

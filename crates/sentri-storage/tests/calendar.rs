@@ -50,7 +50,9 @@ async fn personal_entries_crud_and_range_queries() {
         starts_at: now(),
         ends_at: Some(now() + Duration::hours(2)),
         all_day: false,
-        notes: None,
+        notes: Some("Chapter 8".into()),
+        location: Some("  Home  ".into()),
+        time_zone: Some("America/Lima".into()),
     };
     let entry = store.create_entry(&new, now()).await.unwrap();
     let edited = store
@@ -65,6 +67,15 @@ async fn personal_entries_crud_and_range_queries() {
         .await
         .unwrap();
     assert_eq!(edited.title, "Study Rust ch. 8");
+    assert_eq!(edited.location.as_deref(), Some("Home"), "cleaned");
+    assert_eq!(edited.time_zone.as_deref(), Some("America/Lima"));
+    assert_eq!(edited.sync_state, sentri_core::calendar::SyncState::Local);
+    assert!(edited.google.is_none());
+    let bad_zone = NewEntry {
+        time_zone: Some("Nowhere/Here".into()),
+        ..new.clone()
+    };
+    assert!(store.create_entry(&bad_zone, now()).await.is_err());
     let bad = NewEntry {
         ends_at: Some(now() - Duration::hours(1)),
         ..new.clone()
