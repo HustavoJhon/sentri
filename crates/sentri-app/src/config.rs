@@ -253,12 +253,58 @@ impl CalendarConfig {
     }
 }
 
-/// GitHub identity (public profile only; no token needed).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// GitHub identity and "My Projects" (public data; a token is optional).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GitHubConfig {
-    /// Your GitHub username, used for the avatar and profile link.
+    /// Your GitHub username, used for the avatar, the profile link and the
+    /// repositories listed in GitHub › My Projects.
     pub username: Option<String>,
+    /// Name of the environment variable holding a read-only token, never
+    /// the token itself. Raises the quota from 60 to 5000 requests per
+    /// hour; required for `include_private`.
+    pub token_env: Option<String>,
+    /// Also list private repositories (needs `token_env`; a fine-grained
+    /// token with read-only "Metadata" and "Contents" is enough).
+    pub include_private: bool,
+    /// Sync My Projects when the section opens and the data is older than
+    /// six hours. `r` in the section always syncs.
+    pub auto_sync: bool,
+}
+
+impl Default for GitHubConfig {
+    fn default() -> Self {
+        Self {
+            username: None,
+            token_env: None,
+            include_private: false,
+            auto_sync: true,
+        }
+    }
+}
+
+impl GitHubConfig {
+    /// The token, read from the environment when needed (never stored).
+    pub fn token(&self) -> Option<String> {
+        let var = self.token_env.as_deref()?;
+        std::env::var(var).ok().filter(|t| !t.trim().is_empty())
+    }
+}
+
+/// GitHub token prefixes (classic, fine-grained, OAuth, app tokens): such
+/// a value is a secret pasted in the wrong place, never a variable name.
+pub fn looks_like_token(value: &str) -> bool {
+    ["ghp_", "github_pat_", "gho_", "ghu_", "ghs_", "ghr_"]
+        .iter()
+        .any(|p| value.starts_with(p))
+}
+
+/// Environment variable names: letters, digits and `_`, not starting with a
+/// digit.
+pub fn valid_env_name(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// First-run setup and the startup animation.
@@ -519,6 +565,35 @@ impl Config {
         Ok(())
     }
 
+    fn validate_github(&self) -> Result<(), ConfigError> {
+        if let Some(user) = self.github.username.as_deref().filter(|u| !u.is_empty())
+            && !crate::profile::valid_username(user)
+        {
+            return Err(ConfigError::Invalid(format!(
+                "github.username {user:?} is not a valid GitHub username"
+            )));
+        }
+        if self
+            .github
+            .token_env
+            .as_deref()
+            .is_some_and(|var| !valid_env_name(var) || looks_like_token(var))
+        {
+            // The value is not echoed: it may be a pasted token.
+            return Err(ConfigError::Invalid(
+                "github.token_env must be the name of an environment variable holding the token, \
+                 not the token itself"
+                    .into(),
+            ));
+        }
+        if self.github.include_private && self.github.token_env.is_none() {
+            return Err(ConfigError::Invalid(
+                "github.include_private needs github.token_env (a read-only token)".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         let mut names = HashSet::new();
         for source in &self.sources {
@@ -563,13 +638,7 @@ impl Config {
                 "ui.feed_width must be between 30 and 80".into(),
             ));
         }
-        if let Some(user) = self.github.username.as_deref().filter(|u| !u.is_empty())
-            && !crate::profile::valid_username(user)
-        {
-            return Err(ConfigError::Invalid(format!(
-                "github.username {user:?} is not a valid GitHub username"
-            )));
-        }
+        self.validate_github()?;
         self.validate_profile()?;
         if let Err(errors) = crate::keys::effective(&self.keys) {
             return Err(ConfigError::Invalid(format!("keys: {}", errors.join("; "))));
@@ -765,6 +834,33 @@ mod tests {
         let text =
             "[[sources]]\nname = \"l\"\nkind = \"luma\"\nurl = \"webcal://api.lu.ma/ics/get?id=1\"";
         assert!(Config::parse(text, Path::new("x")).is_ok());
+    }
+
+    #[test]
+    fn github_token_is_named_never_written() {
+        let parse = |t: &str| Config::parse(t, Path::new("x"));
+        let ok = parse("[github]\nusername = \"me\"\ntoken_env = \"SENTRI_GITHUB_TOKEN\"\ninclude_private = true").unwrap();
+        assert!(ok.github.include_private);
+        assert!(ok.github.auto_sync, "on by default");
+        assert!(
+            parse("[github]\ntoken_env = \"ghp_abc-123\"").is_err(),
+            "looks like a token"
+        );
+        assert!(
+            parse("[github]\ninclude_private = true").is_err(),
+            "private needs a token"
+        );
+        assert!(
+            parse("[github]\nusername = \"me\"")
+                .unwrap()
+                .github
+                .token()
+                .is_none()
+        );
+        assert!(valid_env_name("GH_TOKEN"));
+        assert!(!valid_env_name("1X"));
+        let pasted = parse("[github]\ntoken_env = \"ghp_abcdef123\"").unwrap_err();
+        assert!(!pasted.to_string().contains("abcdef"), "never echoed");
     }
 
     #[test]
