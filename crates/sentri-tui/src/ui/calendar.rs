@@ -1,14 +1,18 @@
 //! Calendar views inspired by Google Calendar: month grid, week columns,
 //! day agenda and an upcoming list. Scheduled entries are solid; dated
-//! opportunities not yet added appear dimmed as suggestions.
+//! opportunities not yet added appear dimmed as suggestions. A marker
+//! tells where each entry lives: `▪` SENTRI only, `↑` published to Google,
+//! `G` imported from Google, `·` suggestion; `!` asks for attention.
 
-use chrono::{Datelike, Duration, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, Utc};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Paragraph};
+use sentri_app::Connection;
 use sentri_core::EntryKind;
+use sentri_core::calendar::SyncState;
 
 use super::widgets::panel;
 use crate::state::calendar::{
@@ -46,7 +50,15 @@ fn item_span<'a>(theme: &Theme, item: &'a CalItem, width: usize, selected: bool)
     if selected {
         style = style.add_modifier(Modifier::REVERSED);
     }
-    let marker = if item.is_scheduled() { "▪" } else { "·" };
+    let marker = format!(
+        "{}{}",
+        item.source().marker(),
+        if matches!(item.sync_state(), SyncState::Local | SyncState::Synced) {
+            ""
+        } else {
+            "!"
+        }
+    );
     let time = item
         .time
         .as_deref()
@@ -73,10 +85,7 @@ pub fn render(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
         CalView::Agenda => format!("Agenda from {}", c.cursor.format("%d %b %Y")),
     };
     let heading = format!("▦ {title} · {} view", c.view.label());
-    let block = panel(theme, &heading, true).title_bottom(Line::from(Span::styled(
-        " Google Calendar: not connected ",
-        theme.muted(),
-    )));
+    let block = panel(theme, &heading, true).title_bottom(google_line(c, theme));
     let inner = block.inner(main);
     frame.render_widget(block, main);
     let [body, help] = Layout::vertical([Constraint::Min(0), Constraint::Length(1)]).areas(inner);
@@ -100,6 +109,62 @@ pub fn render(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
         day(frame, inner, c, theme, c.cursor);
     }
     draw_input(frame, area, c, theme);
+}
+
+fn ago(t: chrono::DateTime<Utc>) -> String {
+    let minutes = (Utc::now() - t).num_minutes();
+    match minutes {
+        ..1 => "just now".into(),
+        1..60 => format!("{minutes} min ago"),
+        60..1440 => format!("{} h ago", minutes / 60),
+        _ => t.with_timezone(&Local).format("%d %b %H:%M").to_string(),
+    }
+}
+
+/// Connection and sync state, from local data only.
+fn google_line<'a>(c: &CalendarState, theme: &Theme) -> Line<'a> {
+    let Some(g) = &c.google else {
+        return Line::default();
+    };
+    let now = Utc::now();
+    let (text, style) = match &g.connection {
+        _ if c.syncing => ("Google Calendar: syncing…".to_owned(), theme.accent()),
+        Connection::NotConnected => (
+            "Google Calendar: not connected · sentri calendar auth connect".to_owned(),
+            theme.muted(),
+        ),
+        Connection::Unknown(why) => (format!("Google Calendar: {why}"), theme.warn()),
+        Connection::Connected => {
+            let mut parts = vec![format!(
+                "Google Calendar: synced {}",
+                g.sync.last_success_at.map_or_else(|| "never".into(), ago)
+            )];
+            let failing = g.sync.failures > 0;
+            if failing && let Some(error) = &g.sync.last_error {
+                let short: String = error.chars().take(50).collect();
+                parts.push(format!("offline view · {short}"));
+            }
+            match (g.sync.retry_at.filter(|r| *r > now), g.next_auto) {
+                (Some(retry), _) => parts.push(format!(
+                    "retry {}",
+                    retry.with_timezone(&Local).format("%H:%M")
+                )),
+                (None, Some(next)) if next > now => parts.push(format!(
+                    "next {}",
+                    next.with_timezone(&Local).format("%H:%M")
+                )),
+                _ => {}
+            }
+            if g.pending > 0 {
+                parts.push(format!("{} pending", g.pending));
+            }
+            (
+                parts.join(" · "),
+                if failing { theme.warn() } else { theme.muted() },
+            )
+        }
+    };
+    Line::from(Span::styled(format!(" {text} "), style))
 }
 
 fn month(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
@@ -244,11 +309,17 @@ fn day(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme, date: Na
                 },
             ),
         ]));
-        if !item.is_scheduled() {
-            lines.push(Line::from(Span::styled(
-                "  suggestion · a adds it to your calendar",
-                theme.muted(),
-            )));
+        let note = match (item.source(), item.sync_state()) {
+            (crate::state::calendar::Source::Suggestion, _) => {
+                Some("suggestion · a adds it to your calendar".to_owned())
+            }
+            (_, SyncState::Modified) => Some("changed here · p publishes it".to_owned()),
+            (_, SyncState::Conflict) => Some("conflict · Enter to resolve".to_owned()),
+            (_, SyncState::RemoteDeleted) => Some("deleted in Google · kept here".to_owned()),
+            (source, _) => Some(source.label().to_owned()),
+        };
+        if let Some(note) = note {
+            lines.push(Line::from(Span::styled(format!("  {note}"), theme.muted())));
         }
     }
     frame.render_widget(Paragraph::new(lines), area);

@@ -470,6 +470,8 @@ pub enum Effect {
     LoadDay(chrono::NaiveDate),
     LoadProfile,
     CalendarDoctor,
+    /// Google Calendar connection and sync state (SQLite and keyring only).
+    LoadGoogleStatus,
     SaveSettings(Vec<(String, String)>),
     SaveSource {
         original: Option<String>,
@@ -626,6 +628,7 @@ pub enum Msg {
     Calendar(Box<sentri_app::CalendarData>),
     /// Calendar changed; the text describes what happened.
     CalendarChanged(String),
+    GoogleStatus(Box<sentri_app::GoogleStatus>),
     Activity(std::collections::BTreeMap<chrono::NaiveDate, sentri_app::DayActivity>),
     DayEntries(chrono::NaiveDate, Vec<sentri_app::DayEntry>),
     Profile(ProfileState),
@@ -859,6 +862,7 @@ impl State {
         }
         let mut effects = vec![Effect::LoadFeed];
         if self.current() == Section::Calendar {
+            effects.push(Effect::LoadGoogleStatus);
             effects.extend(
                 self.calendar
                     .reload()
@@ -2183,17 +2187,20 @@ impl State {
             }
             Msg::Detail(detail) => self.detail = Some(*detail),
             Msg::Calendar(data) => self.calendar.set_data(*data),
+            Msg::GoogleStatus(status) => self.calendar.google = Some(status),
             Msg::Activity(days) => self.history.set_activity(days),
             Msg::Profile(profile) => self.profile = profile,
             Msg::DayEntries(date, entries) => self.history.entries = Some((date, entries)),
             Msg::CalendarChanged(text) => {
                 self.info(text, Level::Success);
                 self.detail_requested = None;
-                return self
+                let mut effects: Vec<Effect> = self
                     .calendar
                     .reload()
                     .map(|e| self.cal_effect(e))
                     .unwrap_or_default();
+                effects.push(Effect::LoadGoogleStatus);
+                return effects;
             }
             Msg::EditorReady(id, edit) => {
                 self.mode = Mode::Editor(Box::new(EditorState::new(id, *edit)));

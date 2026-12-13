@@ -998,13 +998,30 @@ mod tests {
             kind: sentri_core::EntryKind::Personal,
             category: None,
             entry_id: Some(1),
+            entry: None,
             opportunity_id: None,
         }];
+        let status = |connection| {
+            Some(Box::new(sentri_app::GoogleStatus {
+                client: Err("missing".into()),
+                keyring: sentri_app::secrets::StoreStatus::Available,
+                connection,
+                calendar_id: "primary".into(),
+                sync: sentri_app::CalendarSync::default(),
+                pending: 2,
+                next_auto: None,
+            }))
+        };
+        state.calendar.google = status(sentri_app::Connection::NotConnected);
         let screen = render(160, 44, &mut state);
         assert!(screen.contains("Month view"));
         assert!(screen.contains("Mon"));
         assert!(screen.contains("Rust meetup"));
         assert!(screen.contains("Google Calendar: not connected"));
+        state.calendar.google = status(sentri_app::Connection::Connected);
+        let screen = render(160, 44, &mut state);
+        assert!(screen.contains("synced never"), "offline-safe footer");
+        assert!(screen.contains("2 pending"));
         state.calendar.sunday_first = true;
         let sunday = render(160, 44, &mut state);
         let header = sunday

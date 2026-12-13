@@ -433,7 +433,8 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         | Effect::LoadCalendar(..)
         | Effect::CreateEntry(_)
         | Effect::UpdateEntry(..)
-        | Effect::DeleteEntry(_)) => execute_calendar(app, calendar, tx),
+        | Effect::DeleteEntry(_)
+        | Effect::LoadGoogleStatus) => execute_calendar(app, calendar, tx),
         detail @ (Effect::LoadDetail(_)
         | Effect::LoadImage(_)
         | Effect::OpenEditor(_)
@@ -750,10 +751,15 @@ fn execute_history(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
     }
 }
 
-/// Calendar effects. Nothing here talks to Google Calendar.
+/// Calendar effects, in the background. Only the ones you confirmed talk to
+/// Google Calendar.
 fn execute_calendar(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
     tokio::spawn(async move {
         let msg = match effect {
+            Effect::LoadGoogleStatus => match app.google_status().await {
+                Ok(status) => Msg::GoogleStatus(Box::new(status)),
+                Err(e) => Msg::Failed(format!("Google Calendar state: {e}")),
+            },
             Effect::LoadCalendar(from, to) => match app.calendar(from, to).await {
                 Ok(data) => Msg::Calendar(Box::new(data)),
                 Err(e) => Msg::Failed(format!("Could not load the calendar: {e}")),

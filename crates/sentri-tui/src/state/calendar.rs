@@ -4,8 +4,9 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use sentri_app::{CalendarData, NewEntry};
-use sentri_core::{Category, EntryKind, FeedItem, OpportunityId};
+use sentri_app::{CalendarData, GoogleStatus, NewEntry};
+use sentri_core::calendar::{Origin, SyncState};
+use sentri_core::{CalendarEntry, Category, EntryKind, FeedItem, OpportunityId};
 
 use crate::input::LineInput;
 
@@ -60,11 +61,63 @@ pub struct CalItem {
     /// SENTRI entry id when it is in the calendar; `None` for suggestions.
     pub entry_id: Option<i64>,
     pub opportunity_id: Option<OpportunityId>,
+    /// The entry itself (origin, Google link, sync state); `None` for
+    /// suggestions.
+    pub entry: Option<Box<CalendarEntry>>,
+}
+
+/// Where an item comes from, as shown on the calendar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Source {
+    /// Only in SENTRI.
+    Local,
+    /// Created in SENTRI and published to Google.
+    Published,
+    /// Imported from Google Calendar.
+    Google,
+    /// A dated opportunity not added yet.
+    Suggestion,
+}
+
+impl Source {
+    pub const fn marker(self) -> &'static str {
+        match self {
+            Self::Local => "▪",
+            Self::Published => "↑",
+            Self::Google => "G",
+            Self::Suggestion => "·",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Local => "SENTRI only",
+            Self::Published => "SENTRI, published to Google",
+            Self::Google => "Google Calendar",
+            Self::Suggestion => "suggestion (not added)",
+        }
+    }
 }
 
 impl CalItem {
     pub const fn is_scheduled(&self) -> bool {
         self.entry_id.is_some()
+    }
+
+    pub fn source(&self) -> Source {
+        match &self.entry {
+            None => Source::Suggestion,
+            Some(e) if e.origin == Origin::Google => Source::Google,
+            Some(e) if e.in_google() => Source::Published,
+            Some(_) => Source::Local,
+        }
+    }
+
+    /// Needs attention: changed here, in conflict, or deleted in Google.
+    pub fn sync_state(&self) -> SyncState {
+        self.entry
+            .as_ref()
+            .map_or(SyncState::Local, |e| e.sync_state)
     }
 }
 
@@ -103,6 +156,10 @@ pub struct CalendarState {
     pub loaded: Option<(NaiveDate, NaiveDate)>,
     /// Weeks start on Sunday instead of Monday.
     pub sunday_first: bool,
+    /// Google Calendar state (local data only); `None` until loaded.
+    pub google: Option<Box<GoogleStatus>>,
+    /// A sync started from here is running.
+    pub syncing: bool,
 }
 
 impl Default for CalendarState {
@@ -119,6 +176,8 @@ impl Default for CalendarState {
             confirm_delete: None,
             loaded: None,
             sunday_first: false,
+            google: None,
+            syncing: false,
         }
     }
 }
@@ -201,8 +260,8 @@ fn to_item(
     title: String,
     kind: EntryKind,
     category: Option<Category>,
-    entry_id: Option<i64>,
     opportunity_id: Option<OpportunityId>,
+    entry: Option<CalendarEntry>,
 ) -> CalItem {
     let local = at.with_timezone(&Local);
     let whole_day = all_day || sentri_core::dates::is_all_day(at);
@@ -213,8 +272,9 @@ fn to_item(
         title,
         kind,
         category,
-        entry_id,
+        entry_id: entry.as_ref().map(|e| e.id),
         opportunity_id,
+        entry: entry.map(Box::new),
     }
 }
 
@@ -263,11 +323,11 @@ impl CalendarState {
             items.push(to_item(
                 e.starts_at,
                 e.all_day,
-                e.title,
+                e.title.clone(),
                 e.kind,
                 category,
-                Some(e.id),
                 e.opportunity_id.map(OpportunityId),
+                Some(e),
             ));
         }
         for item in data.suggestions {
@@ -278,8 +338,8 @@ impl CalendarState {
                     item.opportunity.title.clone(),
                     kind,
                     Some(item.opportunity.category),
-                    None,
                     Some(item.id),
+                    None,
                 ));
             }
             opportunities.insert(item.id.0, item);
@@ -515,6 +575,7 @@ mod tests {
             category: None,
             entry_id: Some(4),
             opportunity_id: None,
+            entry: None,
         }];
         c.loaded = Some((today - Duration::days(40), today + Duration::days(40)));
         assert_eq!(c.on_key(key(KeyCode::Char('x'))), Some(vec![]));
