@@ -23,6 +23,7 @@ pub mod calendar;
 pub mod collect;
 pub mod editor;
 pub mod filters;
+pub mod github;
 pub mod history;
 pub mod onboarding;
 pub mod presentation;
@@ -44,12 +45,14 @@ pub enum Section {
     Dashboard,
     Feed(FeedView),
     Calendar,
+    /// GitHub: My Projects (and, later, Open Source and Contributions).
+    GitHub,
     Sources,
     Settings,
 }
 
 impl Section {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 21] = [
         Self::Dashboard,
         Self::Feed(FeedView::Discover),
         Self::Feed(FeedView::News),
@@ -67,6 +70,7 @@ impl Section {
         Self::Feed(FeedView::Liked),
         Self::Feed(FeedView::Applied),
         Self::Calendar,
+        Self::GitHub,
         Self::Feed(FeedView::History),
         Self::Sources,
         Self::Settings,
@@ -88,6 +92,7 @@ impl Section {
             Self::Dashboard => "Dashboard",
             Self::Feed(view) => view.label(),
             Self::Calendar => "Calendar",
+            Self::GitHub => "GitHub",
             Self::Sources => "Sources",
             Self::Settings => "Settings",
         }
@@ -113,6 +118,7 @@ impl Section {
             Self::Feed(FeedView::Liked) => "♥",
             Self::Feed(FeedView::Applied) => "✓",
             Self::Calendar => "▦",
+            Self::GitHub => "◈",
             Self::Feed(_) => "•",
             Self::Sources => "⇅",
             Self::Settings => "⚙",
@@ -480,6 +486,12 @@ pub enum Effect {
     },
     /// Look up a GitHub username typed during onboarding.
     CheckGitHub(String),
+    /// Read My Projects from the database (no network).
+    LoadGitHub,
+    /// Sync My Projects if it is enabled and the data is old.
+    AutoSyncGitHub,
+    /// Sync My Projects now (asked with `r`).
+    SyncGitHub,
     /// Mark onboarding as not done and open the wizard.
     RestartOnboarding,
     SaveEdit {
@@ -617,6 +629,12 @@ pub enum Msg {
     /// Onboarding was reset from Settings; the wizard opens.
     OnboardingRestarted(Box<sentri_app::settings::Saved>, Option<String>),
     GitHubChecked(String, sentri_app::Lookup),
+    /// My Projects as stored.
+    GitHub(Box<sentri_app::ProjectsView>),
+    /// A My Projects sync started in the background.
+    GitHubSyncing,
+    /// A My Projects sync ended: a summary or the error.
+    GitHubSynced(Result<String, String>),
     /// Public GitHub languages changed: rankings should be refreshed.
     PersonalizationChanged,
     /// An onboarding step could not be written; the wizard shows why.
@@ -687,6 +705,7 @@ pub struct State {
     pub profile: ProfileState,
     pub settings: SettingsState,
     pub sources: SourcesState,
+    pub github: github::GitHubState,
     pub keymap: KeyMap,
     /// Running collection, shown in the header and in empty views.
     pub collecting: Option<collect::CollectProgress>,
@@ -731,6 +750,7 @@ impl Default for State {
             profile: ProfileState::default(),
             settings: SettingsState::default(),
             sources: SourcesState::default(),
+            github: github::GitHubState::default(),
             keymap: keymap(&std::collections::BTreeMap::new()),
             collecting: None,
             start: collect::StartCheck::Pending,
@@ -765,7 +785,9 @@ impl State {
                 query.only_upcoming = true;
                 FeedView::Discover
             }
-            Section::Dashboard | Section::Sources | Section::Settings => FeedView::Discover,
+            Section::Dashboard | Section::GitHub | Section::Sources | Section::Settings => {
+                FeedView::Discover
+            }
         };
         // A search, or a kind filter, from Discover looks everywhere
         // (opportunities and news).
@@ -810,6 +832,16 @@ impl State {
             self.auto_sort = Some(SortOrder::Relevance);
             self.query.sort = SortOrder::Deadline;
         }
+        if self.current() == Section::GitHub {
+            // Reads SQLite only; a sync runs in the background if due.
+            self.loading = false;
+            let mut effects = vec![Effect::LoadGitHub];
+            if !self.github.auto_checked {
+                self.github.auto_checked = true;
+                effects.push(Effect::AutoSyncGitHub);
+            }
+            return effects;
+        }
         let mut effects = vec![Effect::LoadFeed];
         if self.current() == Section::Calendar {
             effects.extend(
@@ -824,6 +856,88 @@ impl State {
             effects.extend(self.history.open().into_iter().map(history_effect));
         }
         effects
+    }
+
+    /// Translates GitHub section requests into runtime effects.
+    fn github_request(&mut self, request: github::Request) -> Vec<Effect> {
+        match request {
+            github::Request::Sync => self.sync_github(),
+            github::Request::OpenUrl(url) => vec![Effect::OpenUrl(url)],
+            github::Request::Message(text) => {
+                self.info(text, Level::Info);
+                Vec::new()
+            }
+            github::Request::Search(link) => {
+                // A search from GitHub runs in Discover, everywhere.
+                let mut effects = self.go_to(1);
+                self.query.text = Some(link.text).filter(|t| !t.is_empty());
+                self.query.kinds = link.kinds;
+                self.selected = 0;
+                effects.retain(|e| *e != Effect::LoadFeed);
+                effects.extend(self.refetch());
+                effects
+            }
+        }
+    }
+
+    fn sync_github(&mut self) -> Vec<Effect> {
+        if self.github.syncing {
+            self.info("GitHub sync already running…", Level::Info);
+            return Vec::new();
+        }
+        if self.overview.config.github.username.is_none() {
+            self.info(
+                "Set your GitHub username in Settings to see your projects",
+                Level::Info,
+            );
+            return Vec::new();
+        }
+        self.github.syncing = true;
+        self.info("Syncing GitHub…", Level::Info);
+        vec![Effect::SyncGitHub]
+    }
+
+    /// Progress of a collection.
+    fn on_collect_msg(&mut self, msg: Msg) -> Result<Vec<Effect>, Msg> {
+        match msg {
+            Msg::CollectStarted(total) => {
+                if let Some(p) = &mut self.collecting {
+                    p.total = total;
+                }
+            }
+            Msg::SourceCollected(report) => {
+                let brought_new = self.collecting.as_mut().is_some_and(|p| p.record(&report));
+                // Show new items as they arrive.
+                if brought_new {
+                    return Ok(self.reload());
+                }
+            }
+            Msg::Collected(text) => {
+                self.collecting = None;
+                self.info(text, Level::Success);
+                return Ok(self.reload());
+            }
+            other => return Err(other),
+        }
+        Ok(Vec::new())
+    }
+
+    /// Messages of the GitHub section.
+    fn on_github_msg(&mut self, msg: Msg) -> Result<Vec<Effect>, Msg> {
+        match msg {
+            Msg::GitHub(view) => self.github.loaded(*view),
+            Msg::GitHubSyncing => self.github.syncing = true,
+            Msg::GitHubSynced(result) => {
+                self.github.syncing = false;
+                match result {
+                    Ok(summary) => self.info(format!("GitHub synced · {summary}"), Level::Success),
+                    Err(error) => self.info(format!("GitHub sync failed: {error}"), Level::Error),
+                }
+                return Ok(vec![Effect::LoadGitHub]);
+            }
+            other => return Err(other),
+        }
+        Ok(Vec::new())
     }
 
     /// Translates calendar requests into runtime effects.
@@ -1417,6 +1531,16 @@ impl State {
 
     /// Keys owned by the current section (calendar, settings, history).
     fn on_section_key(&mut self, key: KeyEvent) -> Option<Vec<Effect>> {
+        if self.current() == Section::GitHub {
+            let action = key_spec(key).and_then(|k| self.keymap.get(&k).copied());
+            let requests = self.github.on_key(key, action)?;
+            return Some(
+                requests
+                    .into_iter()
+                    .flat_map(|r| self.github_request(r))
+                    .collect(),
+            );
+        }
         if self.current() == Section::Calendar
             && !self.detail_open
             && let Some(effects) = self.calendar.on_key(key)
@@ -1940,7 +2064,11 @@ impl State {
 
     pub fn on_msg(&mut self, msg: Msg) -> Vec<Effect> {
         self.observe_startup(&msg);
-        let msg = match self.on_setup_msg(msg) {
+        let msg = match self
+            .on_setup_msg(msg)
+            .or_else(|msg| self.on_github_msg(msg))
+            .or_else(|msg| self.on_collect_msg(msg))
+        {
             Ok(effects) => return effects,
             Err(msg) => msg,
         };
@@ -2012,27 +2140,16 @@ impl State {
             }
             Msg::Added(outcome) => return self.on_added(*outcome),
             Msg::Info(text) => self.info(text, Level::Info),
-            Msg::CollectStarted(total) => {
-                if let Some(p) = &mut self.collecting {
-                    p.total = total;
-                }
-            }
-            Msg::SourceCollected(report) => {
-                let brought_new = self.collecting.as_mut().is_some_and(|p| p.record(&report));
-                // Show new items as they arrive.
-                if brought_new {
-                    return self.reload();
-                }
-            }
-            Msg::Collected(text) => {
-                self.collecting = None;
-                self.info(text, Level::Success);
-                return self.reload();
-            }
-            // Handled by `on_setup_msg`.
-            Msg::OnboardingSaved(..)
+            // Handled by `on_setup_msg`, `on_github_msg` and `on_collect_msg`.
+            Msg::CollectStarted(_)
+            | Msg::SourceCollected(_)
+            | Msg::Collected(_)
+            | Msg::OnboardingSaved(..)
             | Msg::OnboardingRestarted(..)
             | Msg::GitHubChecked(..)
+            | Msg::GitHub(_)
+            | Msg::GitHubSyncing
+            | Msg::GitHubSynced(_)
             | Msg::PersonalizationChanged
             | Msg::OnboardingFailed(_) => {}
             Msg::Failed(text) => {
@@ -2563,5 +2680,57 @@ mod tests {
         let mut s = loaded(0);
         s.on_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(s.quit);
+    }
+
+    fn github_index() -> usize {
+        Section::ALL
+            .iter()
+            .position(|s| *s == Section::GitHub)
+            .unwrap()
+    }
+
+    #[test]
+    fn github_section_reads_locally_and_auto_syncs_once() {
+        let mut s = State::default();
+        let effects = s.go_to(github_index());
+        assert_eq!(effects, [Effect::LoadGitHub, Effect::AutoSyncGitHub]);
+        assert!(!s.loading, "no feed load for this section");
+        s.go_to(1);
+        assert_eq!(
+            s.go_to(github_index()),
+            [Effect::LoadGitHub],
+            "the automatic check runs once per session"
+        );
+    }
+
+    #[test]
+    fn github_sync_runs_one_at_a_time_and_reloads_after() {
+        let mut s = State::default();
+        s.go_to(github_index());
+        assert_eq!(s.on_key(key(KeyCode::Char('r'))), vec![], "no username");
+        s.overview.config.github.username = Some("me".into());
+        assert_eq!(s.on_key(key(KeyCode::Char('r'))), vec![Effect::SyncGitHub]);
+        assert_eq!(s.on_key(key(KeyCode::Char('r'))), vec![], "already running");
+        let after = s.on_msg(Msg::GitHubSynced(Err("rate limited (HTTP 403)".into())));
+        assert_eq!(after, vec![Effect::LoadGitHub]);
+        assert!(!s.github.syncing);
+        assert!(s.message.as_ref().unwrap().0.contains("rate limited"));
+    }
+
+    #[test]
+    fn github_keeps_global_keys_and_hands_searches_to_discover() {
+        let mut s = State::default();
+        s.go_to(github_index());
+        // Section switching still works.
+        assert!(s.on_key(key(KeyCode::Tab)).contains(&Effect::LoadFeed));
+        s.go_to(github_index());
+        let effects = s.github_request(github::Request::Search(sentri_core::github::SearchLink {
+            text: "tech:\"Rust\"".into(),
+            kinds: vec![sentri_core::Kind::Courses],
+        }));
+        assert_eq!(s.current(), Section::Feed(FeedView::Discover));
+        assert_eq!(s.query.text.as_deref(), Some("tech:\"Rust\""));
+        assert_eq!(s.query.kinds, [sentri_core::Kind::Courses]);
+        assert_eq!(effects, vec![Effect::LoadFeed], "loaded once");
     }
 }

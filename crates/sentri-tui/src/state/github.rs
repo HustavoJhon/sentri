@@ -1,0 +1,456 @@
+//! GitHub section: My Projects (repositories, stack, insights) and the
+//! Open Source and Contributions tabs reserved for phase 3.
+//!
+//! Everything shown comes from [`sentri_app::ProjectsView`], read from
+//! SQLite; the network is only used by a sync the runtime runs in the
+//! background (`r`, or automatically when the data is old).
+
+use ratatui::crossterm::event::{KeyCode, KeyEvent};
+use sentri_app::ProjectsView;
+use sentri_app::keys::KeyAction;
+use sentri_core::github::{Activity, Project, RepoFilter, RepoSort, SearchLink, filter};
+
+use crate::input::LineInput;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tab {
+    #[default]
+    Repos,
+    Stack,
+    Insights,
+    OpenSource,
+    Contributions,
+}
+
+impl Tab {
+    pub const ALL: [Self; 5] = [
+        Self::Repos,
+        Self::Stack,
+        Self::Insights,
+        Self::OpenSource,
+        Self::Contributions,
+    ];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Repos => "Repos",
+            Self::Stack => "Stack",
+            Self::Insights => "Insights",
+            Self::OpenSource => "Open Source",
+            Self::Contributions => "Contributions",
+        }
+    }
+
+    /// Tabs of My Projects (the others belong to phase 3).
+    pub const fn my_projects(self) -> bool {
+        matches!(self, Self::Repos | Self::Stack | Self::Insights)
+    }
+
+    fn step(self, delta: isize) -> Self {
+        let len = Self::ALL.len();
+        let i = Self::ALL.iter().position(|t| *t == self).unwrap_or(0);
+        Self::ALL[(i + len).saturating_add_signed(delta) % len]
+    }
+}
+
+/// What the section asks the runtime (or the rest of the state) to do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Request {
+    /// Sync with GitHub now (`r`).
+    Sync,
+    OpenUrl(String),
+    /// Run a search in Discover (from an insight or `Tab` in the search bar).
+    Search(SearchLink),
+    Message(String),
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GitHubState {
+    pub tab: Tab,
+    /// `None` until the first load.
+    pub view: Option<Box<ProjectsView>>,
+    pub syncing: bool,
+    /// The automatic sync was considered this session.
+    pub auto_checked: bool,
+    /// Selected repository (in the filtered list) and insight.
+    pub selected: usize,
+    pub insight: usize,
+    pub detail_scroll: u16,
+    pub sort: RepoSort,
+    /// Only repositories in this state (`f` cycles).
+    pub state: Option<Activity>,
+    /// Search text (the feed's syntax plus `is:`).
+    pub text: String,
+    /// The search bar while typing.
+    pub input: Option<LineInput>,
+}
+
+impl GitHubState {
+    /// Repositories after search, state filter and sort.
+    pub fn visible(&self) -> Vec<&Project> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        let parsed = RepoFilter::parse(&self.text);
+        let mut list: Vec<&Project> = view
+            .projects
+            .iter()
+            .filter(|p| parsed.matches(p, view.now))
+            .filter(|p| {
+                self.state
+                    .is_none_or(|s| Activity::of(&p.repo, view.now) == s)
+            })
+            .collect();
+        filter::sort(&mut list, self.sort);
+        list
+    }
+
+    pub fn selected_project(&self) -> Option<&Project> {
+        self.visible().get(self.selected).copied()
+    }
+
+    pub fn selected_insight(&self) -> Option<&sentri_core::github::Recommendation> {
+        self.view.as_ref()?.recommendations.get(self.insight)
+    }
+
+    /// New data: keeps the selected repository when it is still listed.
+    pub fn loaded(&mut self, view: ProjectsView) {
+        let keep = self.selected_project().map(|p| p.repo.id);
+        self.view = Some(Box::new(view));
+        self.selected = keep
+            .and_then(|id| self.visible().iter().position(|p| p.repo.id == id))
+            .unwrap_or(0);
+        let insights = self.view.as_ref().map_or(0, |v| v.recommendations.len());
+        self.insight = self.insight.min(insights.saturating_sub(1));
+    }
+
+    fn rows(&self) -> usize {
+        match self.tab {
+            Tab::Repos => self.visible().len(),
+            Tab::Insights => self.view.as_ref().map_or(0, |v| v.recommendations.len()),
+            _ => 0,
+        }
+    }
+
+    fn move_by(&mut self, delta: isize) {
+        let last = self.rows().saturating_sub(1);
+        let slot = if self.tab == Tab::Insights {
+            &mut self.insight
+        } else {
+            &mut self.selected
+        };
+        *slot = slot.saturating_add_signed(delta).min(last);
+        self.detail_scroll = 0;
+    }
+
+    /// Keys while the search bar is open: every key is the section's.
+    fn on_input(&mut self, mut input: LineInput, key: KeyEvent) -> Vec<Request> {
+        match key.code {
+            KeyCode::Esc => {
+                self.text.clear();
+                self.selected = 0;
+            }
+            KeyCode::Enter => {}
+            KeyCode::Tab => {
+                // Hand the text to the global search.
+                let text = input.value().trim().to_owned();
+                self.text.clear();
+                if !text.is_empty() {
+                    return vec![Request::Search(SearchLink {
+                        text,
+                        kinds: Vec::new(),
+                    })];
+                }
+            }
+            _ => {
+                input.handle(key);
+                self.text = input.value();
+                self.selected = 0;
+                self.input = Some(input);
+            }
+        }
+        Vec::new()
+    }
+
+    /// Keys of the section. `None` lets the global handler see the key
+    /// (section switching, palette, help, quit…).
+    pub fn on_key(&mut self, key: KeyEvent, action: Option<KeyAction>) -> Option<Vec<Request>> {
+        if let Some(input) = self.input.take() {
+            return Some(self.on_input(input, key));
+        }
+        let none = Some(Vec::new());
+        match key.code {
+            KeyCode::Char('t') => {
+                self.tab = self.tab.step(1);
+                return none;
+            }
+            KeyCode::Char('T') => {
+                self.tab = self.tab.step(-1);
+                return none;
+            }
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.move_by(1);
+                return none;
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.move_by(-1);
+                return none;
+            }
+            KeyCode::PageDown => {
+                self.move_by(10);
+                return none;
+            }
+            KeyCode::PageUp => {
+                self.move_by(-10);
+                return none;
+            }
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.move_by(isize::MIN / 2);
+                return none;
+            }
+            KeyCode::Char('G') | KeyCode::End => {
+                self.move_by(isize::MAX / 2);
+                return none;
+            }
+            KeyCode::Char('J') => {
+                self.detail_scroll = self.detail_scroll.saturating_add(3);
+                return none;
+            }
+            KeyCode::Char('K') => {
+                self.detail_scroll = self.detail_scroll.saturating_sub(3);
+                return none;
+            }
+            KeyCode::Esc if !self.text.is_empty() || self.state.is_some() => {
+                self.text.clear();
+                self.state = None;
+                self.selected = 0;
+                return none;
+            }
+            KeyCode::Enter if self.tab == Tab::Insights => return Some(self.follow_insight()),
+            _ => {}
+        }
+        match action? {
+            KeyAction::Search => {
+                self.tab = Tab::Repos;
+                self.input = Some(LineInput::with_value(&self.text));
+                none
+            }
+            KeyAction::Sort => {
+                self.sort = self.sort.next();
+                self.selected = 0;
+                Some(vec![Request::Message(format!(
+                    "Sort: {}",
+                    self.sort.label()
+                ))])
+            }
+            KeyAction::Filters => {
+                self.state = match self.state {
+                    None => Some(Activity::Active),
+                    Some(s) => Activity::ALL
+                        .iter()
+                        .position(|a| *a == s)
+                        .and_then(|i| Activity::ALL.get(i + 1))
+                        .copied(),
+                };
+                self.selected = 0;
+                let label = self.state.map_or("all", Activity::label);
+                Some(vec![Request::Message(format!("Showing: {label}"))])
+            }
+            KeyAction::ClearFilters => {
+                self.text.clear();
+                self.state = None;
+                self.selected = 0;
+                none
+            }
+            KeyAction::Reload => Some(vec![Request::Sync]),
+            KeyAction::Open => Some(self.open_selected()),
+            // Global actions keep working here.
+            KeyAction::Palette
+            | KeyAction::Help
+            | KeyAction::Quit
+            | KeyAction::Collect
+            | KeyAction::AddLink => None,
+            // Item actions (like, save…) have no repository meaning.
+            _ => none,
+        }
+    }
+
+    fn open_selected(&self) -> Vec<Request> {
+        let url = match self.tab {
+            Tab::Insights => self.selected_insight().and_then(|r| {
+                let repo = r.repo.as_deref()?;
+                self.view
+                    .as_ref()?
+                    .projects
+                    .iter()
+                    .find(|p| p.repo.full_name == repo)
+                    .map(|p| p.repo.html_url.clone())
+            }),
+            _ => self.selected_project().map(|p| p.repo.html_url.clone()),
+        };
+        match url.filter(|u| u.starts_with("https://")) {
+            Some(url) => vec![Request::OpenUrl(url)],
+            None => Vec::new(),
+        }
+    }
+
+    fn follow_insight(&self) -> Vec<Request> {
+        match self.selected_insight().map(|r| r.search.clone()) {
+            Some(Some(link)) => vec![Request::Search(link)],
+            Some(None) => self.open_selected(),
+            None => Vec::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{DateTime, Duration, Utc};
+    use ratatui::crossterm::event::KeyModifiers;
+    use sentri_core::github::{Recommendation, Repo, Rule};
+
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    fn now() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339("2026-12-12T00:00:00Z")
+            .unwrap()
+            .to_utc()
+    }
+
+    fn project(id: i64, name: &str, pushed: i64, stars: u64) -> Project {
+        Project {
+            repo: Repo {
+                id,
+                name: name.into(),
+                full_name: format!("me/{name}"),
+                html_url: format!("https://github.com/me/{name}"),
+                pushed_at: Some(now() - Duration::days(pushed)),
+                stars,
+                ..Repo::default()
+            },
+            ..Project::default()
+        }
+    }
+
+    fn state() -> GitHubState {
+        let mut s = GitHubState::default();
+        s.loaded(ProjectsView {
+            account: Some("me".into()),
+            projects: vec![
+                project(1, "alpha", 1, 1),
+                project(2, "beta", 100, 9),
+                project(3, "gamma", 400, 5),
+            ],
+            recommendations: vec![Recommendation {
+                rule: Rule::Recurrent,
+                title: "Rust is recurrent".into(),
+                why: "x".into(),
+                evidence: vec!["y".into()],
+                action: "z".into(),
+                repo: None,
+                search: Some(SearchLink {
+                    text: "tech:\"Rust\"".into(),
+                    kinds: vec![],
+                }),
+            }],
+            now: now(),
+            ..ProjectsView::default()
+        });
+        s
+    }
+
+    fn names(s: &GitHubState) -> Vec<String> {
+        s.visible().iter().map(|p| p.repo.name.clone()).collect()
+    }
+
+    #[test]
+    fn tabs_cycle_with_t_and_shift_t() {
+        let mut s = state();
+        assert_eq!(s.on_key(key(KeyCode::Char('t')), None), Some(vec![]));
+        assert_eq!(s.tab, Tab::Stack);
+        s.on_key(key(KeyCode::Char('T')), None);
+        s.on_key(key(KeyCode::Char('T')), None);
+        assert_eq!(s.tab, Tab::Contributions, "wraps around");
+        assert!(!s.tab.my_projects());
+    }
+
+    #[test]
+    fn search_sort_and_state_filter() {
+        let mut s = state();
+        assert_eq!(names(&s), ["alpha", "beta", "gamma"], "activity, then push");
+        s.on_key(key(KeyCode::Char('S')), Some(KeyAction::Sort));
+        s.on_key(key(KeyCode::Char('S')), Some(KeyAction::Sort));
+        assert_eq!(s.sort, RepoSort::Stars);
+        assert_eq!(names(&s), ["beta", "gamma", "alpha"]);
+
+        s.on_key(key(KeyCode::Char('f')), Some(KeyAction::Filters));
+        assert_eq!(names(&s), ["alpha"], "active only");
+        s.on_key(key(KeyCode::Char('f')), Some(KeyAction::Filters));
+        assert_eq!(names(&s), ["beta"], "occasional");
+        s.on_key(key(KeyCode::Esc), None);
+        assert_eq!(s.state, None);
+
+        s.on_key(key(KeyCode::Char('/')), Some(KeyAction::Search));
+        assert!(s.input.is_some());
+        for c in "gam".chars() {
+            s.on_key(key(KeyCode::Char(c)), None);
+        }
+        assert_eq!(names(&s), ["gamma"], "filters while typing");
+        s.on_key(key(KeyCode::Enter), None);
+        assert!(s.input.is_none());
+        assert_eq!(s.text, "gam", "Enter keeps the search");
+        s.on_key(key(KeyCode::Char('/')), Some(KeyAction::Search));
+        let handed = s.on_key(key(KeyCode::Tab), None).unwrap();
+        assert_eq!(
+            handed,
+            [Request::Search(SearchLink {
+                text: "gam".into(),
+                kinds: vec![]
+            })],
+            "Tab sends the text to the global search"
+        );
+    }
+
+    #[test]
+    fn actions_map_to_requests_and_item_keys_do_nothing() {
+        let mut s = state();
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('r')), Some(KeyAction::Reload)),
+            Some(vec![Request::Sync])
+        );
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('o')), Some(KeyAction::Open)),
+            Some(vec![Request::OpenUrl("https://github.com/me/alpha".into())])
+        );
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('l')), Some(KeyAction::Like)),
+            Some(vec![])
+        );
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('q')), Some(KeyAction::Quit)),
+            None
+        );
+        assert_eq!(s.on_key(key(KeyCode::Tab), None), None, "section switching");
+        s.tab = Tab::Insights;
+        let follow = s.on_key(key(KeyCode::Enter), None).unwrap();
+        assert!(matches!(&follow[..], [Request::Search(link)] if link.text == "tech:\"Rust\""));
+    }
+
+    #[test]
+    fn reload_keeps_the_selected_repository() {
+        let mut s = state();
+        s.on_key(key(KeyCode::Char('j')), None);
+        assert_eq!(s.selected_project().unwrap().repo.name, "beta");
+        let mut view = (**s.view.as_ref().unwrap()).clone();
+        view.projects.insert(0, project(9, "new", 0, 0));
+        s.loaded(view);
+        assert_eq!(s.selected_project().unwrap().repo.name, "beta");
+        s.on_key(key(KeyCode::Char('G')), None);
+        assert_eq!(s.selected_project().unwrap().repo.name, "gamma");
+        s.on_key(key(KeyCode::Char('g')), None);
+        assert_eq!(s.selected, 0);
+    }
+}
