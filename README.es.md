@@ -77,7 +77,11 @@ personal para decidir **qué oportunidad merece tu tiempo**.
   para tu usuario.
 - **El contenido externo no es de confianza.** El cliente HTTP bloquea SSRF,
   aplica límites de tamaño y tiempo, sanea el texto antes de que llegue a la
-  terminal y lee los secretos solo de variables de entorno.
+  terminal y guarda los tokens en variables de entorno o en el llavero.
+- **Tu calendario, conectado cuando quieras.** Un calendario local que puede
+  sincronizarse con Google Calendar (OAuth con PKCE, token en el llavero).
+  Funciona sin conexión, no inventa fechas y nunca escribe en Google sin
+  preguntar.
 
 ## En acción
 
@@ -199,6 +203,9 @@ sentri like 42                          # alterna like
 sentri save 42
 sentri mark 42 applied
 sentri schedule 42                      # añade sus fechas al calendario
+sentri calendar auth connect            # opcional: conectar Google Calendar
+sentri calendar sync                    # lee los cambios de Google
+sentri calendar add 42                  # revisa su evento y lo añade
 sentri calendar --days 60
 sentri collect --source hn-front-page
 sentri sources
@@ -223,7 +230,7 @@ sentri backup ~/backups/sentri.db
 | `sentri like/save/dismiss ID` | Alterna una interacción. |
 | `sentri mark/unmark ID FLAG` | Estado: `applied`, `enrolled`, `completed`, `interesting`… |
 | `sentri history` | Acciones recientes. |
-| `sentri calendar` | Entradas del calendario y oportunidades con fecha. |
+| `sentri calendar` | Entradas del calendario; `auth`, `sync`, `list`, `create`, `add`, `publish`, `delete`, `open`, `resolve` para Google Calendar ([docs/calendar.md](docs/calendar.md)). |
 | `sentri schedule ID` | Añade las fechas de una oportunidad al calendario. |
 | `sentri collect` | Recopila ahora de las fuentes habilitadas. |
 | `sentri daemon` | Recopila en segundo plano (pensado para systemd). |
@@ -245,7 +252,7 @@ sentri backup ~/backups/sentri.db
 | `1`…`9` `0` | Saltar a una sección |
 | `l` `s` `d` `i` | Like · guardar · descartar · interesante |
 | `p` `e` `c` | Postulado · inscrito · completado |
-| `a` | Añadir al calendario |
+| `a` | Añadir al calendario (formulario de revisión; nunca inventa fechas) |
 | `o` | Abrir el enlace original |
 | `z` | Ver la imagen a pantalla completa (`Esc` cierra) |
 | `n` | Añadir un enlace |
@@ -398,7 +405,7 @@ flowchart TD
 | `sentri-core` | Modelos de dominio, normalización y deduplicación de URLs, intereses, scoring por reglas. **Sin I/O.** |
 | `sentri-storage` | SQLite, migraciones versionadas y repositorios. |
 | `sentri-sources` | Trait `Connector`, conectores, cliente HTTP seguro (anti-SSRF) y extracción de metadatos. |
-| `sentri-app` | Configuración TOML y casos de uso: recopilar, añadir enlaces, interactuar, consultar el feed y el calendario. |
+| `sentri-app` | Configuración TOML y casos de uso: recopilar, añadir enlaces, interactuar, consultar el feed y el calendario, sincronizar Google Calendar. |
 | `sentri-tui` | Interfaz Ratatui. Solo habla con `sentri-app`. |
 | `sentri-cli` | El binario `sentri` (Clap): despacha subcomandos y abre la TUI. |
 
@@ -452,7 +459,7 @@ de reglas explícitas y explicables. Declaración completa (en inglés):
 | 0–4 | Workspace, modelos, SQLite, búsqueda, interacciones, TUI | Hecho |
 | 5 | Conectores (RSS/Atom, GitHub, Hacker News, iCalendar, ecosistema peruano, Get on Board…) | En curso |
 | 6 | Intereses, scoring, explicaciones y personalización | Perfil del onboarding, ámbitos y lenguajes de GitHub hechos |
-| 7 | Eventos y Google Calendar (OAuth2) | Calendario local hecho; Google sin conectar |
+| 7 | Eventos y Google Calendar (OAuth2) | Hecho |
 | 8–10 | Cursos, empleos, perfil profesional y ayuda con inscripciones | Pendiente |
 | 11 | Daemon, systemd, reintentos y supervisión | Base hecha |
 | 12–13 | Acceso remoto, VPS, API Axum y PWA | Pendiente |
@@ -480,7 +487,7 @@ técnica vive en [`docs/`](docs/) y por ahora está escrita en español:
 | [Base de datos](docs/database.md) | Modelo, migraciones, copias de seguridad y permisos |
 | [Edición](docs/editing.md) | Datos detectados frente a correcciones manuales |
 | [Rendimiento](docs/performance.md) | Benchmarks, resultados medidos y cómo detectar regresiones |
-| [Calendario](docs/calendar.md) | Vistas, entradas y Google Calendar |
+| [Calendario](docs/calendar.md) | Vistas, entradas, configuración de Google Calendar, sincronización y conflictos |
 | [Roadmap](docs/roadmap.md) | Fases y próximos pasos |
 | [ADR](docs/adr/) | Decisiones de arquitectura |
 

@@ -72,7 +72,10 @@ deciding **which opportunity deserves your time**.
   owner-only permissions.
 - **External content is untrusted.** The HTTP client blocks SSRF, enforces
   size and time limits, sanitizes text before it reaches the terminal, and
-  reads secrets only from environment variables.
+  keeps tokens in environment variables or the system keyring.
+- **Your calendar, connected when you want.** A local calendar that can sync
+  with Google Calendar (OAuth with PKCE, token in the keyring). It works
+  offline, never invents dates, and never writes to Google without asking.
 
 ## See it in action
 
@@ -192,6 +195,9 @@ sentri save 42
 sentri mark 42 applied
 sentri schedule 42                      # adds its dates to the calendar
 sentri calendar --days 60
+sentri calendar auth connect            # optional: link Google Calendar
+sentri calendar sync                    # reads changes from Google
+sentri calendar add 42                  # review its event, then add it
 sentri collect --source hn-front-page
 sentri sources
 sentri status
@@ -215,7 +221,7 @@ sentri backup ~/backups/sentri.db
 | `sentri like/save/dismiss ID` | Toggles an interaction. |
 | `sentri mark/unmark ID FLAG` | Status: `applied`, `enrolled`, `completed`, `interesting`… |
 | `sentri history` | Recent actions. |
-| `sentri calendar` | Calendar entries and dated opportunities. |
+| `sentri calendar` | Calendar entries; `auth`, `sync`, `list`, `create`, `add`, `publish`, `delete`, `open`, `resolve` for Google Calendar ([docs/calendar.md](docs/calendar.md)). |
 | `sentri schedule ID` | Adds an opportunity's dates to the calendar. |
 | `sentri collect` | Collects now from the enabled sources. |
 | `sentri daemon` | Collects in the background (made for systemd). |
@@ -237,7 +243,7 @@ sentri backup ~/backups/sentri.db
 | `1`…`9` `0` | Jump to a section |
 | `l` `s` `d` `i` | Like · save · dismiss · interesting |
 | `p` `e` `c` | Applied · enrolled · completed |
-| `a` | Add to the calendar |
+| `a` | Add to the calendar (review form; it never invents dates) |
 | `o` | Open the original link |
 | `z` | View the image full screen (`Esc` closes) |
 | `n` | Add a link |
@@ -387,7 +393,7 @@ flowchart TD
 | `sentri-core` | Domain models, URL normalization and deduplication, interests, rule-based scoring. **No I/O.** |
 | `sentri-storage` | SQLite, versioned migrations and repositories. |
 | `sentri-sources` | `Connector` trait, connectors, safe HTTP client (anti-SSRF) and metadata extraction. |
-| `sentri-app` | TOML configuration and use cases: collect, add links, interact, query the feed and the calendar. |
+| `sentri-app` | TOML configuration and use cases: collect, add links, interact, query the feed and the calendar, Google Calendar sync. |
 | `sentri-tui` | Ratatui interface. Talks only to `sentri-app`. |
 | `sentri-cli` | The `sentri` binary (Clap): dispatches subcommands and opens the TUI. |
 
@@ -437,7 +443,7 @@ explainable rules. Full disclosure: [AI_USAGE.md](AI_USAGE.md).
 | 0–4 | Workspace, models, SQLite, search, interactions, TUI | Done |
 | 5 | Connectors (RSS/Atom, GitHub, Hacker News, iCalendar, Peruvian ecosystem, Get on Board…) | In progress |
 | 6 | Interests, scoring, explanations and personalization | Onboarding profile, scopes and GitHub languages done |
-| 7 | Events and Google Calendar (OAuth2) | Local calendar done; Google not connected |
+| 7 | Events and Google Calendar (OAuth2) | Done |
 | 8–10 | Courses, jobs, professional profile and help with sign-ups | Pending |
 | 11 | Daemon, systemd, retries and supervision | Base done |
 | 12–13 | Remote access, VPS, Axum API and PWA | Pending |
@@ -465,7 +471,7 @@ documentation lives in [`docs/`](docs/) and is currently written in Spanish:
 | [Database](docs/database.md) | Model, migrations, backups and permissions |
 | [Editing](docs/editing.md) | Detected data vs. manual corrections |
 | [Performance](docs/performance.md) | Benchmarks, measured results and how to catch regressions |
-| [Calendar](docs/calendar.md) | Views, entries and Google Calendar |
+| [Calendar](docs/calendar.md) | Views, entries, Google Calendar setup, sync and conflicts |
 | [Roadmap](docs/roadmap.md) | Phases and next steps |
 | [ADR](docs/adr/) | Architecture decisions |
 
