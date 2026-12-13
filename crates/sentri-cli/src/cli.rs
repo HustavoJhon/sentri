@@ -158,12 +158,53 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum GithubCommand {
-    /// Sync with GitHub: list repositories and analyze what changed.
+    /// Sync with GitHub (read-only). By default your repositories: list
+    /// them and analyze what changed.
     Sync {
         /// Only the repository list and counters (no analysis).
         #[arg(long)]
         list_only: bool,
+        /// What to sync.
+        #[arg(long, value_enum, default_value_t = SyncScopeArg::Mine)]
+        scope: SyncScopeArg,
     },
+    /// The GitHub token: system keyring or `token_env` (never printed).
+    #[command(subcommand)]
+    Auth(AuthCommand),
+    /// Starred and followed projects (no network). Search syntax:
+    /// `is:following`, `is:active`, `is:quiet`, `lang:rust`, `owner:x`…
+    #[command(alias = "oss")]
+    OpenSource {
+        #[arg(long, value_enum, default_value_t = OssSortArg::Activity)]
+        sort: OssSortArg,
+        query: Vec<String>,
+    },
+    /// Issues open for contributors, scored against your profile (no
+    /// network). Search syntax: `is:saved`, `is:gfi`, `label:docs`,
+    /// `repo:owner/name`, `lang:go`, `updated:7d`…
+    Issues {
+        #[arg(long, value_enum, default_value_t = IssueSortArg::Score)]
+        sort: IssueSortArg,
+        query: Vec<String>,
+    },
+    /// Suggestions about projects, with their evidence (no network).
+    Suggest,
+    /// Follow a project in SENTRI (your GitHub stars are not touched).
+    Follow { repo: String },
+    /// Stop following or ignoring a project.
+    Unfollow { repo: String },
+    /// Hide a project from lists and suggestions.
+    Ignore { repo: String },
+    /// Set a project note; no text clears it.
+    Note { repo: String, text: Vec<String> },
+    /// Save an issue (`owner/name#7` or its id).
+    Save { issue: String },
+    /// Dismiss an issue: it leaves the list and suggestions.
+    Dismiss { issue: String },
+    /// Clear an issue's saved or dismissed mark.
+    Unmark { issue: String },
+    /// Set an issue note; no text clears it.
+    IssueNote { issue: String, text: Vec<String> },
     /// Stored repositories (no network). Search with the TUI syntax:
     /// `tech:docker`, `lang:rust`, `is:active`, `is:archived`, words…
     Repos {
@@ -175,6 +216,78 @@ pub enum GithubCommand {
     Stack,
     /// Rule-based recommendations with their evidence (no network).
     Insights,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AuthCommand {
+    /// Where the token comes from (offline unless `--check`).
+    Status {
+        /// Ask GitHub whose token it is and the quotas (costs no quota).
+        #[arg(long)]
+        check: bool,
+    },
+    /// Store a token in the system keyring. It is read from the terminal
+    /// without echo, or as one line from standard input; never as an
+    /// argument.
+    Set {
+        /// Store without asking GitHub whether the token works.
+        #[arg(long)]
+        no_verify: bool,
+    },
+    /// Remove the stored token from the system keyring.
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum SyncScopeArg {
+    /// Your repositories (My Projects).
+    Mine,
+    /// Stars and the activity of starred and followed projects.
+    OpenSource,
+    /// Issue search, saved issues and their repositories.
+    Contributions,
+    /// Everything, in that order.
+    All,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum OssSortArg {
+    Activity,
+    Release,
+    Starred,
+    Stars,
+    Name,
+}
+
+impl From<OssSortArg> for sentri_core::github::OssSort {
+    fn from(arg: OssSortArg) -> Self {
+        match arg {
+            OssSortArg::Activity => Self::Activity,
+            OssSortArg::Release => Self::Release,
+            OssSortArg::Starred => Self::Starred,
+            OssSortArg::Stars => Self::Stars,
+            OssSortArg::Name => Self::Name,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum IssueSortArg {
+    Score,
+    Updated,
+    Created,
+    Repo,
+}
+
+impl From<IssueSortArg> for sentri_core::github::ContribSort {
+    fn from(arg: IssueSortArg) -> Self {
+        match arg {
+            IssueSortArg::Score => Self::Score,
+            IssueSortArg::Updated => Self::Updated,
+            IssueSortArg::Created => Self::Created,
+            IssueSortArg::Repo => Self::Repo,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -516,6 +629,26 @@ mod tests {
         assert!(matches!(sort, RepoSortArg::Stars));
         assert_eq!(query, ["is:active", "tech:rust"]);
         assert!(Cli::try_parse_from(["sentri", "github", "sync", "--list-only"]).is_ok());
+        let cli =
+            Cli::try_parse_from(["sentri", "github", "sync", "--scope", "contributions"]).unwrap();
+        assert!(matches!(
+            cli.command,
+            Some(Command::Github(GithubCommand::Sync {
+                scope: SyncScopeArg::Contributions,
+                ..
+            }))
+        ));
+        assert!(Cli::try_parse_from(["sentri", "github", "auth", "set"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["sentri", "github", "auth", "set", "ghp_secret"]).is_err(),
+            "the token is never an argument"
+        );
+        assert!(Cli::try_parse_from(["sentri", "github", "oss", "is:following"]).is_ok());
+        assert!(Cli::try_parse_from(["sentri", "github", "save", "tokio-rs/axum#7"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["sentri", "github", "star", "tokio-rs/axum"]).is_err(),
+            "stars are never changed"
+        );
         assert!(
             Cli::try_parse_from(["sentri", "github", "push"]).is_err(),
             "read-only commands only"
