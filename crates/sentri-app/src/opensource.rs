@@ -195,6 +195,35 @@ impl OpenSourceView {
     pub fn repo(&self, id: i64) -> Option<&OssRepo> {
         self.repos.iter().find(|r| r.repo.id == id)
     }
+
+    /// Your relation to a repository (`owner/name`, any case).
+    pub fn relation(&self, name: &str) -> Relation {
+        self.repos
+            .iter()
+            .find(|r| r.repo.full_name.eq_ignore_ascii_case(name))
+            .map(|r| Relation {
+                following: r.following(),
+                starred: r.starred,
+            })
+            .unwrap_or_default()
+    }
+
+    /// An issue by GitHub id or `owner/name#number`.
+    pub fn issue(&self, reference: &str) -> Option<&Scored> {
+        let reference = reference.trim();
+        if let Ok(id) = reference.parse::<i64>() {
+            return self
+                .contributions
+                .iter()
+                .find(|s| s.contribution.issue.id == id);
+        }
+        let (repo, number) = reference.rsplit_once('#')?;
+        let number: u64 = number.parse().ok()?;
+        self.contributions.iter().find(|s| {
+            s.contribution.issue.number == number
+                && s.contribution.issue.repo.eq_ignore_ascii_case(repo)
+        })
+    }
 }
 
 /// The core quota during one sync: what GitHub last said, when still valid.

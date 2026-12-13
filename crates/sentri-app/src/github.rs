@@ -117,6 +117,15 @@ pub struct ResolvedToken {
     pub status: TokenStatus,
 }
 
+/// What GitHub says about a token: whose it is and the quotas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenCheck {
+    /// `None` when checked without a token.
+    pub login: Option<String>,
+    pub core: Option<RateLimit>,
+    pub search: Option<RateLimit>,
+}
+
 /// Everything the My Projects section shows, read from SQLite.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProjectsView {
@@ -239,6 +248,57 @@ impl Sentri {
     pub async fn github_api(&self) -> GitHubApi {
         let token = self.github_token(false).await.token;
         GitHubApi::new(self.http().clone(), token.map(|t| t.expose().to_owned()))
+    }
+
+    /// Asks GitHub about `token` (or the one in use): `GET /rate_limit`,
+    /// which costs no quota, and `GET /user` for the login. A rejected
+    /// token is an error (`401`).
+    pub async fn check_github_token(&self, token: Option<&Token>) -> Result<TokenCheck, AppError> {
+        let resolved = if token.is_none() {
+            self.github_token(false).await.token
+        } else {
+            None
+        };
+        let token = token.or(resolved.as_ref());
+        let api = GitHubApi::new(self.http().clone(), token.map(|t| t.expose().to_owned()));
+        let (core, search) = api.rate_limits().await?;
+        let login = if token.is_some() {
+            Some(api.whoami().await?.value)
+        } else {
+            None
+        };
+        Ok(TokenCheck {
+            login,
+            core,
+            search,
+        })
+    }
+
+    /// Stores `token` in the system keyring for the configured account.
+    pub async fn store_github_token(&self, token: &Token) -> Result<String, AppError> {
+        let account = self.require_account()?;
+        self.secrets()
+            .set(&account, token)
+            .await
+            .map_err(|e| AppError::Profile(e.to_string()))?;
+        Ok(account)
+    }
+
+    /// Removes the stored token; `false` when there was none.
+    pub async fn remove_github_token(&self) -> Result<bool, AppError> {
+        let account = self.require_account()?;
+        self.secrets()
+            .remove(&account)
+            .await
+            .map_err(|e| AppError::Profile(e.to_string()))
+    }
+
+    fn require_account(&self) -> Result<String, AppError> {
+        self.github_account().ok_or_else(|| {
+            AppError::Profile(
+                "set [github] username first: the keyring entry is stored per account".into(),
+            )
+        })
     }
 
     /// My Projects from SQLite: no network, whatever GitHub's state.

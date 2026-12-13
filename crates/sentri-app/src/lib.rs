@@ -29,7 +29,7 @@ pub use config::{
     HttpConfig, ImageMode, OnboardingConfig, SourceConfig, UiConfig,
 };
 pub use daemon::DaemonError;
-pub use github::{ProjectsView, SyncMode, SyncReport, TokenStatus};
+pub use github::{ProjectsView, SyncMode, SyncReport, TokenCheck, TokenStatus};
 pub use images::{ImageError, Thumbnail};
 pub use links::{AddLinkError, AddOutcome, LinkOverrides};
 pub use opensource::{OpenSourceView, OssScope, OssSyncReport, Scored};
