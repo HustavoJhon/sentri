@@ -231,8 +231,18 @@ pub struct CalendarConfig {
     pub week_start: String,
     /// `month`, `week`, `day` or `agenda`.
     pub default_view: String,
-    /// OAuth client file for the future Google Calendar sync.
+    /// Google OAuth "Desktop app" client file (the environment variables
+    /// `SENTRI_GOOGLE_CLIENT_ID`/`_SECRET` take precedence).
     pub google_credentials: Option<PathBuf>,
+    /// Google calendar to read and write (`primary`: your main calendar).
+    pub google_calendar: String,
+    /// The first (full) sync reads from this many days ago…
+    pub sync_past_days: u32,
+    /// …to this many days ahead. Later syncs only fetch changes.
+    pub sync_future_days: u32,
+    /// Minutes between automatic syncs while SENTRI is open; 0 turns them
+    /// off (`sentri calendar sync` and `g` still work).
+    pub auto_sync_minutes: u32,
 }
 
 impl Default for CalendarConfig {
@@ -241,6 +251,10 @@ impl Default for CalendarConfig {
             week_start: "monday".into(),
             default_view: "month".into(),
             google_credentials: None,
+            google_calendar: "primary".into(),
+            sync_past_days: 30,
+            sync_future_days: 365,
+            auto_sync_minutes: 30,
         }
     }
 }
@@ -592,6 +606,28 @@ impl Config {
         Ok(())
     }
 
+    fn validate_calendar(&self) -> Result<(), ConfigError> {
+        let c = &self.calendar;
+        let id = c.google_calendar.trim();
+        if id.is_empty() || id.len() > 255 || id.chars().any(char::is_control) {
+            return Err(ConfigError::Invalid(
+                "calendar.google_calendar must be a calendar id such as \"primary\"".into(),
+            ));
+        }
+        if c.sync_past_days > 3650 || c.sync_future_days == 0 || c.sync_future_days > 3650 {
+            return Err(ConfigError::Invalid(
+                "calendar.sync_past_days must be 0–3650 and calendar.sync_future_days 1–3650"
+                    .into(),
+            ));
+        }
+        if c.auto_sync_minutes != 0 && c.auto_sync_minutes < 5 {
+            return Err(ConfigError::Invalid(
+                "calendar.auto_sync_minutes must be 0 (off) or at least 5".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn validate(&self) -> Result<(), ConfigError> {
         let mut names = HashSet::new();
         for source in &self.sources {
@@ -637,6 +673,7 @@ impl Config {
             ));
         }
         self.validate_github()?;
+        self.validate_calendar()?;
         self.validate_profile()?;
         if let Err(errors) = crate::keys::effective(&self.keys) {
             return Err(ConfigError::Invalid(format!("keys: {}", errors.join("; "))));
@@ -739,6 +776,9 @@ mod tests {
             "[profile]\ncountry_code = \"XX\"",
             "[profile]\ncountry_code = \"PER\"",
             "[profile]\ntimezone = \"Lima\"",
+            "[calendar]\nauto_sync_minutes = 1",
+            "[calendar]\nsync_future_days = 0",
+            "[calendar]\ngoogle_calendar = \"\"",
             "[onboarding]\nstep = 9",
             "[onboarding]\nnope = true",
             "[discovery]\ntopics = [\"cooking\"]",
