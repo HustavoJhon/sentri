@@ -46,6 +46,8 @@ pub struct GoogleContext {
     endpoints: Endpoints,
     http: Option<Http>,
     access: Arc<Mutex<Access>>,
+    /// One sync at a time (manual and automatic share the sync token).
+    sync_lock: Arc<tokio::sync::Mutex<()>>,
     env: Env,
 }
 
@@ -72,6 +74,7 @@ impl GoogleContext {
             endpoints,
             http: sentri_sources::google::client().ok(),
             access: Arc::default(),
+            sync_lock: Arc::default(),
             env,
         }
     }
@@ -395,6 +398,21 @@ impl Sentri {
     /// Reads changes from Google. Failures are recorded (with a retry time)
     /// and never remove local entries.
     pub async fn sync_google(&self, trigger: SyncTrigger) -> Result<GoogleSyncReport, AppError> {
+        let lock = Arc::clone(&self.google.sync_lock);
+        let _running = if trigger == SyncTrigger::Auto {
+            // An automatic sync never waits behind another one.
+            match lock.try_lock_owned() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    return Ok(GoogleSyncReport {
+                        not_run: Some("another sync is running".into()),
+                        ..GoogleSyncReport::default()
+                    });
+                }
+            }
+        } else {
+            lock.lock_owned().await
+        };
         let calendar_id = self.calendar_id();
         let now = Utc::now();
         if trigger == SyncTrigger::Auto {
