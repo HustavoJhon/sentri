@@ -98,6 +98,7 @@ deciding **which opportunity deserves your time**.
 | **Configurable dashboard** | Choose which widgets and metrics appear, their order, and a detailed or compact layout. |
 | **Calendar** | Month, week, day and agenda views; schedule an opportunity's dates without signing up for anything. |
 | **GitHub › My Projects** | Your repositories with activity states and their criteria, detected technologies with evidence (detected vs. inferred), a technology profile (recurrent, new, fading) and rule-based recommendations that say why. Read-only, incremental, quota-aware and usable offline. See [docs/github.md](docs/github.md). |
+| **GitHub › Open Source & Contributions** | Projects you star or follow with their activity, releases and cadence; good first issues and help-wanted issues scored against your stack with visible reasons. Follow, ignore, save and notes stay local — your stars are never changed. The optional token lives in the system keyring (`sentri github auth set`). |
 | **Declarative configuration** | Profile, interests, scoring weights and sources in a commented `config.toml`, also editable from the TUI. Adding an interest needs no code. |
 | **Background daemon** | Periodic collection with a single-instance lock, crash recovery and a systemd unit. |
 | **Secure by default** | Private, loopback and cloud metadata IPs are blocked; redirects, content types and sizes are limited; text is sanitized for the terminal. |

@@ -30,6 +30,10 @@ y limita longitudes. Las URLs de imagen solo se aceptan con `https://`.
 
 - Nunca en el repositorio ni en `config.toml`: la configuración solo guarda el
   **nombre** de la variable de entorno (`token_env`).
+- El token de GitHub puede guardarse en el almacén de secretos del sistema
+  (Secret Service: GNOME Keyring, KWallet) con `sentri github auth set`. Se
+  lee sin eco o por stdin, nunca como argumento; no hay respaldo en texto
+  plano si el llavero no está disponible.
 - Los tokens OAuth de Google se guardarán en `~/.local/share/sentri/` con
   permisos `0600` (fase 7); se evaluará el keyring del sistema.
 - `.gitignore` excluye `*.db`, `.env`, `*.secret` y `secrets/`.
@@ -55,13 +59,17 @@ Sin scraping de LinkedIn ni X, sin cookies de sesión de cuentas personales
 ## GitHub
 
 - Solo lectura: ningún POST, PATCH ni DELETE; ningún permiso de escritura.
-- El token vive solo en la variable de entorno que nombra `token_env`. No se
-  guarda en `config.toml`, SQLite ni logs, no se muestra, y la configuración
-  rechaza valores con forma de token. Se envía solo a `api.github.com` y, para
+- El token vive en el llavero del sistema o en la variable de entorno que
+  nombra `token_env` (que tiene prioridad). No se guarda en `config.toml`,
+  SQLite, logs ni ficheros temporales, no se muestra (su `Debug` imprime
+  `<redacted>`), y la configuración rechaza valores con forma de token. Se envía solo a `api.github.com` y, para
   repos privados, a `raw.githubusercontent.com`; las peticiones a la API no
   siguen redirecciones.
 - Los privados exigen `include_private = true` y token; los repos de otros
   dueños se descartan del listado.
+- Open Source y Contributions tampoco escriben: seguir, ignorar, guardar,
+  descartar y las notas son locales; las estrellas solo se leen; nunca se
+  comenta, asigna, cierra ni abre un issue o PR.
 - Todo dato de GitHub se trata como no confiable: URLs solo `https`, textos
   saneados, manifiestos de 512 KB como máximo y nunca ejecutados.
 

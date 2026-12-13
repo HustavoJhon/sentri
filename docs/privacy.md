@@ -14,7 +14,8 @@ queda en tu equipo.
 | Perfil público de GitHub | `~/.cache/sentri/github-<usuario>.json` | Respuesta pública de `GET /users/<usuario>`, 24 h. |
 | Lenguajes, *topics* y tecnologías de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` | Solo nombres de los más usados, para el ranking. |
 | Tus repositorios (GitHub › My Projects) | Base de datos, tablas `github_*` | Metadatos públicos (o privados, si lo autorizas), análisis, fotos diarias de estrellas/forks/issues, estado de sincronización y ETags. Ningún token. |
-| Token de GitHub (opcional) | Solo en la variable de entorno que nombra `token_env` | SENTRI no lo copia a ningún fichero, base de datos ni log, y no lo muestra. |
+| Proyectos con estrella, su actividad e issues para contribuir | Base de datos, tablas `github_*` (0010) | Datos públicos de GitHub y tus decisiones locales (seguir, ignorar, guardar, descartar, notas). Nada de esto se envía a GitHub. |
+| Token de GitHub (opcional) | Llavero del sistema (`sentri github auth set`) o la variable de entorno que nombra `token_env` | SENTRI no lo copia a ningún fichero, base de datos ni log, y no lo muestra. `sentri github auth remove` lo borra del llavero. |
 | Avatar | `~/.cache/sentri/images/` | |
 
 Salvo los repositorios, nada de esto se escribe en la base de datos, y nada
@@ -35,9 +36,15 @@ Solo a **GitHub**, y solo si escribes un usuario:
   ficheros, lenguajes, releases, pull requests abiertos, actividad semanal y
   hasta 8 manifiestos (`raw.githubusercontent.com`). Detalle en
   [github.md](github.md).
+- Al sincronizar Open Source: tu lista pública de estrellas
+  (`/users/<usuario>/starred`) y, por proyecto, releases, actividad semanal e
+  issues/PRs recientes.
+- Al sincronizar Contributions: hasta 8 búsquedas de issues con tus
+  lenguajes y nombres de repositorios públicos (`/search/issues`); nunca tu
+  ubicación ni tus intereses.
 - La descarga del avatar desde el dominio de imágenes de GitHub.
 
-Sin `token_env` son peticiones anónimas a datos públicos: **sin token, sin
+Sin token son peticiones anónimas a datos públicos: **sin token, sin
 login, sin cookies**. Con token, GitHub sabe además qué cuenta pregunta; el
 token solo se envía a `api.github.com` (y a `raw.githubusercontent.com` para
 repos privados). SENTRI nunca escribe en GitHub. GitHub ve tu dirección IP y el usuario consultado, como en

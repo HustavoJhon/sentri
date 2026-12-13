@@ -1,6 +1,6 @@
 # ADR-0010: Búsqueda, GitHub Intelligence y Google Calendar
 
-- Estado: aceptada (fases 1 y 2 hechas; fases 3–4 pendientes)
+- Estado: aceptada (fases 1–3 hechas, la 3 detallada en [ADR-0011](0011-open-source-and-contributions.md); fase 4 pendiente)
 - Fecha: 2026-12-11
 
 ## Contexto (auditoría)

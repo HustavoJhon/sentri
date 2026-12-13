@@ -40,7 +40,7 @@ Plan y arquitectura en [ADR-0010](adr/0010-search-github-intelligence-google-cal
 |---|---|---|
 | E1 | Search & Filters: índice FTS5, sintaxis por campos, filtros de tipo/estado/fecha/fuente/ciudad, órdenes por fecha próxima/intereses/ubicación, búsqueda en vivo, panel de filtros, contador | ✅ |
 | E2 | GitHub Intelligence: My Projects, tecnologías detectadas y recurrentes, matching explicable | ✅ |
-| E3 | Open Source: repos con estrella, actividad, releases, issues para contribuir | ⏳ |
+| E3 | Open Source y Contributions: repos con estrella, actividad, releases, seguimiento, issues para contribuir puntuados, token en el llavero | ✅ |
 | E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ⏳ |
 
 E1 hecho:
@@ -57,6 +57,22 @@ E1 hecho:
 
 Pendiente de E1: los filtros no se guardan entre sesiones (cada arranque
 empieza sin filtros).
+
+E3 hecho ([ADR-0011](adr/0011-open-source-and-contributions.md)):
+
+- Token de GitHub en el llavero del sistema (Secret Service) con
+  `sentri github auth`; `token_env` sigue como alternativa prioritaria; sin
+  respaldo en texto plano.
+- Migración 0010: estrellas, actividad, seguimiento, caché de issues, marcas
+  y estado por recurso; ninguna decisión del usuario se borra al sincronizar.
+- Clases de actividad por push y commits, releases con cadencia, sugerencias
+  por reglas con evidencia.
+- Búsqueda de issues por lotes (≤ 8 consultas) con cuota de búsqueda propia,
+  puntuación por puntos fijos explicada.
+- Pestañas Open Source y Contributions en la TUI; comandos en la CLI.
+
+Pendiente de E3: notificaciones de nuevas releases fuera de la TUI; estrellas
+privadas (exigiría `GET /user/starred` con token).
 
 E2 hecho ([github.md](github.md)):
 

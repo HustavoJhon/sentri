@@ -169,9 +169,14 @@ repetidos.
 | Clave | Valores |
 |---|---|
 | `username` | Tu usuario. Sin él no se pide nada a GitHub. |
-| `token_env` | **Nombre** de una variable de entorno con un token de solo lectura (p. ej. `SENTRI_GITHUB_TOKEN`); nunca el token. Sube la cuota de 60 a 5000 peticiones/hora. |
-| `include_private` | `false` por defecto. `true` lista también tus repos privados; exige `token_env`. |
-| `auto_sync` | `true` por defecto: sincroniza My Projects al abrir la sección si los datos tienen más de 6 h. |
+| `token_env` | Opcional. **Nombre** de una variable de entorno con un token de solo lectura (p. ej. `SENTRI_GITHUB_TOKEN`); nunca el token. Si la variable existe, tiene prioridad sobre el llavero. |
+| `include_private` | `false` por defecto. `true` lista también tus repos privados; necesita un token (llavero o variable). |
+| `auto_sync` | `true` por defecto: sincroniza My Projects al abrir la sección si los datos tienen más de 6 h, las estrellas cada 12 h y la búsqueda de issues cada 6 h al abrir esas pestañas. |
+
+El token se guarda preferentemente en el llavero del sistema:
+`sentri github auth set` (entrada oculta), `sentri github auth status`,
+`sentri github auth remove`. Con token la cuota sube de 60 a 5000
+peticiones/hora (y de 10 a 30 búsquedas/minuto).
 
 `sentri config check` rechaza un `token_env` que parezca un token pegado
 (`ghp_…`, `github_pat_…`) sin mostrarlo. Permisos, cuota, qué se pide y

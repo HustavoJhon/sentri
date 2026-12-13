@@ -1,25 +1,31 @@
-# GitHub › My Projects
+# GitHub
 
-La sección **GitHub** de la TUI (y `sentri github …` en la CLI) muestra tus
-repositorios, las tecnologías que se detectan en ellos, tu perfil técnico y
-recomendaciones con su evidencia. Todo es **de solo lectura**: SENTRI nunca
-crea, modifica, comenta ni publica nada en GitHub; los enlaces abren el
-repositorio original.
+La sección **GitHub** de la TUI (y `sentri github …` en la CLI) tiene cinco
+pestañas:
 
-Subsecciones: **My Projects** (Repos · Stack · Insights) está implementada;
-**Open Source** y **Contributions** están preparadas en la navegación y llegan
-en la fase siguiente. La búsqueda global (`/`) sigue funcionando desde
-cualquier pantalla; dentro de la sección, `/` filtra tus repositorios y `Tab`
-lleva el texto a la búsqueda global.
+- **My Projects** — *Repos · Stack · Insights*: tus repositorios, las
+  tecnologías detectadas, tu perfil técnico y recomendaciones con evidencia.
+- **Open Source**: los proyectos que marcas con estrella o sigues en SENTRI,
+  su actividad, sus releases y sugerencias ([más abajo](#open-source)).
+- **Contributions**: issues abiertos a contribuciones (*good first issue*,
+  *help wanted*) puntuados contra tu perfil ([más abajo](#contributions)).
 
-Decisiones y alternativas descartadas: [ADR-0010](adr/0010-search-github-intelligence-google-calendar.md).
+Todo es **de solo lectura**: SENTRI nunca crea, modifica, comenta, asigna,
+cierra ni publica nada en GitHub, y **nunca toca tus estrellas**; seguir,
+ignorar, guardar y las notas viven solo en tu base de datos. Los enlaces
+abren GitHub. La búsqueda global (`/`) sigue funcionando desde cualquier
+pantalla; dentro de cada pestaña, `/` filtra su lista.
+
+Decisiones y alternativas descartadas:
+[ADR-0010](adr/0010-search-github-intelligence-google-calendar.md) (fase 2) y
+[ADR-0011](adr/0011-open-source-and-contributions.md) (fase 3).
 
 ## Configuración
 
 ```toml
 [github]
 username = "tu-usuario"
-# token_env = "SENTRI_GITHUB_TOKEN"   # nombre de la variable, nunca el token
+# token_env = "SENTRI_GITHUB_TOKEN"   # opcional: nombre de la variable, nunca el token
 # include_private = false
 # auto_sync = true
 ```
@@ -27,20 +33,47 @@ username = "tu-usuario"
 | Clave | Efecto |
 |---|---|
 | `username` | Sin él no se pide nada a GitHub. |
-| `token_env` | Nombre de una variable de entorno con un token de **solo lectura**. Sube la cuota de 60 a 5000 peticiones/hora. El valor del token no se guarda en `config.toml`, ni en SQLite, ni en los logs, ni se muestra; la TUI solo dice si la variable existe. Si pegas un token en esta clave por error, `sentri config check` lo rechaza sin repetirlo. |
-| `include_private` | Lista también tus repositorios privados. Exige `token_env`; sin token encontrado se listan solo los públicos y la cabecera lo avisa. |
+| `token_env` | Alternativa al llavero: nombre de una variable de entorno con el token. Si la variable existe y no está vacía, **tiene prioridad** sobre el llavero. Si pegas un token en esta clave por error, `sentri config check` lo rechaza sin repetirlo. |
+| `include_private` | Lista también tus repositorios privados. Necesita un token (llavero o variable); sin token encontrado se listan solo los públicos y la cabecera lo avisa. |
 | `auto_sync` | Sincroniza al abrir la sección si los datos tienen más de 6 h (una vez por sesión). |
 
-**Token recomendado:** *fine-grained*, limitado a tu cuenta, con permisos de
-repositorio **Metadata: read** y **Contents: read** (Contents solo hace falta
-para privados). No hace falta ningún permiso de escritura. Ejemplo:
+### Token (opcional)
+
+Sin token todo funciona con datos públicos: 60 peticiones/hora y 10
+búsquedas/minuto. Con token: 5000/hora y 30 búsquedas/minuto.
+
+**Dónde se guarda.** En el almacén de secretos del sistema (Secret Service de
+Linux: GNOME Keyring, KWallet), mediante el crate `secret-service` sobre
+D-Bus, en una entrada `application=sentri, service=github-token,
+account=<usuario>`:
 
 ```sh
-export SENTRI_GITHUB_TOKEN=github_pat_…   # en tu shell o gestor de secretos
+sentri github auth set        # pide el token sin eco (o lo lee de stdin)
+sentri github auth status     # de dónde sale el token; nunca lo muestra
+sentri github auth status --check   # pregunta a GitHub de quién es y la cuota (no gasta cuota)
+sentri github auth remove
 ```
 
-Sin token todo funciona con datos públicos; la sincronización completa de
-muchos repositorios simplemente se reparte en varias horas por la cuota.
+`set` lee el token del terminal sin mostrar nada (ni asteriscos) o una línea
+de la entrada estándar (`pass github | sentri github auth set`); **nunca** como
+argumento, para que no aparezca en `ps` ni en el historial. Antes de guardarlo
+lo verifica con `GET /rate_limit` y `GET /user` (`--no-verify` lo omite).
+
+**Prioridad:** 1) la variable nombrada en `token_env`, si existe y no está
+vacía; 2) el llavero. Si el llavero no está disponible (sin sesión gráfica,
+sin D-Bus) o está bloqueado, SENTRI sigue sin token y lo dice; **no hay
+respaldo en texto plano**. Las sincronizaciones en segundo plano nunca abren
+un diálogo de desbloqueo.
+
+El token nunca se escribe en `config.toml`, SQLite, logs, mensajes de error,
+representaciones `Debug` ni ficheros temporales.
+
+**Permisos mínimos:** un token *fine-grained* limitado a tu cuenta con
+**Public repositories (read-only)** basta para todo menos tus privados. Las
+estrellas se leen con `GET /users/{usuario}/starred` (público), así que no
+hace falta ningún permiso de estrellas. Solo si activas `include_private`:
+**Metadata: read** y **Contents: read** sobre tus repositorios. Ningún permiso
+de escritura.
 
 ## Qué se pide a GitHub y cuándo
 
@@ -182,21 +215,187 @@ El filtro usa la sintaxis de la búsqueda global: palabras (prefijo),
 `"frase exacta"`, `tech:docker`, `lang:rust`, `tag:cli`, `title:`, `desc:`, y
 `is:active|occasional|inactive|archived|fork|private|new|pending`.
 
+En **Open Source** y **Contributions** cambian algunas teclas (configurables
+como el resto, ver [tui.md](tui.md)):
+
+| Tecla | Open Source | Contributions |
+|---|---|---|
+| `s` | Seguir / dejar de seguir | Guardar / quitar |
+| `d` | Ignorar / restaurar | Descartar / restaurar |
+| `E` | Nota del proyecto (`Enter` guarda, vacía borra, `Esc` cancela) | Nota del issue |
+| `f` | Preset: all → following → recent releases → inactive or archived → suggestions → ignored | Preset: recommended → saved → dismissed → all open |
+| `S` | Orden: actividad, release, estrella, estrellas, nombre | Orden: puntos, actualizado, creado, repositorio |
+| `Enter` | Ver sus issues en Contributions (en sugerencias: seguirla) | Abrir en GitHub |
+| `r` | Sincronizar estrellas y actividad | Buscar issues |
+| `o` | Abrir en GitHub | Abrir en GitHub |
+| `X` | Quitar búsqueda y preset | Quitar búsqueda y preset |
+
+Filtros de **Open Source**: `owner:`, `lang:`, `tech:`, `tag:`, palabras e
+`is:following|ignored|starred|released|pending|noted` o una clase
+(`very-active`, `active`, `occasional`, `inactive`, `archived`).
+Filtros de **Contributions**: `owner:`, `repo:`, `label:`, `lang:`, `tech:`,
+`title:`, `updated:7d`, `created:30d` e
+`is:unassigned|gfi|help-wanted|saved|dismissed|noted|match|following|starred`
+o la clase de actividad del proyecto.
+
+## Open Source
+
+Proyectos de otros que **marcas con estrella en GitHub** (lista pública) o que
+**sigues en SENTRI**. Tus propios repositorios están en My Projects y no se
+repiten; los privados no se listan.
+
+**Clases de actividad** (se calculan con el último *push*, no con
+`updated_at`, que cambia con cada estrella o issue):
+
+| Clase | Criterio |
+|---|---|
+| Muy activo | push en los últimos 7 días **y** 12+ commits en 4 semanas (requiere estadísticas; sin ellas queda en «activo») |
+| Activo | push en los últimos 30 días |
+| Ocasional | último push hace 31–180 días |
+| Sin actividad reciente | más de 180 días sin push (puede ser simplemente estable) |
+| Archivado | archivado en GitHub |
+
+No se muestran porcentajes de progreso ni se adivina nada que la API no dé.
+
+**Actividad** de cada proyecto (3 peticiones): las 10 últimas releases
+(`GET /repos/{r}/releases`), commits semanales del último año
+(`/stats/participation`) e issues y PRs actualizados en 90 días
+(`GET /repos/{r}/issues?state=all&since=…`, una página de 100: issues
+abiertos/cerrados, PRs abiertos/fusionados y personas distintas; si la página
+se llena, se indican como mínimos).
+
+**Releases:** versión, fecha, nombre, resumen en texto plano, pre-release,
+enlace, la última estable y el tiempo transcurrido. La **cadencia** es la
+mediana entre releases estables (con 3 o más). No tener releases no significa
+abandono: muchos proyectos publican por tags o ramas.
+
+**Seguimiento personal**, independiente de las estrellas: seguir (`s`),
+ignorar (`d`, desaparece de listas y sugerencias), nota (`E`). Si quitas la
+estrella en GitHub, el proyecto desaparece de la lista salvo que lo sigas.
+
+**Sugerencias** (preset *suggestions*, o `sentri github suggest`), con motivo,
+evidencia, tecnologías tuyas que coinciden, actividad observada y una acción:
+
+| Regla | Cuándo |
+|---|---|
+| new release | Un proyecto que sigues publicó una release en los últimos 14 días. |
+| contribute | Un proyecto con estrella o seguido tiene issues abiertos para contribuir. |
+| follow | Un proyecto con estrella, activo, que coincide con tu stack y no sigues. |
+| gone quiet | Un proyecto que sigues lleva meses sin push o fue archivado. |
+| explore | Un repositorio que no conoces (push en 30 días) con 2+ issues abiertos para contribuir y tecnologías tuyas. |
+
+La popularidad (estrellas) se muestra pero nunca es un motivo. Los proyectos
+ignorados nunca se sugieren; *explore* solo propone repositorios que aún no
+tienes, y a los conocidos solo los traen hechos recientes (una release, issues
+abiertos, un cambio de actividad).
+
+## Contributions
+
+Issues abiertos a contribuciones, buscados con la API oficial de búsqueda
+(`GET /search/issues`) — sin scraping, sin endpoints no documentados.
+
+**Búsquedas por sincronización** (como mucho 8, una página de 50 cada una,
+ordenadas por actualización):
+
+- base: `is:issue is:open no:assignee archived:false` (excluye PRs, cerrados,
+  asignados y archivados);
+- por etiqueta: `label:"good first issue"` y `label:"help wanted"`;
+- primero tus proyectos: hasta 2 lotes de 6 `repo:` (seguidos, luego con
+  estrella y activos en 90 días), en vez de una búsqueda por repositorio;
+- luego tus 3 lenguajes principales (`language:`), sin HTML/CSS/Shell/Dockerfile/Makefile;
+- cada consulta queda bajo los 256 caracteres y 5 operadores que admite GitHub.
+
+Se descartan PRs que se cuelen, URLs que no sean de `github.com`, issues de tus
+propios repositorios, etiquetas *duplicate*, *invalid*, *wontfix*, *spam* o *not planned* y
+repositorios archivados.
+
+**Puntuación** determinista: una suma de puntos fijos, cada uno con su motivo
+visible. No es un porcentaje, ni una dificultad, ni una probabilidad de
+aceptación. Coincidir con una tecnología no es experiencia demostrada; el
+detalle lo dice.
+
+| Motivo | Puntos |
+|---|---|
+| Lenguaje del repositorio = tu lenguaje principal / otro de tus lenguajes | 25 / 15 |
+| Tecnología recurrente / emergente / presente en tu perfil (máx. 30) | 15 / 10 / 8 |
+| Topic en común (máx. 10) | 5 |
+| *good first issue* / *help wanted* | 15 / 10 |
+| Sin asignar | 10 |
+| Proyecto activo / ocasional | 10 / 4 |
+| Proyecto que sigues / con estrella | 10 / 5 |
+| Actualizado en los últimos 14 días | 5 |
+
+**Acciones locales:** guardar (`s`), descartar (`d`), nota (`E`), abrir (`o`).
+Los guardados se refrescan uno a uno cada día (estado y asignación); un issue
+cerrado o borrado se conserva marcado como cerrado. Los issues que nunca
+marcaste se borran a los 30 días sin volver a verse; tus marcas y notas no.
+
+## Sincronización, cuota y caché
+
+| Qué | Frecuencia automática | Coste |
+|---|---|---|
+| Estrellas | cada 12 h (al abrir una pestaña Open Source) | 1 petición por 100, con `If-None-Match` (304 sin cambios) |
+| Actividad de proyectos seguidos | cada 24 h o tras un push | 3 peticiones (4 si no tiene estrella) |
+| Actividad del resto con estrella | cada 7 días o tras un push | 3 peticiones; como mucho 20 proyectos por sincronización |
+| Búsqueda de issues | cada 6 h | ≤ 8 búsquedas (cuota de búsqueda, aparte) |
+| Issues guardados | cada 24 h | 1 petición cada uno, máx. 20 |
+| Metadatos de repos de issues | cada 7 días | 1 petición cada uno (con ETag), máx. 15 |
+
+- `r` sincroniza la pestaña actual en segundo plano; nada se pide al dibujar.
+- Las peticiones van en serie (sin concurrencia), como pide GitHub.
+- La cuota *core* es compartida con My Projects: se para con una reserva de
+  10 peticiones y lo pendiente sigue en la siguiente sincronización. La cuota
+  de búsqueda se registra aparte y se deja 1 de reserva.
+- Ante un límite (403/429 con `x-ratelimit-remaining: 0`, o `retry-after`) se
+  respeta el momento indicado: hasta entonces ni la sincronización automática
+  ni `r` vuelven a pedir, y la cabecera dice a qué hora se puede reintentar.
+  Otros errores usan el mismo *backoff* que las fuentes.
+- Sin red todo se lee de SQLite; la cabecera muestra la última sincronización.
+- La búsqueda no usa validadores HTTP: sus resultados cambian con cada
+  actualización y el intervalo de 6 h protege la cuota.
+
 ## CLI
 
 ```sh
-sentri github sync [--list-only]
+sentri github sync [--scope mine|open-source|contributions|all] [--list-only]
+sentri github auth status [--check] | set [--no-verify] | remove
 sentri github repos [--sort activity|pushed|stars|updated|created|name] [consulta…]
 sentri github stack
 sentri github insights
+sentri github open-source [--sort activity|release|starred|stars|name] [consulta…]   # alias: oss
+sentri github issues [--sort score|updated|created|repo] [consulta…]
+sentri github suggest
+sentri github follow|unfollow|ignore <owner/repo>
+sentri github note <owner/repo> [texto…]          # sin texto la borra
+sentri github save|dismiss|unmark <owner/repo#n | id>
+sentri github issue-note <owner/repo#n | id> [texto…]
 ```
 
-Solo `sync` usa la red.
+Solo `sync`, `auth status --check`, `auth set` (al verificar) y `follow` de
+un repositorio aún no guardado usan la red, siempre con `GET`.
 
 ## Datos guardados
 
 Migración 0009 ([database.md](database.md)): `github_repos` (repositorio y
 análisis en JSON), `github_repo_snapshots` (fotos diarias),
-`github_sync` (estado, cuota, errores, *backoff*) y `github_http_cache`
-(ETag / Last-Modified por URL). Ningún token. Borrar estas tablas solo obliga
-a sincronizar de nuevo.
+`github_sync` (estado, cuota *core*, errores, *backoff*) y `github_http_cache`
+(ETag / Last-Modified por URL).
+
+Migración 0010: `github_oss_repos` (proyectos de otros y su actividad),
+`github_stars`, `github_tracking` (seguir/ignorar/nota), `github_issues`
+(caché de búsqueda), `github_issue_marks` (guardado/descartado/nota) y
+`github_sync_resources` (estado por recurso y cuota de búsqueda).
+
+Ningún token. Borrar las cachés solo obliga a sincronizar de nuevo; tus
+decisiones están en `github_tracking` y `github_issue_marks`.
+
+## Limitaciones
+
+- Las estrellas son las **públicas**: si tu perfil oculta las estrellas,
+  la lista llega vacía.
+- La actividad reciente se cuenta en una página de 100 issues/PRs; en
+  proyectos muy grandes las cifras son mínimos (se indica).
+- Las estadísticas de commits pueden tardar (GitHub responde 202 mientras las
+  calcula); hasta entonces un proyecto no puede ser «muy activo».
+- La búsqueda devuelve como mucho 50 issues por consulta; `incomplete_results`
+  se avisa en el resumen.
