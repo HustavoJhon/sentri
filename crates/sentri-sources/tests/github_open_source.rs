@@ -71,17 +71,19 @@ async fn star_pages_carry_dates_and_drop_own_and_private_repositories() {
         .starred_page("me", 1, &Validators::default())
         .await
         .unwrap();
+    assert_eq!(answer.value.listed, 4, "GitHub's count, before filtering");
     let names: Vec<&str> = answer
         .value
+        .stars
         .iter()
         .map(|s| s.repo.full_name.as_str())
         .collect();
     assert_eq!(names, ["tokio-rs/axum", "someone/old"]);
     assert_eq!(
-        answer.value[0].starred_at.unwrap().to_rfc3339(),
+        answer.value.stars[0].starred_at.unwrap().to_rfc3339(),
         "2026-11-01T10:00:00+00:00"
     );
-    assert!(answer.value[1].repo.archived, "archived flag kept");
+    assert!(answer.value.stars[1].repo.archived, "archived flag kept");
     assert_eq!(answer.validators.etag.as_deref(), Some("W/\"stars-v1\""));
     assert_eq!(answer.rate_limit.unwrap().remaining, 41);
     let requests = server.received_requests().await.unwrap();

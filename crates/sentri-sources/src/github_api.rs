@@ -424,6 +424,16 @@ pub struct Starred {
     pub starred_at: Option<DateTime<Utc>>,
 }
 
+/// One page of stars.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StarPage {
+    /// Public repositories of others.
+    pub stars: Vec<Starred>,
+    /// Items GitHub returned before filtering (a page under
+    /// [`PER_PAGE`] is the last).
+    pub listed: usize,
+}
+
 /// One page of issue search.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct SearchPage {
@@ -570,7 +580,7 @@ impl GitHubApi {
         user: &str,
         page: usize,
         validators: &Validators,
-    ) -> Result<Answer<Vec<Starred>>, FetchError> {
+    ) -> Result<Answer<StarPage>, FetchError> {
         let url = self.starred_url(user, page);
         let fetched = self
             .http
@@ -606,7 +616,10 @@ impl GitHubApi {
             })
             .collect();
         Ok(Answer {
-            value: stars,
+            value: StarPage {
+                stars,
+                listed: items.len(),
+            },
             validators: fetched.validators,
             rate_limit: fetched.rate_limit,
         })
