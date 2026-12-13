@@ -1,6 +1,6 @@
 # ADR-0010: Búsqueda, GitHub Intelligence y Google Calendar
 
-- Estado: aceptada (fase 1 hecha; fases 2–4 pendientes)
+- Estado: aceptada (fase 1 hecha; fase 2 en curso; fases 3–4 pendientes)
 - Fecha: 2026-12-11
 
 ## Contexto (auditoría)
@@ -58,17 +58,73 @@ No se añaden secciones por cada idea. El sidebar actual ya cubre *Discover*,
   discreta con los filtros activos, panel contextual, limpiar todo y la
   selección conservada por identificador al recargar.
 
-### Fase 2 — GitHub Intelligence (My Projects y matching)
+### Fase 2 — GitHub Intelligence (My Projects)
 
-- El cliente HTTP existente (`SafeClient`) se reutiliza y la caché de GitHub pasa a SQLite
-  (`github_repos`, `github_cache` con ETag por URL), sin borrar la caché de
-  ficheros actual hasta migrarla.
-- Análisis local y determinista: lenguajes (bytes por repo), topics y
-  tecnologías detectadas por manifiestos (`Cargo.toml`, `package.json`,
-  `Dockerfile`…). Una tecnología vista en un solo repo es *detectada*; en
-  varios repos con actividad, *recurrente*. Solo las recurrentes pesan en el
-  scoring, con motivos legibles (`Rust + Open Source + Remote`).
-- Repos archivados, forks y los que el usuario excluya no cuentan.
+**Auditoría previa (2026-12-12).** Lo que ya existía:
+
+- `sentri_app::profile`: `GET /users/{u}` (perfil y avatar) y
+  `GET /users/{u}/repos?type=owner&sort=pushed&per_page=30` para
+  `GitHubSignals` (lenguajes y topics de 30 repos, sin forks), ambos cacheados
+  24 h en ficheros JSON. Las señales generan un interés sintético para el
+  ranking de Open Source.
+- `sentri_sources::github`: conector de búsqueda (repos e issues) que convierte
+  resultados en oportunidades; token opcional por `token_env`.
+- `SafeClient`: validadores `ETag`/`Last-Modified` y `304`, pero sin cabeceras
+  de cuota ni distinción de rate limit (un 403 era un error más).
+- `source_state`: salud y *back-off* exponencial por fuente.
+- No había almacén seguro de secretos: el único mecanismo es `token_env` (el
+  token vive en el entorno, nunca en ficheros ni en SQLite).
+
+**Documentación de la API verificada** (docs.github.com): 60 peticiones/h sin
+token y 5000/h con token; un `304` solo no consume cuota si la petición lleva
+`Authorization`; rate limit = 403/429 con `x-ratelimit-remaining: 0` (esperar a
+`x-ratelimit-reset`) o con `retry-after`; peticiones **en serie**, no
+concurrentes; `/users/{u}/repos` devuelve solo repos públicos e incluye
+`topics`; `/repos/{r}/languages` da bytes por lenguaje;
+`/stats/participation` da 52 semanas de commits (`all`/`owner`, sin merges) y
+puede responder `202` mientras GitHub lo calcula; `/git/trees/{rama}?recursive=1`
+acepta el nombre de la rama y se trunca a 100 000 entradas.
+
+**Decisiones:**
+
+- Una sola entrada **GitHub** en el sidebar con pestañas *Repos*, *Stack* e
+  *Insights* (My Projects) y *Open Source* / *Contributions* reservadas para la
+  fase 3. La búsqueda global sigue en todas partes: en GitHub, `/` filtra los
+  repos y `Tab` dentro de la barra lleva el texto a la búsqueda global.
+- Capas: `sentri_core::github` (modelo, detector de tecnologías, actividad,
+  perfil y recomendaciones; puro y testeable), `sentri_sources::github_api`
+  (cliente REST de solo lectura sobre `SafeClient`), `sentri_storage::github`
+  (migración 0009) y `sentri_app::github` (sincronización).
+- Persistencia en SQLite: `github_repos` (metadatos y análisis por repo),
+  `github_repo_snapshots` (stars/forks/issues por día, para hablar de
+  crecimiento solo cuando hay historial) y `github_sync` (última sincronización,
+  ETag del listado, cuota y *back-off*). La caché de ficheros del perfil y el
+  avatar se mantiene; las señales de ranking se calculan desde la tabla cuando
+  existe, así no se descarga dos veces la lista de repos.
+- Sincronización incremental: el listado se pide con ETag; el análisis
+  profundo (árbol, lenguajes, releases, PRs abiertos, participación) solo para
+  repos cuyo `pushed_at` cambió o cuyo análisis tiene más de 7 días, en serie y
+  con un presupuesto que deja margen en la cuota. Los manifiestos se leen de
+  `raw.githubusercontent.com` (no consumen cuota de la API). Lo que no cabe en
+  la cuota queda «pendiente» para la siguiente sincronización.
+- Automática: al arrancar, como mucho una vez al día, solo el listado (como
+  hacían las señales). Al abrir GitHub, sincronización completa si la última
+  tiene más de 6 h. Manual con `r`. Nunca durante el render ni bloqueando la
+  interfaz; sin red se muestran los últimos datos con su fecha.
+- Detección: *detectada* = evidencia directa (manifiesto, dependencia
+  declarada, fichero característico, bytes de lenguaje); *inferida* = señal
+  indirecta (topic, driver de base de datos, servicio en compose sin
+  configuración propia). Una tecnología detectada describe un repo, no una
+  habilidad del usuario.
+- Estados con criterios fijos: archivado (flag de GitHub), activo (push ≤ 30
+  días), ocasional (31–180), sin actividad reciente (> 180). Nunca «terminado»
+  ni «abandonado», ni porcentajes de progreso.
+- Recomendaciones por reglas, cada una con qué, por qué, evidencia y acción.
+  Dependencias desactualizadas **no** se recomiendan: verificarlo exige
+  consultar registros externos (crates.io, npm), fuera del alcance.
+- Repos privados: solo con `include_private = true` **y** un token en
+  `token_env` (fine-grained, «Metadata: read» y «Contents: read»). Sin eso solo
+  se consulta lo público. Ninguna escritura en GitHub.
 
 ### Fase 3 — Open Source (starred) y contribuciones
 
@@ -76,7 +132,7 @@ No se añaden secciones por cada idea. El sidebar actual ya cubre *Discover*,
   `good first issue` / `help wanted` sin asignar (Search API, una consulta por
   lote de repos), actividad por `pushed_at`. Estados derivados de fechas
   reales (activo, poca actividad, archivado); nunca un «progreso».
-- Peticiones condicionales con ETag (un 304 no consume cuota), frecuencia
+- Peticiones condicionales con ETag (un 304 autenticado no consume cuota), frecuencia
   configurable, concurrencia limitada, respeto de `X-RateLimit-*` y
   `Retry-After`. Solo lectura: ningún permiso de escritura, ningún POST.
 - Token opcional: *fine-grained* sin permisos (acceso de solo lectura a repos
