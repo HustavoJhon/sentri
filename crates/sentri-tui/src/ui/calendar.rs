@@ -16,9 +16,11 @@ use sentri_core::calendar::SyncState;
 
 use super::widgets::panel;
 use crate::state::calendar::{
-    CalInput, CalItem, CalView, CalendarState, Dialog, first_of_month, week_start_on,
+    CalInput, CalItem, CalView, CalendarState, ConflictChoice, Dialog, first_of_month,
+    week_start_on,
 };
 use crate::theme::Theme;
+use sentri_core::calendar::Field;
 
 const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const WEEKDAYS_SUNDAY: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -462,6 +464,9 @@ fn detail(frame: &mut Frame, area: Rect, e: &sentri_core::CalendarEntry, theme: 
     if e.google.is_some() {
         actions.push("u keep only here");
     }
+    if e.sync_state == SyncState::Conflict {
+        actions.insert(1, "r resolve conflict");
+    }
     if e.opportunity_id.is_some() {
         actions.push("i opportunity");
     }
@@ -490,9 +495,85 @@ fn confirm(frame: &mut Frame, area: Rect, theme: &Theme, title: &str, lines: Vec
     );
 }
 
+fn show_field(fields: &sentri_core::calendar::EventFields, field: Field) -> String {
+    let at = |t: chrono::DateTime<Utc>| {
+        if fields.all_day {
+            t.format("%a %d %b %Y").to_string()
+        } else {
+            t.with_timezone(&Local).format("%a %d %b %H:%M").to_string()
+        }
+    };
+    let text = match field {
+        Field::Title => fields.title.clone(),
+        Field::Description => fields.description.clone().unwrap_or_else(|| "—".into()),
+        Field::Location => fields.location.clone().unwrap_or_else(|| "—".into()),
+        Field::Start => at(fields.starts_at),
+        Field::End => fields.ends_at.map_or_else(|| "—".into(), at),
+        Field::AllDay => if fields.all_day { "yes" } else { "no" }.into(),
+        Field::TimeZone => fields.time_zone.clone().unwrap_or_else(|| "local".into()),
+    };
+    text.lines()
+        .next()
+        .unwrap_or_default()
+        .chars()
+        .take(40)
+        .collect()
+}
+
+fn conflict(frame: &mut Frame, area: Rect, choice: &ConflictChoice, theme: &Theme) {
+    let mine = choice.entry.fields();
+    let mut lines = vec![
+        Line::from(Span::styled(choice.entry.title.clone(), theme.title())),
+        Line::from(Span::styled(
+            "Changed here and in Google Calendar. Choose a version per field:",
+            theme.muted(),
+        )),
+        Line::default(),
+    ];
+    for (i, (field, google)) in choice.fields.iter().enumerate() {
+        let selected = i == choice.cursor;
+        let pick = |on: bool| {
+            if on {
+                Style::new().fg(theme.p.green).add_modifier(Modifier::BOLD)
+            } else {
+                theme.muted()
+            }
+        };
+        lines.push(Line::from(vec![
+            Span::styled(if selected { "▌" } else { " " }, theme.accent()),
+            Span::styled(format!("{:<12}", field.label()), theme.title()),
+            Span::styled(
+                format!("◉ here: {:<40}", show_field(&mine, *field)),
+                pick(!google),
+            ),
+            Span::raw("  "),
+            Span::styled(
+                format!("◉ Google: {}", show_field(&choice.remote, *field)),
+                pick(*google),
+            ),
+        ]));
+    }
+    lines.push(Line::default());
+    lines.push(Line::from(Span::styled(
+        "j/k field · Space switch · g all Google · m all mine · Enter apply here · Esc later",
+        theme.muted(),
+    )));
+    lines.push(Line::from(Span::styled(
+        "Nothing is sent to Google now; publish (p) afterwards if your version should win.",
+        theme.muted(),
+    )));
+    let popup = super::widgets::centered(area, 120, u16::try_from(lines.len() + 2).unwrap_or(12));
+    frame.render_widget(ratatui::widgets::Clear, popup);
+    frame.render_widget(
+        Paragraph::new(lines).block(panel(theme, "Conflict", true)),
+        popup,
+    );
+}
+
 fn draw_dialog(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
     match &c.dialog {
         None => {}
+        Some(Dialog::Conflict(choice)) => conflict(frame, area, choice, theme),
         Some(Dialog::Detail(e)) => detail(frame, area, e, theme),
         Some(Dialog::Publish(e)) => {
             let what = match e.sync_state {

@@ -425,7 +425,9 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         | Effect::SyncCalendar
         | Effect::PublishEntry(_)
         | Effect::DeleteInGoogle(_)
-        | Effect::UnlinkEntry(_)) => execute_calendar(app, calendar, tx),
+        | Effect::UnlinkEntry(_)
+        | Effect::LoadConflict(_)
+        | Effect::ResolveConflict(..)) => execute_calendar(app, calendar, tx),
         detail @ (Effect::LoadDetail(_)
         | Effect::LoadImage(_)
         | Effect::OpenEditor(_)
@@ -785,6 +787,25 @@ fn execute_calendar(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
             Effect::DeleteInGoogle(id) => match app.delete_entry_in_google(id).await {
                 Ok(()) => Msg::CalendarChanged("Deleted in Google Calendar and here".into()),
                 Err(e) => Msg::CalendarFailed(format!("Not deleted: {e}")),
+            },
+            Effect::LoadConflict(id) => {
+                match (app.calendar_entry(id).await, app.entry_conflict(id).await) {
+                    (Ok(entry), Ok(Some(conflict))) => {
+                        Msg::Conflict(Box::new(entry), Box::new(conflict.remote))
+                    }
+                    (Ok(_), Ok(None)) => Msg::CalendarChanged("No conflict left".into()),
+                    (Err(e), _) | (_, Err(e)) => Msg::CalendarFailed(format!("Conflict: {e}")),
+                }
+            }
+            Effect::ResolveConflict(id, fields) => match app.resolve_conflict(id, &fields).await {
+                Ok(e) if e.sync_state == sentri_core::calendar::SyncState::Synced => {
+                    Msg::CalendarChanged(format!("\"{}\" now matches Google Calendar", e.title))
+                }
+                Ok(e) => Msg::CalendarChanged(format!(
+                    "Resolved here; Google still has its version of \"{}\" — p publishes yours",
+                    e.title
+                )),
+                Err(e) => Msg::CalendarFailed(format!("Not resolved: {e}")),
             },
             Effect::UnlinkEntry(id) => match app.keep_only_here(id).await {
                 Ok(e) => Msg::CalendarChanged(format!(

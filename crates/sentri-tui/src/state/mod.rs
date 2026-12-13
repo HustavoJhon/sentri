@@ -479,6 +479,9 @@ pub enum Effect {
     DeleteInGoogle(i64),
     /// Keep an entry only in SENTRI.
     UnlinkEntry(i64),
+    LoadConflict(i64),
+    /// Settle a conflict here (nothing is sent to Google).
+    ResolveConflict(i64, Vec<sentri_core::calendar::Field>),
     SaveSettings(Vec<(String, String)>),
     SaveSource {
         original: Option<String>,
@@ -638,6 +641,11 @@ pub enum Msg {
     GoogleStatus(Box<sentri_app::GoogleStatus>),
     /// A calendar action failed; the calendar and its state reload.
     CalendarFailed(String),
+    /// An entry and Google's version of it.
+    Conflict(
+        Box<sentri_core::CalendarEntry>,
+        Box<sentri_core::calendar::EventFields>,
+    ),
     Activity(std::collections::BTreeMap<chrono::NaiveDate, sentri_app::DayActivity>),
     DayEntries(chrono::NaiveDate, Vec<sentri_app::DayEntry>),
     Profile(ProfileState),
@@ -1041,6 +1049,10 @@ impl State {
                 self.calendar.google = Some(status);
                 return Vec::new();
             }
+            Msg::Conflict(entry, remote) => {
+                self.calendar.open_conflict(*entry, *remote);
+                return Vec::new();
+            }
             Msg::CalendarChanged(text) => {
                 self.detail_requested = None;
                 (text, Level::Success)
@@ -1069,6 +1081,8 @@ impl State {
             CalEffect::DeleteInGoogle(id) => vec![Effect::DeleteInGoogle(id)],
             CalEffect::Publish(id) => vec![Effect::PublishEntry(id)],
             CalEffect::Unlink(id) => vec![Effect::UnlinkEntry(id)],
+            CalEffect::LoadConflict(id) => vec![Effect::LoadConflict(id)],
+            CalEffect::Resolve(id, fields) => vec![Effect::ResolveConflict(id, fields)],
             CalEffect::Sync => vec![Effect::SyncCalendar],
             CalEffect::OpenLink(url) => vec![Effect::OpenUrl(url)],
             CalEffect::Schedule(id) => vec![Effect::Schedule(id)],
@@ -2231,6 +2245,7 @@ impl State {
             msg @ (Msg::Calendar(_)
             | Msg::GoogleStatus(_)
             | Msg::CalendarFailed(_)
+            | Msg::Conflict(..)
             | Msg::CalendarChanged(_)) => return self.on_calendar_msg(msg),
             Msg::Activity(days) => self.history.set_activity(days),
             Msg::Profile(profile) => self.profile = profile,

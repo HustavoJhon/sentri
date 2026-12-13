@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveTime, TimeZone, Utc};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use sentri_app::{CalendarData, GoogleStatus, NewEntry};
-use sentri_core::calendar::{Origin, SyncState};
+use sentri_core::calendar::{EventFields, Field, Origin, SyncState};
 use sentri_core::{CalendarEntry, Category, EntryKind, FeedItem, OpportunityId};
 
 use crate::input::LineInput;
@@ -137,6 +137,43 @@ pub enum Dialog {
     Delete(Box<CalendarEntry>),
     /// Asks before sending an entry to Google Calendar.
     Publish(Box<CalendarEntry>),
+    /// Both versions of an entry changed here and in Google.
+    Conflict(Box<ConflictChoice>),
+}
+
+/// Choosing, field by field, between your version and Google's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConflictChoice {
+    pub entry: CalendarEntry,
+    pub remote: EventFields,
+    /// Fields that differ, with `true` when Google's value is chosen.
+    pub fields: Vec<(Field, bool)>,
+    pub cursor: usize,
+}
+
+impl ConflictChoice {
+    pub fn new(entry: CalendarEntry, remote: EventFields) -> Self {
+        let fields = entry
+            .fields()
+            .changed(&remote)
+            .into_iter()
+            .map(|f| (f, false))
+            .collect();
+        Self {
+            entry,
+            remote,
+            fields,
+            cursor: 0,
+        }
+    }
+
+    pub fn from_google(&self) -> Vec<Field> {
+        self.fields
+            .iter()
+            .filter(|(_, google)| *google)
+            .map(|(f, _)| *f)
+            .collect()
+    }
 }
 
 /// Work the calendar asks the runtime to do.
@@ -153,6 +190,10 @@ pub enum CalEffect {
     Publish(i64),
     /// Keep only in SENTRI, dropping the Google link.
     Unlink(i64),
+    /// Read the Google version of an entry in conflict.
+    LoadConflict(i64),
+    /// Settle a conflict here, taking these fields from Google.
+    Resolve(i64, Vec<Field>),
     /// Read changes from Google Calendar.
     Sync,
     OpenLink(String),
@@ -298,6 +339,13 @@ fn to_item(
 }
 
 impl CalendarState {
+    /// Opens the conflict of `entry` with Google's version.
+    pub fn open_conflict(&mut self, entry: CalendarEntry, remote: EventFields) {
+        self.dialog = Some(Dialog::Conflict(Box::new(ConflictChoice::new(
+            entry, remote,
+        ))));
+    }
+
     /// Range to load for the current cursor and view (generous, so moving
     /// around rarely needs a new query).
     fn range(&self) -> (NaiveDate, NaiveDate) {
@@ -474,7 +522,37 @@ impl CalendarState {
                 Some('y' | 'Y') => vec![CalEffect::Delete(entry.id)],
                 _ => Vec::new(),
             },
+            Dialog::Conflict(mut choice) => {
+                let last = choice.fields.len().saturating_sub(1);
+                match key.code {
+                    KeyCode::Esc => {
+                        return vec![CalEffect::Message("Conflict kept for later.".into())];
+                    }
+                    KeyCode::Enter => {
+                        return vec![CalEffect::Resolve(choice.entry.id, choice.from_google())];
+                    }
+                    KeyCode::Up | KeyCode::Char('k') => {
+                        choice.cursor = choice.cursor.saturating_sub(1);
+                    }
+                    KeyCode::Down | KeyCode::Char('j') => {
+                        choice.cursor = (choice.cursor + 1).min(last);
+                    }
+                    KeyCode::Char(' ') | KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
+                        if let Some((_, google)) = choice.fields.get_mut(choice.cursor) {
+                            *google = !*google;
+                        }
+                    }
+                    KeyCode::Char('g') => choice.fields.iter_mut().for_each(|(_, g)| *g = true),
+                    KeyCode::Char('m') => choice.fields.iter_mut().for_each(|(_, g)| *g = false),
+                    _ => {}
+                }
+                self.dialog = Some(Dialog::Conflict(choice));
+                Vec::new()
+            }
             Dialog::Detail(entry) => match ch {
+                Some('r') if entry.sync_state == SyncState::Conflict => {
+                    vec![CalEffect::LoadConflict(entry.id)]
+                }
                 Some('p') => self.ask_publish(entry),
                 Some('x') => {
                     self.dialog = Some(Dialog::Delete(entry));
@@ -807,5 +885,29 @@ mod tests {
             Some(vec![CalEffect::Sync])
         );
         assert!(synced.syncing);
+    }
+
+    #[test]
+    fn conflicts_are_resolved_field_by_field() {
+        let mut mine = entry(8, SyncState::Conflict, true);
+        mine.location = Some("Room 4".into());
+        let mut remote = mine.fields();
+        remote.title = "Renamed in Google".into();
+        remote.location = None;
+        let mut c = with_entry(mine.clone());
+        c.open_conflict(mine, remote);
+        let Some(Dialog::Conflict(choice)) = &c.dialog else {
+            panic!("conflict dialog");
+        };
+        assert_eq!(
+            choice.fields,
+            [(Field::Title, false), (Field::Location, false)],
+            "your version by default"
+        );
+        c.on_key(key(KeyCode::Char(' ')));
+        assert_eq!(
+            c.on_key(key(KeyCode::Enter)),
+            Some(vec![CalEffect::Resolve(8, vec![Field::Title])])
+        );
     }
 }
