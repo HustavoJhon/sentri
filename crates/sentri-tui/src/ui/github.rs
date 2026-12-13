@@ -349,8 +349,11 @@ fn activity_lines(p: &Project, view: &ProjectsView, theme: &Theme) -> Vec<Line<'
     let commits = p.analysis.as_ref().and_then(|a| {
         let weeks = a.weekly_commits.as_ref()?;
         let recent = &weeks[weeks.len().saturating_sub(26)..];
+        if recent.iter().all(|&n| n == 0) {
+            return Some("none in the last 26 weeks".to_owned());
+        }
         Some(format!(
-            "{} {} in 12 weeks (all authors)",
+            "{} {} in 12 weeks (26 shown, all authors)",
             sparkline(recent),
             a.commits_in(12).unwrap_or(0)
         ))
