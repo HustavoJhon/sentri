@@ -2,7 +2,7 @@
 //! OAuth credentials, see docs/calendar.md); everything here is local.
 
 use chrono::{DateTime, Utc};
-use sentri_core::calendar::sync_policy;
+use sentri_core::calendar::{DateSource, EventDraft, sync_policy};
 use sentri_core::{CalendarEntry, FeedItem, OpportunityId, SyncPolicy};
 use sentri_storage::NewEntry;
 
@@ -50,6 +50,27 @@ impl Sentri {
     /// register or apply to anything.
     pub async fn schedule(&self, id: OpportunityId) -> Result<Vec<CalendarEntry>, AppError> {
         Ok(self.store().schedule_opportunity(id, Utc::now()).await?)
+    }
+
+    /// The event proposed for an opportunity, to review before saving.
+    pub async fn opportunity_draft(&self, id: OpportunityId) -> Result<EventDraft, AppError> {
+        Ok(sentri_core::calendar::draft_for(
+            &self.store().get(id).await?.opportunity,
+        ))
+    }
+
+    /// Saves the reviewed event of an opportunity in SENTRI's calendar
+    /// (publishing it to Google is a separate, confirmed step).
+    pub async fn add_opportunity_event(
+        &self,
+        id: OpportunityId,
+        entry: &NewEntry,
+        date_source: DateSource,
+    ) -> Result<CalendarEntry, AppError> {
+        Ok(self
+            .store()
+            .save_opportunity_entry(id, entry, date_source, Utc::now())
+            .await?)
     }
 
     /// One entry (hidden ones are not found).
