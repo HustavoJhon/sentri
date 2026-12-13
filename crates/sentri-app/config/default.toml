@@ -92,10 +92,19 @@ max_redirects = 5
 [daemon]
 interval_minutes = 120
 
-# Your public GitHub profile: avatar and name shown in the TUI.
-# Only public data is read (no token).
+# GitHub: your profile card and the GitHub › My Projects section
+# (repositories, detected technologies, recommendations). Read-only: SENTRI
+# never writes to GitHub. Without a token only public data is read, at 60
+# requests per hour. See docs/github.md.
 [github]
 # username = "your-github-user"
+# Name of an environment variable holding a read-only token (never the token
+# itself): raises the quota to 5000 requests per hour.
+# token_env = "SENTRI_GITHUB_TOKEN"
+# Also list your private repositories (needs token_env).
+# include_private = false
+# Sync My Projects when you open it and the data is older than six hours.
+# auto_sync = true
 
 # Calendar preferences. Google Calendar sync is not implemented yet;
 # `sentri calendar-doctor` checks the OAuth setup you can prepare today.
