@@ -52,6 +52,19 @@ y limita longitudes. Las URLs de imagen solo se aceptan con `https://`.
 Sin scraping de LinkedIn ni X, sin cookies de sesión de cuentas personales
 (ver [ADR-0004](adr/0004-no-scraping-of-restricted-platforms.md)).
 
+## GitHub
+
+- Solo lectura: ningún POST, PATCH ni DELETE; ningún permiso de escritura.
+- El token vive solo en la variable de entorno que nombra `token_env`. No se
+  guarda en `config.toml`, SQLite ni logs, no se muestra, y la configuración
+  rechaza valores con forma de token. Se envía solo a `api.github.com` y, para
+  repos privados, a `raw.githubusercontent.com`; las peticiones a la API no
+  siguen redirecciones.
+- Los privados exigen `include_private = true` y token; los repos de otros
+  dueños se descartan del listado.
+- Todo dato de GitHub se trata como no confiable: URLs solo `https`, textos
+  saneados, manifiestos de 512 KB como máximo y nunca ejecutados.
+
 ## Perfil de GitHub e IA
 
 - La card de perfil nunca muestra direcciones IP: si la ubicación, la empresa

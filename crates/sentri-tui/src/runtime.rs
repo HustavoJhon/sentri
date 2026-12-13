@@ -395,6 +395,9 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         }
         Effect::Collect => execute_collect(app, tx),
         Effect::LoadProfile => load_profile(app, tx),
+        github @ (Effect::LoadGitHub | Effect::AutoSyncGitHub | Effect::SyncGitHub) => {
+            execute_github(app, &github, tx);
+        }
         Effect::CalendarDoctor => {
             let d = sentri_app::google::diagnose(&app.config().calendar.credentials_path());
             let failed: Vec<String> = d
@@ -608,6 +611,44 @@ fn load_profile(app: Sentri, tx: UnboundedSender<Msg>) {
             Err(_) => tracing::debug!("GitHub languages unavailable"),
         }
     });
+}
+
+/// GitHub › My Projects: reads SQLite, or syncs in the background. Never
+/// blocks the interface; the network is only touched by a sync.
+fn execute_github(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
+    let effect = effect.clone();
+    tokio::spawn(async move {
+        match effect {
+            Effect::LoadGitHub => {
+                let msg = match app.github_projects().await {
+                    Ok(view) => Msg::GitHub(Box::new(view)),
+                    Err(e) => Msg::Failed(format!("Could not read GitHub data: {e}")),
+                };
+                let _ = tx.send(msg);
+            }
+            Effect::AutoSyncGitHub => {
+                let due = app
+                    .github_sync_due(chrono::Duration::hours(sentri_app::github::AUTO_SYNC_HOURS))
+                    .await
+                    .unwrap_or(false);
+                if due {
+                    let _ = tx.send(Msg::GitHubSyncing);
+                    sync_github(&app, &tx).await;
+                }
+            }
+            Effect::SyncGitHub => sync_github(&app, &tx).await,
+            _ => {}
+        }
+    });
+}
+
+async fn sync_github(app: &Sentri, tx: &UnboundedSender<Msg>) {
+    let result = app
+        .sync_github(sentri_app::SyncMode::Full)
+        .await
+        .map(|report| report.summary())
+        .map_err(|e| e.to_string());
+    let _ = tx.send(Msg::GitHubSynced(result));
 }
 
 /// History section loads.

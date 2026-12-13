@@ -2,6 +2,7 @@
 
 mod cli;
 mod doctor;
+mod github;
 mod output;
 
 use std::path::PathBuf;
@@ -143,6 +144,7 @@ fn config_command(cmd: &ConfigCommand, path: &std::path::Path) -> Result<()> {
 async fn run(app: &Sentri, command: Command) -> Result<()> {
     match command {
         Command::Add(args) => add(app, args).await?,
+        Command::Github(command) => github::run(app, command).await?,
         Command::Edit {
             id,
             fields,

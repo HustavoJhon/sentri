@@ -13,6 +13,7 @@ mod detail;
 mod editor;
 mod feed;
 mod filters;
+mod github;
 mod history;
 pub mod image;
 mod onboarding;
@@ -231,6 +232,7 @@ fn draw_body(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme) {
     match state.current() {
         Section::Dashboard => dashboard::render(frame, main, state, theme),
         Section::Sources => sources::render(frame, main, state, theme),
+        Section::GitHub => github::render(frame, main, state, theme),
         Section::Settings => settings::render(frame, main, state, theme),
         Section::Calendar if state.detail_open => detail::render(frame, main, state, theme),
         Section::Calendar => calendar::render(frame, main, &state.calendar, theme),
@@ -420,6 +422,21 @@ fn hints(state: &State) -> Vec<(String, &'static str)> {
             ("+", "new"),
         ]),
         Section::Settings => fixed(&[("Enter", "edit"), ("ctrl-s", "save")]),
+        Section::GitHub => {
+            let mut keys = fixed(&[("t", "tab"), ("j/k", "move")]);
+            keys.extend(
+                [
+                    (KeyAction::Reload, "sync"),
+                    (KeyAction::Search, "search"),
+                    (KeyAction::Sort, "sort"),
+                    (KeyAction::Filters, "state"),
+                    (KeyAction::Open, "open"),
+                ]
+                .into_iter()
+                .map(|(a, w)| (key_of(state, a), w)),
+            );
+            keys
+        }
         Section::Dashboard => [
             (KeyAction::Collect, "collect now"),
             (KeyAction::Search, "search"),
@@ -569,6 +586,64 @@ mod tests {
         assert!(screen.contains("SENTRI recommendation"));
         assert!(screen.contains("Matches interest 'AI'"));
         assert!(screen.contains('★'));
+    }
+
+    #[test]
+    fn github_section_draws_from_stored_data_only() {
+        use sentri_core::github::{Analysis, Project, Repo};
+        let mut state = State {
+            section: Section::ALL
+                .iter()
+                .position(|s| *s == Section::GitHub)
+                .unwrap(),
+            ..State::default()
+        };
+        let screen = render(140, 40, &mut state);
+        assert!(screen.contains("Loading"), "before the first read");
+        let now = chrono::Utc::now();
+        let repo = Repo {
+            id: 1,
+            name: "sentri".into(),
+            full_name: "me/sentri".into(),
+            html_url: "https://github.com/me/sentri".into(),
+            description: Some("Opportunity radar".into()),
+            language: Some("Rust".into()),
+            pushed_at: Some(now - chrono::Duration::days(2)),
+            stars: 7,
+            ..Repo::default()
+        };
+        let project = Project {
+            repo,
+            analysis: Some(Analysis {
+                languages: vec![("Rust".into(), 100)],
+                weekly_commits: Some(vec![0, 2, 5]),
+                ..Analysis::default()
+            }),
+            ..Project::default()
+        };
+        let stack = sentri_core::github::StackProfile::build(std::slice::from_ref(&project), now);
+        state.on_msg(Msg::GitHub(Box::new(sentri_app::ProjectsView {
+            account: Some("me".into()),
+            projects: vec![project],
+            stack,
+            now,
+            ..sentri_app::ProjectsView::default()
+        })));
+        let screen = render(140, 40, &mut state);
+        assert!(screen.contains("1 repos · 1 active"), "{screen}");
+        assert!(screen.contains("never synced"));
+        assert!(screen.contains("sentri"));
+        assert!(screen.contains("pushed in the last"), "criteria shown");
+        assert!(screen.contains("https://github.com/me/sentri"));
+        state.github.tab = crate::state::github::Tab::Stack;
+        let screen = render(140, 40, &mut state);
+        assert!(screen.contains("100.0%"), "{screen}");
+        assert!(screen.contains("not experience"));
+        state.github.tab = crate::state::github::Tab::Contributions;
+        assert!(render(140, 40, &mut state).contains("next phase"));
+        for (w, h) in [(40, 10), (20, 5), (80, 24)] {
+            render(w, h, &mut state);
+        }
     }
 
     #[test]

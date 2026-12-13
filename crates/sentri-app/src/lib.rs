@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod collect;
 pub mod config;
 pub mod daemon;
+pub mod github;
 pub mod google;
 pub mod image_source;
 pub mod images;
@@ -26,6 +27,7 @@ pub use config::{
     HttpConfig, ImageMode, OnboardingConfig, SourceConfig, UiConfig,
 };
 pub use daemon::DaemonError;
+pub use github::{ProjectsView, SyncMode, SyncReport, TokenStatus};
 pub use images::{ImageError, Thumbnail};
 pub use links::{AddLinkError, AddOutcome, LinkOverrides};
 pub use profile::{GitHubProfile, GitHubSignals, Lookup};

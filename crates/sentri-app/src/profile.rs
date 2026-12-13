@@ -133,6 +133,10 @@ pub struct GitHubSignals {
     pub languages: Vec<String>,
     /// Most repeated repository topics first.
     pub topics: Vec<String>,
+    /// Technologies detected in several of your repositories (My
+    /// Projects analysis); empty until it ran.
+    #[serde(default)]
+    pub technologies: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -153,6 +157,38 @@ impl GitHubSignals {
     pub fn from_repos(body: &[u8]) -> Result<Self, AppError> {
         let repos: Vec<Repo> = serde_json::from_slice(body)
             .map_err(|e| AppError::Profile(format!("unexpected GitHub response: {e}")))?;
+        Ok(Self::count(
+            repos
+                .iter()
+                .filter(|r| !r.fork)
+                .map(|r| (r.language.as_deref(), r.topics.as_slice())),
+        ))
+    }
+
+    /// From the repositories My Projects stored (most recently pushed
+    /// first) and their recurrent technologies.
+    pub fn from_projects(
+        projects: &[sentri_core::github::Project],
+        stack: &sentri_core::github::StackProfile,
+    ) -> Self {
+        let mut signals = Self::count(
+            projects
+                .iter()
+                .filter(|p| !p.repo.fork && p.missing_since.is_none())
+                .map(|p| (p.repo.language.as_deref(), p.repo.topics.as_slice())),
+        );
+        signals.technologies = stack
+            .recurrent
+            .iter()
+            .filter_map(|id| stack.tech(id))
+            .map(|t| t.name.to_lowercase())
+            .take(Self::TOPICS)
+            .collect();
+        signals
+    }
+
+    /// Languages and topics, most repeated first; ties keep input order.
+    fn count<'a>(repos: impl Iterator<Item = (Option<&'a str>, &'a [String])>) -> Self {
         let mut languages: Vec<(String, usize)> = Vec::new();
         let mut topics: Vec<(String, usize)> = Vec::new();
         let bump = |list: &mut Vec<(String, usize)>, raw: &str| {
@@ -169,11 +205,11 @@ impl GitHubSignals {
                 None => list.push((term, 1)),
             }
         };
-        for repo in repos.iter().filter(|r| !r.fork) {
-            if let Some(language) = &repo.language {
+        for (language, repo_topics) in repos {
+            if let Some(language) = language {
                 bump(&mut languages, language);
             }
-            for topic in &repo.topics {
+            for topic in repo_topics {
                 bump(&mut topics, topic);
             }
         }
@@ -182,14 +218,15 @@ impl GitHubSignals {
             list.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
             list.into_iter().take(n).map(|(t, _)| t).collect()
         };
-        Ok(Self {
+        Self {
             languages: top(languages, Self::LANGUAGES),
             topics: top(topics, Self::TOPICS),
-        })
+            technologies: Vec::new(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.languages.is_empty() && self.topics.is_empty()
+        self.languages.is_empty() && self.topics.is_empty() && self.technologies.is_empty()
     }
 
     /// An interest used only for ranking (never written to the config):
@@ -206,7 +243,13 @@ impl GitHubSignals {
         };
         Some(Interest {
             name,
-            keywords: self.languages.iter().chain(&self.topics).cloned().collect(),
+            keywords: self
+                .languages
+                .iter()
+                .chain(&self.topics)
+                .chain(&self.technologies)
+                .cloned()
+                .collect(),
             categories: vec![Category::OpenSource],
             priority: Priority::Medium,
         })
@@ -312,15 +355,24 @@ impl Sentri {
         serde_json::from_slice(&bytes).ok()
     }
 
-    /// Downloads repository languages and topics when the cache is older
-    /// than a day. Returns `Ok(None)` when no username is configured.
-    pub async fn refresh_github_signals(&self) -> Result<Option<GitHubSignals>, AppError> {
-        self.refresh_github_signals_at(API).await
+    /// Writes the signals the feed reads (see [`Self::cached_github_signals`]).
+    pub(crate) fn save_github_signals(&self, username: &str, signals: &GitHubSignals) {
+        if let Ok(json) = serde_json::to_vec(signals) {
+            write_cache(&self.signals_cache(username), &json);
+        }
     }
 
-    async fn refresh_github_signals_at(
+    /// Refreshes the signals when the cache is older than a day, through the
+    /// same repository listing as GitHub › My Projects (one conditional
+    /// request per 100 repositories, no analysis), so the list is never
+    /// downloaded twice. Returns `Ok(None)` when no username is configured.
+    pub async fn refresh_github_signals(&self) -> Result<Option<GitHubSignals>, AppError> {
+        self.refresh_github_signals_with(&self.github_api()).await
+    }
+
+    async fn refresh_github_signals_with(
         &self,
-        api: &str,
+        api: &sentri_sources::GitHubApi,
     ) -> Result<Option<GitHubSignals>, AppError> {
         let config = self.config();
         let Some(username) = config.github.username.as_deref().filter(|u| !u.is_empty()) else {
@@ -337,16 +389,28 @@ impl Sentri {
         {
             return Ok(Some(signals));
         }
-        let body = self
-            .github_get(
-                api,
-                &format!("users/{username}/repos?type=owner&sort=pushed&per_page=30"),
-            )
-            .await?;
-        let signals = GitHubSignals::from_repos(&body)?;
-        if let Ok(json) = serde_json::to_vec(&signals) {
-            write_cache(&cache, &json);
+        let listed_recently = self
+            .store()
+            .github_sync(username)
+            .await?
+            .listed_at
+            .is_some_and(|t| {
+                chrono::Utc::now() - t < chrono::Duration::hours(crate::github::LIST_REFRESH_HOURS)
+            });
+        if !listed_recently {
+            // Writes the signals cache on success.
+            self.sync_github_with(api, crate::github::SyncMode::ListOnly)
+                .await?;
         }
+        // Signals need no history: today's snapshot is enough.
+        let now = chrono::Utc::now();
+        let projects = self
+            .store()
+            .github_projects_since(username, now.date_naive())
+            .await?;
+        let stack = sentri_core::github::StackProfile::build(&projects, now);
+        let signals = GitHubSignals::from_projects(&projects, &stack);
+        self.save_github_signals(username, &signals);
         Ok(Some(signals))
     }
 
@@ -434,15 +498,37 @@ mod tests {
     #[tokio::test]
     async fn repo_signals_are_downloaded_once_and_read_from_cache() {
         let server = MockServer::start().await;
-        let repos = r#"[
-            {"language":"Rust","topics":["cli","tui"],"fork":false},
-            {"language":"Rust","topics":["cli"],"fork":false},
-            {"language":"Go","topics":[],"fork":false},
-            {"language":"PHP","topics":["wordpress"],"fork":true},
-            {"language":null}
-        ]"#;
+        let repo = |id: u32, lang: &str, topics: &str, fork: bool, pushed: &str| {
+            format!(
+                r#"{{"id":{id},"name":"r{id}","full_name":"octocat/r{id}","owner":{{"login":"octocat"}},
+                "html_url":"https://github.com/octocat/r{id}","language":{lang},"topics":{topics},
+                "fork":{fork},"pushed_at":"{pushed}"}}"#
+            )
+        };
+        let repos = format!(
+            "[{},{},{},{},{}]",
+            repo(
+                1,
+                "\"Rust\"",
+                r#"["cli","tui"]"#,
+                false,
+                "2026-12-05T00:00:00Z"
+            ),
+            repo(2, "\"Rust\"", r#"["cli"]"#, false, "2026-12-04T00:00:00Z"),
+            repo(3, "\"Go\"", "[]", false, "2026-12-03T00:00:00Z"),
+            repo(
+                4,
+                "\"PHP\"",
+                r#"["wordpress"]"#,
+                true,
+                "2026-12-02T00:00:00Z"
+            ),
+            repo(5, "null", "[]", false, "2026-12-01T00:00:00Z"),
+        );
+        // The same listing as My Projects: one request per 100 repositories.
         Mock::given(path("/users/octocat/repos"))
-            .and(query_param("per_page", "30"))
+            .and(query_param("per_page", "100"))
+            .and(query_param("type", "owner"))
             .respond_with(ResponseTemplate::new(200).set_body_raw(repos, "application/json"))
             .expect(1)
             .mount(&server)
@@ -450,16 +536,25 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = app(dir.path(), Some("octocat")).await;
         assert_eq!(app.cached_github_signals(), None);
-        let api = format!("{}/", server.uri());
-        let signals = app.refresh_github_signals_at(&api).await.unwrap().unwrap();
+        let base = format!("{}/", server.uri());
+        let api =
+            sentri_sources::GitHubApi::with_bases(app.http().clone(), &base, &base, None).unwrap();
+        let signals = app
+            .refresh_github_signals_with(&api)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(signals.languages, ["rust", "go"], "forks are ignored");
         assert_eq!(signals.topics, ["cli", "tui"]);
         assert_eq!(app.cached_github_signals(), Some(signals.clone()));
-        let again = app.refresh_github_signals_at(&api).await.unwrap();
+        let again = app.refresh_github_signals_with(&api).await.unwrap();
         assert_eq!(again, Some(signals));
 
         let nobody = self::app(dir.path(), None).await;
-        assert_eq!(nobody.refresh_github_signals_at(&api).await.unwrap(), None);
+        assert_eq!(
+            nobody.refresh_github_signals_with(&api).await.unwrap(),
+            None
+        );
         assert_eq!(nobody.cached_github_signals(), None);
     }
 

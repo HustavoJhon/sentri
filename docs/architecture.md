@@ -34,6 +34,13 @@ mismos casos de uso.
 | `sentri-tui` | Interfaz Ratatui. Solo habla con `sentri-app`. | app, core |
 | `sentri-cli` | Binario `sentri` (Clap). Despacha subcomandos y abre la TUI. | app, tui |
 
+GitHub › My Projects atraviesa las capas sin crate propio:
+`sentri_core::github` (modelo, detector de tecnologías, actividad, perfil y
+recomendaciones; puro), `sentri_sources::github_api` (cliente REST de solo
+lectura sobre `SafeClient`), `sentri_storage::github` (tablas `github_*`) y
+`sentri_app::github` (sincronización incremental). La TUI solo lee la vista
+ya calculada ([github.md](github.md)).
+
 Módulos previstos (`calendar`, `applications`, `daemon`, `api`) se crearán como
 crates **cuando se implementen**, no antes (ver ADR-0001). Mientras tanto la
 recomendación vive en `sentri-core::scoring`, porque es lógica pura.

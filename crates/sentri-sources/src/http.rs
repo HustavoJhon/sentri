@@ -39,6 +39,61 @@ pub enum FetchError {
     /// The server confirmed the cached copy is current (HTTP 304).
     #[error("not modified")]
     NotModified,
+    /// An API refused the request for exceeding its rate limit (HTTP 403 or
+    /// 429 with `x-ratelimit-remaining: 0` or `retry-after`).
+    #[error(
+        "rate limited (HTTP {status}){}",
+        retry_at.map(|t| format!(" until {}", t.format("%H:%M UTC"))).unwrap_or_default()
+    )]
+    RateLimited {
+        status: u16,
+        /// When to try again (from `retry-after` or `x-ratelimit-reset`).
+        retry_at: Option<chrono::DateTime<chrono::Utc>>,
+    },
+}
+
+/// Quota headers of a rate-limited API (`x-ratelimit-*`, as GitHub sends).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimit {
+    pub limit: i64,
+    pub remaining: i64,
+    pub reset: chrono::DateTime<chrono::Utc>,
+}
+
+impl RateLimit {
+    fn from_headers(headers: &reqwest::header::HeaderMap) -> Option<Self> {
+        let number =
+            |name: &str| -> Option<i64> { headers.get(name)?.to_str().ok()?.trim().parse().ok() };
+        Some(Self {
+            limit: number("x-ratelimit-limit")?,
+            remaining: number("x-ratelimit-remaining")?,
+            reset: chrono::DateTime::from_timestamp(number("x-ratelimit-reset")?, 0)?,
+        })
+    }
+}
+
+/// Whether a refused response is a rate limit, and until when.
+fn rate_limited(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+) -> Option<FetchError> {
+    if !matches!(status.as_u16(), 403 | 429) {
+        return None;
+    }
+    let retry_after = headers
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map(|secs| chrono::Utc::now() + chrono::Duration::seconds(secs.clamp(0, 86_400)));
+    let quota = RateLimit::from_headers(headers);
+    let exhausted = quota.filter(|q| q.remaining == 0).map(|q| q.reset);
+    if retry_after.is_some() || exhausted.is_some() || status.as_u16() == 429 {
+        return Some(FetchError::RateLimited {
+            status: status.as_u16(),
+            retry_at: retry_after.or(exhausted),
+        });
+    }
+    None
 }
 
 /// Limits applied to every request.
@@ -71,6 +126,8 @@ pub struct Fetched {
     pub body: Vec<u8>,
     /// Cache validators for the next conditional request.
     pub validators: Validators,
+    /// Quota headers, when the server sends them.
+    pub rate_limit: Option<RateLimit>,
 }
 
 /// HTTP cache validators (`ETag`, `Last-Modified`).
@@ -230,6 +287,29 @@ impl SafeClient {
         .await
     }
 
+    /// API request: extra headers (possibly credentials, so redirects are
+    /// never followed) plus cache validators. A `304` is
+    /// `Err(FetchError::NotModified)`; a rate limit is
+    /// `Err(FetchError::RateLimited)`.
+    pub async fn get_api(
+        &self,
+        url: &Url,
+        headers: &[(&str, String)],
+        validators: &Validators,
+    ) -> Result<Fetched, FetchError> {
+        let mut all: Vec<(&str, String)> = headers.to_vec();
+        all.extend(validators.headers());
+        self.fetch(Request {
+            url,
+            headers: &all,
+            credentials: true,
+            accepted: ACCEPTED_TYPES,
+            accept: "application/vnd.github+json, application/json;q=0.9",
+            max: self.limits.max_body_bytes,
+        })
+        .await
+    }
+
     /// Downloads an image (PNG, JPEG, WebP or GIF) of at most `max_bytes`.
     /// The bytes are untrusted: decode them with dimension limits.
     pub async fn get_image(&self, url: &Url, max_bytes: u64) -> Result<Fetched, FetchError> {
@@ -268,9 +348,13 @@ impl SafeClient {
         if status == reqwest::StatusCode::NOT_MODIFIED {
             return Err(FetchError::NotModified);
         }
+        if let Some(limited) = rate_limited(status, response.headers()) {
+            return Err(limited);
+        }
         if !status.is_success() {
             return Err(FetchError::Status(status.as_u16()));
         }
+        let rate_limit = RateLimit::from_headers(response.headers());
         let content_type = response
             .headers()
             .get(CONTENT_TYPE)
@@ -308,6 +392,7 @@ impl SafeClient {
             content_type,
             body,
             validators,
+            rate_limit,
         })
     }
 }

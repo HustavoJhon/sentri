@@ -19,6 +19,7 @@ defecto) en modo WAL.
   publicación); ver [performance.md](performance.md).
 - 0008 crea el índice de búsqueda `opportunity_search` (FTS5) y lo rellena
   una vez con lo que ya hay; no modifica datos.
+- 0009 crea las tablas de GitHub › My Projects; no toca las existentes.
 
 ## Modelo
 
@@ -37,6 +38,17 @@ Tablas que llegarán con sus fases (en migraciones nuevas): `calendar_links`
 (ID de evento de Google por oportunidad y tipo de fecha), `applications`
 (postulaciones con estado), `learning_items` (progreso de cursos),
 `profile_documents` (metadatos del CV, nunca el contenido en claro en logs).
+
+### GitHub (0009)
+
+| Tabla | Contenido |
+|---|---|
+| `github_repos` | Un repositorio por fila (`id` de GitHub), con su cuenta, el objeto saneado en JSON, `pushed_at`, el último análisis en JSON y `missing_since` si dejó de aparecer en el listado (nunca se borra solo). |
+| `github_repo_snapshots` | Estrellas, forks e issues por repo y día; una fila por día (se reemplaza), 400 días. |
+| `github_sync` | Por cuenta: última sincronización y análisis, cuota vista, último error y *back-off*. |
+| `github_http_cache` | ETag y Last-Modified por URL de la API. |
+
+Ninguna guarda tokens. Detalle en [github.md](github.md).
 
 ## Deduplicación
 

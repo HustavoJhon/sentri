@@ -148,8 +148,56 @@ pub enum Command {
     /// Manage the configuration file.
     #[command(subcommand)]
     Config(ConfigCommand),
+    /// Your GitHub repositories: sync, list, technology profile and
+    /// recommendations (read-only; see `docs/github.md`).
+    #[command(subcommand)]
+    Github(GithubCommand),
     /// Write a consistent copy of the database (never overwrites).
     Backup { target: PathBuf },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum GithubCommand {
+    /// Sync with GitHub: list repositories and analyze what changed.
+    Sync {
+        /// Only the repository list and counters (no analysis).
+        #[arg(long)]
+        list_only: bool,
+    },
+    /// Stored repositories (no network). Search with the TUI syntax:
+    /// `tech:docker`, `lang:rust`, `is:active`, `is:archived`, words…
+    Repos {
+        #[arg(long, value_enum, default_value_t = RepoSortArg::Activity)]
+        sort: RepoSortArg,
+        query: Vec<String>,
+    },
+    /// Technology profile from the analyzed repositories (no network).
+    Stack,
+    /// Rule-based recommendations with their evidence (no network).
+    Insights,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum RepoSortArg {
+    Activity,
+    Pushed,
+    Stars,
+    Updated,
+    Created,
+    Name,
+}
+
+impl From<RepoSortArg> for sentri_core::github::RepoSort {
+    fn from(arg: RepoSortArg) -> Self {
+        match arg {
+            RepoSortArg::Activity => Self::Activity,
+            RepoSortArg::Pushed => Self::Pushed,
+            RepoSortArg::Stars => Self::Stars,
+            RepoSortArg::Updated => Self::Updated,
+            RepoSortArg::Created => Self::Created,
+            RepoSortArg::Name => Self::Name,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
@@ -450,6 +498,30 @@ pub fn parse_date(s: &str) -> Result<DateTime<Utc>, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn parses_github_commands() {
+        let cli = Cli::try_parse_from([
+            "sentri",
+            "github",
+            "repos",
+            "--sort",
+            "stars",
+            "is:active",
+            "tech:rust",
+        ])
+        .unwrap();
+        let Some(Command::Github(GithubCommand::Repos { sort, query })) = cli.command else {
+            panic!("expected github repos");
+        };
+        assert!(matches!(sort, RepoSortArg::Stars));
+        assert_eq!(query, ["is:active", "tech:rust"]);
+        assert!(Cli::try_parse_from(["sentri", "github", "sync", "--list-only"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["sentri", "github", "push"]).is_err(),
+            "read-only commands only"
+        );
+    }
+
     use super::*;
     use clap::CommandFactory;
 

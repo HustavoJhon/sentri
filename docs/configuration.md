@@ -166,9 +166,20 @@ repetidos.
 
 ## `[github]`
 
-`username`: tu usuario público. Se leen `GET /users/<usuario>` y los lenguajes
-y *topics* de `GET /users/<usuario>/repos` (sin token, 60 peticiones/hora);
-ambos se guardan en caché 24 h. Los lenguajes favorecen proyectos open source
+| Clave | Valores |
+|---|---|
+| `username` | Tu usuario. Sin él no se pide nada a GitHub. |
+| `token_env` | **Nombre** de una variable de entorno con un token de solo lectura (p. ej. `SENTRI_GITHUB_TOKEN`); nunca el token. Sube la cuota de 60 a 5000 peticiones/hora. |
+| `include_private` | `false` por defecto. `true` lista también tus repos privados; exige `token_env`. |
+| `auto_sync` | `true` por defecto: sincroniza My Projects al abrir la sección si los datos tienen más de 6 h. |
+
+`sentri config check` rechaza un `token_env` que parezca un token pegado
+(`ghp_…`, `github_pat_…`) sin mostrarlo. Permisos, cuota, qué se pide y
+cuándo: [github.md](github.md).
+
+`username` también alimenta la card de perfil: se leen `GET /users/<usuario>`
+y, como mucho una vez al día, el listado de repositorios (para los lenguajes
+y *topics*); el perfil se guarda en caché 24 h. Los lenguajes favorecen proyectos open source
 de tu stack ([onboarding.md](onboarding.md#personalización)). Se muestran avatar, nombre,
 usuario, repositorios, seguidores y, si caben, ubicación, empresa o bio
 públicas. Si falla, se muestran tus iniciales.

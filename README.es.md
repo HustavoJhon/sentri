@@ -102,6 +102,7 @@ personal para decidir **qué oportunidad merece tu tiempo**.
 | **Detalles completos** | Descripción con sus párrafos y listas, datos clave, imagen (con visor a pantalla completa), autor, notas, historial de cambios y campos personalizados. |
 | **Dashboard configurable** | Elige qué widgets y métricas aparecen, su orden, y un diseño detallado o compacto. |
 | **Calendario** | Vistas de mes, semana, día y agenda; programa las fechas de una oportunidad sin inscribirte en nada. |
+| **GitHub › My Projects** | Tus repositorios con estados de actividad y sus criterios, tecnologías detectadas con evidencia (detectadas frente a inferidas), un perfil técnico (recurrentes, nuevas, en desuso) y recomendaciones por reglas que dicen por qué. Solo lectura, incremental, respeta la cuota y funciona sin conexión. Ver [docs/github.md](docs/github.md). |
 | **Configuración declarativa** | Perfil, intereses, pesos del scoring y fuentes en un `config.toml` comentado, también editable desde la TUI. Añadir un interés no requiere código. |
 | **Daemon en segundo plano** | Recopilación periódica con bloqueo de instancia única, recuperación tras caídas y unidad de systemd. |
 | **Seguro por defecto** | Se bloquean IPs privadas, de loopback y de metadatos cloud; se limitan redirecciones, tipos de contenido y tamaños; el texto se sanea para la terminal. |
@@ -301,7 +302,9 @@ international = true           # bonificación para lo de fuera abierto a ti
 topics = ["hackathons", "open_source", "jobs"]
 
 [github]
-username = "tu-usuario-de-github"  # perfil público, avatar y lenguajes; sin token
+username = "tu-usuario-de-github"  # card de perfil y GitHub › My Projects
+# token_env = "SENTRI_GITHUB_TOKEN"  # opcional: el NOMBRE de la variable, nunca el token
+# include_private = false            # los privados también necesitan token
 ```
 
 La personalización solo reordena el feed: nada se oculta, lo internacional y
@@ -425,6 +428,10 @@ ejecuta. Ver [docs/architecture.md](docs/architecture.md) y las
   horaria, ámbitos e intereses viven solo en `config.toml`. Solo el usuario de
   GitHub sale del equipo, en peticiones anónimas a la API pública de GitHub;
   los logs nunca incluyen tu perfil. Ver [docs/privacy.md](docs/privacy.md).
+- **GitHub es de solo lectura:** SENTRI nunca escribe en GitHub. El token
+  opcional se lee de la variable de entorno que indiques y nunca se guarda,
+  registra ni muestra; los repos privados solo se leen con
+  `include_private = true`.
 
 Ver [docs/security.md](docs/security.md).
 

@@ -257,6 +257,36 @@ medir:
 - **Un solo reindexado por ítem nuevo**, después de escribir sus etiquetas,
   en lugar de un trigger por etiqueta (47 s → 43 s).
 
+## GitHub › My Projects (2026-12-12)
+
+La sección nunca hace HTTP al dibujar: lee SQLite en una tarea de fondo y la
+TUI recibe la vista ya calculada (perfil técnico y recomendaciones incluidos).
+Filtrar y ordenar ocurre en memoria en cada tecla. El arranque no espera a
+GitHub. Medido con
+`cargo run --release -p sentri-app --example perf_github -- <repos> 90`
+(datos sintéticos con análisis completo y 90 días de fotos diarias):
+
+| | 300 repos | 1000 repos |
+|---|---:|---:|
+| Abrir la sección (`github_projects`) | 32 ms | 131 ms |
+| Lectura de SQLite, todas las fotos | 47 ms | 156 ms |
+| Lectura de SQLite, ventana de 30 días (la usada) | 15 ms | 51 ms |
+| `StackProfile::build` | 0,15 ms | 0,44 ms |
+| Filtrar y ordenar (`tech:docker`) | 0,34 ms | 1,1 ms |
+| Filtrar y ordenar (palabra libre) | 0,46 ms | 1,8 ms |
+
+Una optimización salió de medir: las fotos diarias se guardan 400 días, pero
+el crecimiento solo compara dentro de 30; leer solo esa ventana bajó la
+apertura de 72 a 32 ms con 300 repos (218 → 131 ms con 1000). El resto del
+tiempo es deserializar los análisis (JSON) y los conteos locales de la regla
+*learning* (FTS5).
+
+Red: la sincronización es en serie, como pide GitHub. Contra la API real con
+la cuenta de demostración `octocat` (8 repos, sin token): primera
+sincronización 12,5 s (se detuvo con 11 peticiones restantes para respetar la
+reserva y dejó 1 repo pendiente); la segunda, con el listado sin cambios
+(304), 3,0 s y solo analizó el pendiente.
+
 ## Limitaciones conocidas
 
 - **Noticias ordenada por relevancia lee todas las candidatas.** A 50 000
