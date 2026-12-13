@@ -398,6 +398,10 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         github @ (Effect::LoadGitHub | Effect::AutoSyncGitHub | Effect::SyncGitHub) => {
             execute_github(app, &github, tx);
         }
+        oss @ (Effect::LoadOpenSource
+        | Effect::AutoSyncOpenSource
+        | Effect::SyncOpenSource(_)
+        | Effect::SaveOpenSource(_)) => execute_open_source(app, oss, tx),
         Effect::CalendarDoctor => {
             let d = sentri_app::google::diagnose(&app.config().calendar.credentials_path());
             let failed: Vec<String> = d
@@ -649,6 +653,76 @@ async fn sync_github(app: &Sentri, tx: &UnboundedSender<Msg>) {
         .map(|report| report.summary())
         .map_err(|e| e.to_string());
     let _ = tx.send(Msg::GitHubSynced(result));
+}
+
+/// GitHub › Open Source and Contributions: SQLite reads, background syncs
+/// (one scope at a time, never during rendering) and local choices.
+fn execute_open_source(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
+    use crate::state::github_oss::Change;
+    use sentri_app::OssScope;
+    tokio::spawn(async move {
+        match effect {
+            Effect::LoadOpenSource => {
+                let msg = match app.open_source().await {
+                    Ok(view) => Msg::OpenSource(Box::new(view)),
+                    Err(e) => Msg::Failed(format!("Could not read Open Source data: {e}")),
+                };
+                let _ = tx.send(msg);
+            }
+            Effect::AutoSyncOpenSource => {
+                // Stars first: issue search reads the projects they list.
+                for scope in [OssScope::Projects, OssScope::Contributions] {
+                    if app.open_source_due(scope).await.unwrap_or(false) {
+                        let _ = tx.send(Msg::OssSyncing(scope));
+                        sync_open_source(&app, scope, &tx).await;
+                    }
+                }
+            }
+            Effect::SyncOpenSource(scope) => sync_open_source(&app, scope, &tx).await,
+            Effect::SaveOpenSource(change) => {
+                let result = match change {
+                    Change::Track(repo, track) => {
+                        app.track_repo(&repo, track).await.map(|()| match track {
+                            Some(sentri_core::github::Track::Following) => {
+                                format!("Following {} (GitHub stars unchanged)", repo.full_name)
+                            }
+                            Some(sentri_core::github::Track::Ignored) => {
+                                format!("Ignoring {}", repo.full_name)
+                            }
+                            None => format!("No longer tracking {}", repo.full_name),
+                        })
+                    }
+                    Change::RepoNote(repo, note) => app
+                        .note_repo(&repo, note.as_deref())
+                        .await
+                        .map(|()| format!("Note saved for {}", repo.full_name)),
+                    Change::Mark(id, mark) => app.mark_issue(id, mark).await.map(|()| {
+                        match mark {
+                            Some(sentri_core::github::Mark::Saved) => "Issue saved",
+                            Some(sentri_core::github::Mark::Dismissed) => "Issue dismissed",
+                            None => "Issue mark cleared",
+                        }
+                        .to_owned()
+                    }),
+                    Change::IssueNote(id, note) => app
+                        .note_issue(id, note.as_deref())
+                        .await
+                        .map(|()| "Note saved".to_owned()),
+                };
+                let _ = tx.send(Msg::OssSaved(result.map_err(|e| e.to_string())));
+            }
+            _ => {}
+        }
+    });
+}
+
+async fn sync_open_source(app: &Sentri, scope: sentri_app::OssScope, tx: &UnboundedSender<Msg>) {
+    let result = app
+        .sync_open_source(scope)
+        .await
+        .map(|report| report.summary(scope))
+        .map_err(|e| e.to_string());
+    let _ = tx.send(Msg::OssSynced(scope, result));
 }
 
 /// History section loads.

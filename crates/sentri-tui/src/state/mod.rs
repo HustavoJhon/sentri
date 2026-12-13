@@ -24,6 +24,7 @@ pub mod collect;
 pub mod editor;
 pub mod filters;
 pub mod github;
+pub mod github_oss;
 pub mod history;
 pub mod onboarding;
 pub mod presentation;
@@ -492,6 +493,14 @@ pub enum Effect {
     AutoSyncGitHub,
     /// Sync My Projects now (asked with `r`).
     SyncGitHub,
+    /// Read Open Source and Contributions from the database.
+    LoadOpenSource,
+    /// Sync Open Source and Contributions scopes that are due.
+    AutoSyncOpenSource,
+    /// Sync one scope now (asked with `r`).
+    SyncOpenSource(sentri_app::OssScope),
+    /// Write a local choice (follow, ignore, note, save, dismiss).
+    SaveOpenSource(github_oss::Change),
     /// Mark onboarding as not done and open the wizard.
     RestartOnboarding,
     SaveEdit {
@@ -635,6 +644,12 @@ pub enum Msg {
     GitHubSyncing,
     /// A My Projects sync ended: a summary or the error.
     GitHubSynced(Result<String, String>),
+    /// Open Source and Contributions as stored.
+    OpenSource(Box<sentri_app::OpenSourceView>),
+    OssSyncing(sentri_app::OssScope),
+    OssSynced(sentri_app::OssScope, Result<String, String>),
+    /// A local choice was written (a confirmation or the error).
+    OssSaved(Result<String, String>),
     /// Public GitHub languages changed: rankings should be refreshed.
     PersonalizationChanged,
     /// An onboarding step could not be written; the wizard shows why.
@@ -835,7 +850,7 @@ impl State {
         if self.current() == Section::GitHub {
             // Reads SQLite only; a sync runs in the background if due.
             self.loading = false;
-            let mut effects = vec![Effect::LoadGitHub];
+            let mut effects = vec![Effect::LoadGitHub, Effect::LoadOpenSource];
             if !self.github.auto_checked {
                 self.github.auto_checked = true;
                 effects.push(Effect::AutoSyncGitHub);
@@ -876,6 +891,40 @@ impl State {
                 effects.retain(|e| *e != Effect::LoadFeed);
                 effects.extend(self.refetch());
                 effects
+            }
+            github::Request::OssAutoSync => vec![Effect::AutoSyncOpenSource],
+            github::Request::Oss(request) => self.oss_request(request),
+        }
+    }
+
+    fn oss_request(&mut self, request: github_oss::Request) -> Vec<Effect> {
+        match request {
+            github_oss::Request::Sync(scope) => {
+                let oss = &mut self.github.oss;
+                let running = match scope {
+                    sentri_app::OssScope::Projects => &mut oss.syncing_projects,
+                    sentri_app::OssScope::Contributions => &mut oss.syncing_issues,
+                };
+                if *running {
+                    self.info("Sync already running…", Level::Info);
+                    return Vec::new();
+                }
+                if self.overview.config.github.username.is_none() {
+                    self.info(
+                        "Set your GitHub username in Settings to read your stars",
+                        Level::Info,
+                    );
+                    return Vec::new();
+                }
+                *running = true;
+                self.info("Syncing with GitHub (read-only)…", Level::Info);
+                vec![Effect::SyncOpenSource(scope)]
+            }
+            github_oss::Request::Change(change) => vec![Effect::SaveOpenSource(change)],
+            github_oss::Request::OpenUrl(url) => vec![Effect::OpenUrl(url)],
+            github_oss::Request::Message(text) => {
+                self.info(text, Level::Info);
+                Vec::new()
             }
         }
     }
@@ -934,6 +983,34 @@ impl State {
                     Err(error) => self.info(format!("GitHub sync failed: {error}"), Level::Error),
                 }
                 return Ok(vec![Effect::LoadGitHub]);
+            }
+            Msg::OpenSource(view) => self.github.oss.loaded(*view),
+            Msg::OssSyncing(scope) => match scope {
+                sentri_app::OssScope::Projects => self.github.oss.syncing_projects = true,
+                sentri_app::OssScope::Contributions => self.github.oss.syncing_issues = true,
+            },
+            Msg::OssSynced(scope, result) => {
+                let (flag, name) = match scope {
+                    sentri_app::OssScope::Projects => {
+                        (&mut self.github.oss.syncing_projects, "Open Source")
+                    }
+                    sentri_app::OssScope::Contributions => {
+                        (&mut self.github.oss.syncing_issues, "Contributions")
+                    }
+                };
+                *flag = false;
+                match result {
+                    Ok(summary) => self.info(format!("{name} synced · {summary}"), Level::Success),
+                    Err(error) => self.info(format!("{name} sync failed: {error}"), Level::Error),
+                }
+                return Ok(vec![Effect::LoadOpenSource]);
+            }
+            Msg::OssSaved(result) => {
+                match result {
+                    Ok(text) => self.info(text, Level::Success),
+                    Err(error) => self.info(error, Level::Error),
+                }
+                return Ok(vec![Effect::LoadOpenSource]);
             }
             other => return Err(other),
         }
@@ -2150,6 +2227,10 @@ impl State {
             | Msg::GitHub(_)
             | Msg::GitHubSyncing
             | Msg::GitHubSynced(_)
+            | Msg::OpenSource(_)
+            | Msg::OssSyncing(_)
+            | Msg::OssSynced(..)
+            | Msg::OssSaved(_)
             | Msg::PersonalizationChanged
             | Msg::OnboardingFailed(_) => {}
             Msg::Failed(text) => {
@@ -2693,13 +2774,55 @@ mod tests {
     fn github_section_reads_locally_and_auto_syncs_once() {
         let mut s = State::default();
         let effects = s.go_to(github_index());
-        assert_eq!(effects, [Effect::LoadGitHub, Effect::AutoSyncGitHub]);
+        assert_eq!(
+            effects,
+            [
+                Effect::LoadGitHub,
+                Effect::LoadOpenSource,
+                Effect::AutoSyncGitHub
+            ]
+        );
         assert!(!s.loading, "no feed load for this section");
         s.go_to(1);
         assert_eq!(
             s.go_to(github_index()),
-            [Effect::LoadGitHub],
+            [Effect::LoadGitHub, Effect::LoadOpenSource],
             "the automatic check runs once per session"
+        );
+    }
+
+    #[test]
+    fn open_source_syncs_per_scope_and_writes_choices_locally() {
+        use sentri_app::OssScope;
+        let mut s = State::default();
+        s.go_to(github_index());
+        s.overview.config.github.username = Some("me".into());
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('T'))),
+            vec![Effect::AutoSyncOpenSource],
+            "Contributions tab, first visit"
+        );
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('r'))),
+            vec![Effect::SyncOpenSource(OssScope::Contributions)]
+        );
+        assert_eq!(s.on_key(key(KeyCode::Char('r'))), vec![], "already running");
+        let after = s.on_msg(Msg::OssSynced(
+            OssScope::Contributions,
+            Err("rate limited (HTTP 403) until 12:00 UTC".into()),
+        ));
+        assert_eq!(after, vec![Effect::LoadOpenSource]);
+        assert!(!s.github.oss.syncing_issues);
+        assert!(s.message.as_ref().unwrap().0.contains("until 12:00"));
+        // The Open Source tab syncs its own scope.
+        s.on_key(key(KeyCode::Char('T')));
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('r'))),
+            vec![Effect::SyncOpenSource(OssScope::Projects)]
+        );
+        assert_eq!(
+            s.on_msg(Msg::OssSaved(Ok("Following".into()))),
+            vec![Effect::LoadOpenSource]
         );
     }
 

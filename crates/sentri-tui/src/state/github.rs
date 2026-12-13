@@ -1,15 +1,16 @@
-//! GitHub section: My Projects (repositories, stack, insights) and the
-//! Open Source and Contributions tabs reserved for phase 3.
+//! GitHub section: My Projects (repositories, stack, insights), Open
+//! Source and Contributions (see [`super::github_oss`]).
 //!
-//! Everything shown comes from [`sentri_app::ProjectsView`], read from
-//! SQLite; the network is only used by a sync the runtime runs in the
-//! background (`r`, or automatically when the data is old).
+//! Everything shown comes from views read from SQLite; the network is only
+//! used by syncs the runtime runs in the background (`r`, or automatically
+//! when the data is old).
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use sentri_app::ProjectsView;
 use sentri_app::keys::KeyAction;
 use sentri_core::github::{Activity, Project, RepoFilter, RepoSort, SearchLink, filter};
 
+use super::github_oss::{self, OssTabs};
 use crate::input::LineInput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -41,7 +42,7 @@ impl Tab {
         }
     }
 
-    /// Tabs of My Projects (the others belong to phase 3).
+    /// Tabs of My Projects (the others are Open Source and Contributions).
     pub const fn my_projects(self) -> bool {
         matches!(self, Self::Repos | Self::Stack | Self::Insights)
     }
@@ -62,6 +63,11 @@ pub enum Request {
     /// Run a search in Discover (from an insight or `Tab` in the search bar).
     Search(SearchLink),
     Message(String),
+    /// From the Open Source and Contributions tabs.
+    Oss(github_oss::Request),
+    /// An Open Source tab opened for the first time this session: sync
+    /// what is due.
+    OssAutoSync,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -83,6 +89,8 @@ pub struct GitHubState {
     pub text: String,
     /// The search bar while typing.
     pub input: Option<LineInput>,
+    /// Open Source and Contributions.
+    pub oss: OssTabs,
 }
 
 impl GitHubState {
@@ -178,16 +186,19 @@ impl GitHubState {
         if let Some(input) = self.input.take() {
             return Some(self.on_input(input, key));
         }
+        let typing = self.oss.input.is_some() || self.oss.note.is_some();
+        match key.code {
+            KeyCode::Char('t') if !typing => return Some(self.switch_tab(1)),
+            KeyCode::Char('T') if !typing => return Some(self.switch_tab(-1)),
+            _ => {}
+        }
+        if !self.tab.my_projects() {
+            let projects = self.tab == Tab::OpenSource;
+            let requests = self.oss.on_key(projects, key, action)?;
+            return Some(requests.into_iter().map(Request::Oss).collect());
+        }
         let none = Some(Vec::new());
         match key.code {
-            KeyCode::Char('t') => {
-                self.tab = self.tab.step(1);
-                return none;
-            }
-            KeyCode::Char('T') => {
-                self.tab = self.tab.step(-1);
-                return none;
-            }
             KeyCode::Char('j') | KeyCode::Down => {
                 self.move_by(1);
                 return none;
@@ -273,6 +284,16 @@ impl GitHubState {
             // Item actions (like, save…) have no repository meaning.
             _ => none,
         }
+    }
+
+    fn switch_tab(&mut self, delta: isize) -> Vec<Request> {
+        self.tab = self.tab.step(delta);
+        self.oss.detail_scroll = 0;
+        if !self.tab.my_projects() && !self.oss.auto_checked {
+            self.oss.auto_checked = true;
+            return vec![Request::OssAutoSync];
+        }
+        Vec::new()
     }
 
     fn open_selected(&self) -> Vec<Request> {
@@ -374,9 +395,25 @@ mod tests {
         assert_eq!(s.on_key(key(KeyCode::Char('t')), None), Some(vec![]));
         assert_eq!(s.tab, Tab::Stack);
         s.on_key(key(KeyCode::Char('T')), None);
-        s.on_key(key(KeyCode::Char('T')), None);
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('T')), None),
+            Some(vec![Request::OssAutoSync]),
+            "the first visit to Open Source tabs syncs what is due"
+        );
         assert_eq!(s.tab, Tab::Contributions, "wraps around");
         assert!(!s.tab.my_projects());
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('T')), None),
+            Some(vec![]),
+            "once"
+        );
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('r')), Some(KeyAction::Reload)),
+            Some(vec![Request::Oss(github_oss::Request::Sync(
+                sentri_app::OssScope::Projects
+            ))]),
+            "r syncs the tab's own scope"
+        );
     }
 
     #[test]
