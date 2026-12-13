@@ -4,6 +4,7 @@
 //! travel in POST bodies and the `Authorization` header, never in URLs, and
 //! are wrapped in [`Secret`] so they cannot end up in logs or `Debug`.
 
+pub mod loopback;
 pub mod oauth;
 
 use std::fmt;
@@ -82,6 +83,14 @@ pub enum GoogleError {
     Refused { status: u16, reason: String },
     #[error("unexpected answer from Google: {0}")]
     Invalid(String),
+    /// You declined on the consent page (or Google returned an error).
+    #[error("authorization not granted: {0}")]
+    Denied(String),
+    /// The redirect did not carry the `state` sent: possible CSRF.
+    #[error("the authorization answer did not match this request; nothing was saved")]
+    StateMismatch,
+    #[error("no answer from the browser in time; nothing was saved")]
+    Timeout,
 }
 
 impl GoogleError {
