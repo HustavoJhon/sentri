@@ -317,6 +317,29 @@ como mucho 20; una de contribuciones, ≤ 8 búsquedas más ≤ 35 peticiones
 *core*. Sin token, la reserva de cuota corta antes y lo pendiente sigue en la
 siguiente.
 
+## Calendario y Google Calendar (2026-12-13)
+
+Dibujar nunca consulta a Google: la TUI pinta lo que hay en SQLite y el pie
+de estado sale de la base y del keyring en una tarea aparte. La
+sincronización automática empieza 20 s después de abrir, corre en segundo
+plano (una a la vez) y solo refresca la vista si algo cambió. Medido con
+`cargo run --release -p sentri-app --example perf_calendar -- <eventos>`
+(eventos sintéticos de una hora repartidos en dos años):
+
+| | 2000 eventos | 10 000 eventos |
+|---|---:|---:|
+| Primera sincronización: aplicar todos | 80 ms | 460 ms |
+| Incremental: aplicar 50 cambios | 2,9 ms | 3,9 ms |
+| La misma página otra vez (`etag` sin cambios) | 3,2 ms | 4,8 ms |
+| Abrir un mes (entradas + sugerencias) | 1,6 ms | 2,0 ms |
+| Abrir la agenda (un año) | 15 ms | 14 ms |
+| Pendientes (pie de estado) | 0,13 ms | 0,12 ms |
+
+Red: la primera sincronización pide la ventana configurada en páginas de
+250 eventos; después, con el `syncToken`, una petición suele bastar (solo
+trae cambios). Publicar cuesta una inserción; enviar cambios, un `GET` y un
+`PUT` condicional (más barato en cuota que `PATCH`).
+
 ## Limitaciones conocidas
 
 - **Noticias ordenada por relevancia lee todas las candidatas.** A 50 000
