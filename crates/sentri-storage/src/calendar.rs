@@ -249,9 +249,26 @@ impl Store {
         entry(&row)
     }
 
-    /// Deletes one of SENTRI's own entries.
+    /// Deletes an entry here. An entry that exists in Google is only hidden:
+    /// deleting it here never deletes it there, and hiding keeps a sync from
+    /// bringing it back.
     pub async fn delete_entry(&self, id: i64) -> Result<(), StorageError> {
-        let result = sqlx::query("DELETE FROM calendar_entries WHERE id = ?")
+        let result = sqlx::query(
+            "UPDATE calendar_entries SET hidden = 1
+             WHERE id = ? AND hidden = 0 AND google_event_id IS NOT NULL
+               AND sync_state <> 'local'",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() == 1 {
+            sqlx::query("DELETE FROM calendar_conflicts WHERE entry_id = ?")
+                .bind(id)
+                .execute(&self.pool)
+                .await?;
+            return Ok(());
+        }
+        let result = sqlx::query("DELETE FROM calendar_entries WHERE id = ? AND hidden = 0")
             .bind(id)
             .execute(&self.pool)
             .await?;

@@ -278,6 +278,34 @@ mod publish {
     }
 
     #[tokio::test]
+    async fn deleting_a_published_entry_only_hides_it_here() {
+        let store = Store::in_memory().await.unwrap();
+        let entry = store.create_entry(&local(), now()).await.unwrap();
+        store
+            .reserve_google_event(entry.id, "primary", "sentriabc")
+            .await
+            .unwrap();
+        store
+            .mark_published(entry.id, &stored("sentriabc", entry.fields(), "1"), now())
+            .await
+            .unwrap();
+        store.delete_entry(entry.id).await.unwrap();
+        assert!(store.calendar_entry(entry.id).await.is_err(), "hidden");
+        // Google still lists it: it does not come back.
+        let report = store
+            .apply_remote_events(&[stored("sentriabc", entry.fields(), "1")], now())
+            .await
+            .unwrap();
+        assert_eq!(report.inserted, 0);
+        assert!(store.calendar_entry(entry.id).await.is_err());
+
+        // A purely local entry is deleted for real.
+        let plain = store.create_entry(&local(), now()).await.unwrap();
+        store.delete_entry(plain.id).await.unwrap();
+        assert!(store.delete_entry(plain.id).await.is_err());
+    }
+
+    #[tokio::test]
     async fn conflicts_resolve_field_by_field_without_sending() {
         let store = Store::in_memory().await.unwrap();
         let entry = store.create_entry(&local(), now()).await.unwrap();
