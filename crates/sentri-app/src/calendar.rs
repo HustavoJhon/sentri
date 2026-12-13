@@ -1,5 +1,5 @@
-//! Calendar use cases. Google Calendar sync is not connected yet (it needs
-//! OAuth credentials, see docs/calendar.md); everything here is local.
+//! Calendar use cases on local data. Google Calendar lives in
+//! [`crate::gcal`].
 
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use sentri_core::calendar::{DateSource, EventDraft, sync_policy};
@@ -107,13 +107,6 @@ pub struct CalendarData {
     pub suggestions: Vec<FeedItem>,
 }
 
-/// State of the Google Calendar integration.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GoogleSync {
-    /// No OAuth credentials configured: nothing is synchronized.
-    NotConnected,
-}
-
 impl Sentri {
     pub async fn calendar(
         &self,
@@ -163,6 +156,11 @@ impl Sentri {
             .await?)
     }
 
+    /// Entries changed here, in conflict, or deleted in Google.
+    pub async fn pending_calendar_entries(&self) -> Result<Vec<CalendarEntry>, AppError> {
+        Ok(self.store().pending_entries().await?)
+    }
+
     /// One entry (hidden ones are not found).
     pub async fn calendar_entry(&self, id: i64) -> Result<CalendarEntry, AppError> {
         Ok(self.store().calendar_entry(id).await?)
@@ -183,10 +181,6 @@ impl Sentri {
     /// How an opportunity would sync once Google Calendar is connected.
     pub fn sync_policy(&self, item: &FeedItem) -> SyncPolicy {
         sync_policy(&item.opportunity, &self.config().profile)
-    }
-
-    pub const fn google_sync(&self) -> GoogleSync {
-        GoogleSync::NotConnected
     }
 }
 

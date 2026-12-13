@@ -1,5 +1,6 @@
 //! `sentri` binary entry point.
 
+mod calendar;
 mod cli;
 mod doctor;
 mod github;
@@ -164,10 +165,10 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
             )
             .await?;
         }
-        Command::Calendar { days } => calendar(app, days).await?,
+        Command::Calendar { days, command } => calendar::run(app, days, command).await?,
         Command::Schedule { id } => schedule(app, OpportunityId(id)).await?,
-        Command::Sync => sync(app),
-        Command::CalendarDoctor => calendar_doctor(app),
+        Command::Sync => calendar::sync(app).await?,
+        Command::CalendarDoctor => calendar_doctor(app).await?,
         Command::ReclassifyNews { apply, undo } => reclassify(app, apply, undo).await?,
         Command::Fields => {
             for field in Field::ALL {
@@ -374,7 +375,7 @@ fn terminal(config: &Config) {
     }
 }
 
-fn calendar_doctor(app: &Sentri) {
+async fn calendar_doctor(app: &Sentri) -> Result<()> {
     let d = sentri_app::google::diagnose(&app.config().calendar.credentials_path());
     println!("Google Calendar setup");
     for c in &d.checks {
@@ -385,21 +386,29 @@ fn calendar_doctor(app: &Sentri) {
             c.detail
         );
     }
-    println!("Connected: no");
-    if !d.next_steps.is_empty() {
+    let connected = app.google_status().await?.is_connected();
+    println!("Connected: {}", if connected { "yes" } else { "no" });
+    if !connected && !d.next_steps.is_empty() {
         println!("Next steps:");
         for step in &d.next_steps {
             println!("  • {step}");
         }
     }
+    Ok(())
 }
 
-fn sync(app: &Sentri) {
-    match app.google_sync() {
-        sentri_app::GoogleSync::NotConnected => println!(
-            "Google Calendar is not connected: sync is not implemented yet.\n\
-             Nothing was synchronized. Run `sentri calendar-doctor` to check your setup."
-        ),
+/// Opens a link in the browser with `xdg-open` (no shell). Without a
+/// graphical session (SSH) the link printed by the caller is enough.
+fn open_url(url: &str) {
+    let graphical =
+        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    if graphical && (url.starts_with("https://") || url.starts_with("http://")) {
+        let _ = std::process::Command::new("xdg-open")
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
     }
 }
 
@@ -412,46 +421,6 @@ fn when(d: chrono::DateTime<chrono::Utc>) -> String {
             .format("%a %Y-%m-%d %H:%M")
             .to_string()
     }
-}
-
-async fn calendar(app: &Sentri, days: i64) -> Result<()> {
-    let now = chrono::Utc::now();
-    let data = app
-        .calendar(now, now + chrono::Duration::days(days))
-        .await?;
-    let mut rows: Vec<(chrono::DateTime<chrono::Utc>, String)> = data
-        .entries
-        .iter()
-        .map(|e| {
-            (
-                e.starts_at,
-                format!("{} {:<14} {}", e.kind.icon(), e.kind.label(), e.title),
-            )
-        })
-        .collect();
-    for item in &data.suggestions {
-        for (kind, date) in sentri_core::calendar::schedulable_dates(&item.opportunity) {
-            if date >= now {
-                rows.push((
-                    date,
-                    format!(
-                        "  {:<14} {}  (not added · sentri schedule {})",
-                        kind.label(),
-                        item.opportunity.title,
-                        item.id
-                    ),
-                ));
-            }
-        }
-    }
-    rows.sort_by_key(|(d, _)| *d);
-    if rows.is_empty() {
-        println!("Nothing in the next {days} days.");
-    }
-    for (date, text) in rows {
-        println!("{}  {text}", when(date));
-    }
-    Ok(())
 }
 
 fn feed_query(view: FeedView, f: &FeedArgs) -> FeedQuery {

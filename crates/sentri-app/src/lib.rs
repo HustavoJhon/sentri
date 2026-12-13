@@ -23,7 +23,7 @@ pub mod service;
 pub mod settings;
 pub mod timezone;
 
-pub use calendar::{CalendarData, EventForm, GoogleSync};
+pub use calendar::{CalendarData, EventForm};
 pub use collect::{CollectReport, draft_config};
 pub use config::{
     CardsConfig, ColorMode, Config, ConfigError, DaemonConfig, DashboardConfig, GitHubConfig,
