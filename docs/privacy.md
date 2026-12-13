@@ -12,10 +12,13 @@ queda en tu equipo.
 | Progreso del onboarding | `config.toml` (`[onboarding]`) | `completed`, `step` y `startup_animation`. |
 | Copias de seguridad | `config.toml.bak-AAAAMMDD-HHMMSS`, junto al original | Una antes del primer cambio de cada sesión del asistente y una por cada guardado en Settings. Bórralas cuando quieras. |
 | Perfil público de GitHub | `~/.cache/sentri/github-<usuario>.json` | Respuesta pública de `GET /users/<usuario>`, 24 h. |
-| Lenguajes y *topics* de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` | Solo los nombres de lenguajes y *topics* más usados, no la lista de repositorios. |
+| Lenguajes, *topics* y tecnologías de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` | Solo nombres de los más usados, para el ranking. |
+| Tus repositorios (GitHub › My Projects) | Base de datos, tablas `github_*` | Metadatos públicos (o privados, si lo autorizas), análisis, fotos diarias de estrellas/forks/issues, estado de sincronización y ETags. Ningún token. |
+| Token de GitHub (opcional) | Solo en la variable de entorno que nombra `token_env` | SENTRI no lo copia a ningún fichero, base de datos ni log, y no lo muestra. |
 | Avatar | `~/.cache/sentri/images/` | |
 
-Nada de esto se escribe en la base de datos ni en `sentri.log`. Los registros
+Salvo los repositorios, nada de esto se escribe en la base de datos, y nada
+en `sentri.log`. Los registros
 no incluyen tu ubicación, tu usuario ni las URLs de tu perfil; los errores de
 GitHub se registran sin detalle.
 
@@ -25,12 +28,19 @@ Solo a **GitHub**, y solo si escribes un usuario:
 
 - `GET https://api.github.com/users/<usuario>`: al comprobarlo en el
   onboarding y, como mucho, una vez al día para la card de perfil.
-- `GET https://api.github.com/users/<usuario>/repos?type=owner&sort=pushed&per_page=30`:
-  como mucho una vez al día, para los lenguajes.
+- El listado de tus repositorios (`/users/<usuario>/repos`, o `/user/repos`
+  con privados) como mucho una vez al día al arrancar, y al sincronizar
+  My Projects.
+- Al sincronizar My Projects, por cada repositorio que cambió: árbol de
+  ficheros, lenguajes, releases, pull requests abiertos, actividad semanal y
+  hasta 8 manifiestos (`raw.githubusercontent.com`). Detalle en
+  [github.md](github.md).
 - La descarga del avatar desde el dominio de imágenes de GitHub.
 
-Son peticiones anónimas a datos públicos: **sin token, sin login, sin
-cookies**. GitHub ve tu dirección IP y el usuario consultado, como en
+Sin `token_env` son peticiones anónimas a datos públicos: **sin token, sin
+login, sin cookies**. Con token, GitHub sabe además qué cuenta pregunta; el
+token solo se envía a `api.github.com` (y a `raw.githubusercontent.com` para
+repos privados). SENTRI nunca escribe en GitHub. GitHub ve tu dirección IP y el usuario consultado, como en
 cualquier visita a un perfil público.
 
 **Tu país, ciudad, región, zona horaria, ámbitos e intereses no se envían a
@@ -48,3 +58,5 @@ SENTRI no usa IA al ejecutarse ni envía datos a servicios de IA
 - `O` en Settings o `sentri onboarding` repite el asistente.
 - Para borrar todo: quita esas claves de `config.toml`, borra las copias
   `config.toml.bak-*` y los ficheros `github-*.json` de `~/.cache/sentri/`.
+- Para borrar los repositorios guardados: vacía las tablas `github_*` de la
+  base (se vuelven a llenar al sincronizar).
