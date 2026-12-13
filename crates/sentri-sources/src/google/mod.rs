@@ -110,6 +110,9 @@ impl From<reqwest::Error> for GoogleError {
     }
 }
 
+/// The HTTP client used for Google (see [`client`]).
+pub type Http = reqwest::Client;
+
 /// Largest JSON answer accepted from Google.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 

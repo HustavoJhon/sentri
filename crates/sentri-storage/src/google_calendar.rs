@@ -32,7 +32,7 @@ impl Applied {
         self.inserted + self.updated + self.removed + self.conflicts + self.kept_deleted
     }
 
-    fn add(&mut self, other: Self) {
+    pub const fn add(&mut self, other: Self) {
         self.inserted += other.inserted;
         self.updated += other.updated;
         self.removed += other.removed;
