@@ -4,6 +4,7 @@
 //! travel in POST bodies and the `Authorization` header, never in URLs, and
 //! are wrapped in [`Secret`] so they cannot end up in logs or `Debug`.
 
+pub mod calendar;
 pub mod event;
 pub mod loopback;
 pub mod oauth;
