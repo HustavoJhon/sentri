@@ -22,5 +22,5 @@ pub mod remotive;
 pub mod rss;
 
 pub use connector::{Connector, Incremental, SourceError, SourceSpec};
-pub use github_api::{GitHubApi, Visibility};
-pub use http::{FetchError, Fetched, HttpLimits, RateLimit, SafeClient, Validators};
+pub use github_api::{GitHubApi, SearchPage, Starred, Visibility};
+pub use http::{FetchError, Fetched, HttpLimits, QuotaResource, RateLimit, SafeClient, Validators};

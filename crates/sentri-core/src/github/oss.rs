@@ -259,7 +259,9 @@ pub fn plain_summary(markdown: &str, max: usize) -> Option<String> {
         }
         words.extend(
             line.split_whitespace()
-                .map(|w| w.trim_matches(|c| c == '*' || c == '`' || c == '_')),
+                .map(|w| w.replace(['*', '`'], ""))
+                .map(|w| w.trim_matches('_').to_owned())
+                .filter(|w| !w.is_empty()),
         );
         if words.len() > max {
             break;

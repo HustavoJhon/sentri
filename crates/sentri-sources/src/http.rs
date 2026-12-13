@@ -58,6 +58,19 @@ pub struct RateLimit {
     pub limit: i64,
     pub remaining: i64,
     pub reset: chrono::DateTime<chrono::Utc>,
+    /// `x-ratelimit-resource`: GitHub keeps separate quotas.
+    pub resource: QuotaResource,
+}
+
+/// Which of GitHub's quotas a request counted against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum QuotaResource {
+    /// The REST quota (60 or 5000 per hour). Also assumed when absent.
+    #[default]
+    Core,
+    /// The search quota (10 or 30 per minute).
+    Search,
+    Other,
 }
 
 impl RateLimit {
@@ -68,6 +81,14 @@ impl RateLimit {
             limit: number("x-ratelimit-limit")?,
             remaining: number("x-ratelimit-remaining")?,
             reset: chrono::DateTime::from_timestamp(number("x-ratelimit-reset")?, 0)?,
+            resource: match headers
+                .get("x-ratelimit-resource")
+                .and_then(|v| v.to_str().ok())
+            {
+                None | Some("core") => QuotaResource::Core,
+                Some("search") => QuotaResource::Search,
+                Some(_) => QuotaResource::Other,
+            },
         })
     }
 }
@@ -303,6 +324,24 @@ impl SafeClient {
         headers: &[(&str, String)],
         validators: &Validators,
     ) -> Result<Fetched, FetchError> {
+        self.get_api_as(
+            url,
+            headers,
+            validators,
+            "application/vnd.github+json, application/json;q=0.9",
+        )
+        .await
+    }
+
+    /// Like [`Self::get_api`], asking for a specific media type (GitHub's
+    /// `application/vnd.github.star+json` adds when a star was given).
+    pub async fn get_api_as(
+        &self,
+        url: &Url,
+        headers: &[(&str, String)],
+        validators: &Validators,
+        accept: &str,
+    ) -> Result<Fetched, FetchError> {
         let mut all: Vec<(&str, String)> = headers.to_vec();
         all.extend(validators.headers());
         self.fetch(Request {
@@ -310,7 +349,7 @@ impl SafeClient {
             headers: &all,
             credentials: true,
             accepted: ACCEPTED_TYPES,
-            accept: "application/vnd.github+json, application/json;q=0.9",
+            accept,
             max: self.limits.max_body_bytes,
         })
         .await
