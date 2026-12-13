@@ -8,6 +8,7 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use sentri_core::calendar::EventFields;
 use sentri_core::calendar_sync::RemoteEvent;
 use sentri_core::dates;
+use sentri_core::text::{clean_block_opt, clean_opt};
 use serde_json::{Value, json};
 
 use super::GoogleError;
@@ -25,6 +26,9 @@ fn when(v: &Value) -> Option<(DateTime<Utc>, bool, Option<String>)> {
     let at = DateTime::parse_from_rfc3339(v["dateTime"].as_str()?).ok()?;
     Some((at.with_timezone(&Utc), false, zone))
 }
+
+const MAX_LINE: usize = 2_048;
+const MAX_DESCRIPTION: usize = 16_384;
 
 fn text(v: &Value) -> Option<String> {
     v.as_str()
@@ -49,9 +53,11 @@ pub fn parse(calendar_id: &str, v: &Value) -> Result<RemoteEvent, GoogleError> {
                 when(&v["end"]).map(|e| e.0)
             };
             EventFields {
-                title: text(&v["summary"]).unwrap_or_default(),
-                description: text(&v["description"]),
-                location: text(&v["location"]),
+                // Shown in a terminal: control and bidi characters go. The
+                // limits are above Google's own, so nothing is cut.
+                title: clean_opt(v["summary"].as_str(), MAX_LINE).unwrap_or_default(),
+                description: clean_block_opt(v["description"].as_str(), MAX_DESCRIPTION),
+                location: clean_opt(v["location"].as_str(), MAX_LINE),
                 starts_at,
                 ends_at: end.filter(|e| *e >= starts_at),
                 all_day,
@@ -146,7 +152,7 @@ mod tests {
     fn parses_timed_events_with_their_zone() {
         let v = json!({
             "id": "abc", "status": "confirmed", "etag": "\"3\"",
-            "summary": "Rust meetup", "location": "Lima", "description": "Talks",
+            "summary": "Rust\u{1b}[31m meetup", "location": "Lima", "description": "Talks\u{202e}",
             "htmlLink": "https://www.google.com/calendar/event?eid=abc",
             "updated": "2026-12-01T10:00:00.000Z",
             "start": {"dateTime": "2026-12-20T18:00:00-05:00", "timeZone": "America/Lima"},
@@ -161,6 +167,8 @@ mod tests {
         );
         assert_eq!(e.fields.time_zone.as_deref(), Some("America/Lima"));
         assert!(!e.fields.all_day && e.editable && !e.cancelled);
+        assert!(!e.fields.title.contains('\u{1b}'), "no escape sequences");
+        assert_eq!(e.fields.description.as_deref(), Some("Talks"));
         assert_eq!(e.etag.as_deref(), Some("\"3\""));
     }
 
