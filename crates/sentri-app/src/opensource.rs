@@ -183,6 +183,8 @@ pub struct OpenSourceView {
     pub suggestions: Vec<Recommendation>,
     /// What the scores compare against (from My Projects).
     pub profile: MatchProfile,
+    /// Your relation to each listed project, by lowercase `owner/name`.
+    pub relations: HashMap<String, Relation>,
     pub stars_sync: ResourceSync,
     pub issues_sync: ResourceSync,
     /// Core quota and My Projects sync state (shared).
@@ -198,13 +200,9 @@ impl OpenSourceView {
 
     /// Your relation to a repository (`owner/name`, any case).
     pub fn relation(&self, name: &str) -> Relation {
-        self.repos
-            .iter()
-            .find(|r| r.repo.full_name.eq_ignore_ascii_case(name))
-            .map(|r| Relation {
-                following: r.following(),
-                starred: r.starred,
-            })
+        self.relations
+            .get(&name.to_lowercase())
+            .copied()
             .unwrap_or_default()
     }
 
@@ -302,7 +300,8 @@ impl Sentri {
             .into_iter()
             .filter(|c| !c.issue.repo.to_ascii_lowercase().starts_with(&own))
             .collect();
-        let scored = score_all(&contributions, &repos, &profile, now);
+        let relations = relations(&repos);
+        let scored = score_all(&contributions, &relations, &profile, now);
         let open: Vec<Contribution> = contributions
             .iter()
             .filter(|c| contrib::listable(c) && !c.dismissed() && c.issue.assignees == 0)
@@ -334,6 +333,7 @@ impl Sentri {
             contributions: scored,
             suggestions,
             profile,
+            relations,
             issues_sync,
             token,
             now,
@@ -934,15 +934,8 @@ fn rate_limited(reset: DateTime<Utc>) -> AppError {
     })
 }
 
-/// Scores every contribution against the profile and your relation to its
-/// project.
-fn score_all(
-    contributions: &[Contribution],
-    repos: &[OssRepo],
-    profile: &MatchProfile,
-    now: DateTime<Utc>,
-) -> Vec<Scored> {
-    let relation: HashMap<String, Relation> = repos
+fn relations(repos: &[OssRepo]) -> HashMap<String, Relation> {
+    repos
         .iter()
         .map(|r| {
             (
@@ -953,7 +946,17 @@ fn score_all(
                 },
             )
         })
-        .collect();
+        .collect()
+}
+
+/// Scores every contribution against the profile and your relation to its
+/// project.
+fn score_all(
+    contributions: &[Contribution],
+    relation: &HashMap<String, Relation>,
+    profile: &MatchProfile,
+    now: DateTime<Utc>,
+) -> Vec<Scored> {
     contributions
         .iter()
         .map(|c| Scored {
