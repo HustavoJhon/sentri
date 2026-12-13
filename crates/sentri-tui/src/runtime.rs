@@ -10,7 +10,7 @@ use ratatui::crossterm::event::{
     self, DisableMouseCapture, EnableMouseCapture, Event, KeyEventKind,
 };
 use ratatui::crossterm::execute;
-use sentri_app::Sentri;
+use sentri_app::{Published, Sentri, SyncTrigger};
 use sentri_core::{Action, FeedQuery};
 use tokio::sync::mpsc::{self, UnboundedSender};
 
@@ -402,19 +402,6 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         | Effect::AutoSyncOpenSource
         | Effect::SyncOpenSource(_)
         | Effect::SaveOpenSource(_)) => execute_open_source(app, oss, tx),
-        Effect::CalendarDoctor => {
-            let d = sentri_app::google::diagnose(&app.config().calendar.credentials_path());
-            let failed: Vec<String> = d
-                .checks
-                .iter()
-                .filter(|c| !c.ok)
-                .map(|c| format!("{}: {}", c.label, c.detail))
-                .collect();
-            let _ = tx.send(Msg::Info(format!(
-                "Google Calendar not connected · {} · run `sentri calendar-doctor` for steps",
-                failed.join(" · ")
-            )));
-        }
         source @ (Effect::SaveSource { .. }
         | Effect::DeleteSource(_)
         | Effect::ToggleSource(..)
@@ -434,7 +421,11 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         | Effect::CreateEntry(_)
         | Effect::UpdateEntry(..)
         | Effect::DeleteEntry(_)
-        | Effect::LoadGoogleStatus) => execute_calendar(app, calendar, tx),
+        | Effect::LoadGoogleStatus
+        | Effect::SyncCalendar
+        | Effect::PublishEntry(_)
+        | Effect::DeleteInGoogle(_)
+        | Effect::UnlinkEntry(_)) => execute_calendar(app, calendar, tx),
         detail @ (Effect::LoadDetail(_)
         | Effect::LoadImage(_)
         | Effect::OpenEditor(_)
@@ -751,6 +742,22 @@ fn execute_history(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
     }
 }
 
+/// One line about what a Google Calendar sync did.
+fn sync_summary(report: &sentri_app::GoogleSyncReport) -> String {
+    let a = report.applied;
+    let mut parts = vec![format!(
+        "Google Calendar synced: {} new, {} updated, {} removed",
+        a.inserted, a.updated, a.removed
+    )];
+    if a.conflicts > 0 {
+        parts.push(format!("{} conflict(s): open them to choose", a.conflicts));
+    }
+    if a.kept_deleted > 0 {
+        parts.push(format!("{} deleted in Google kept here", a.kept_deleted));
+    }
+    parts.join(" · ")
+}
+
 /// Calendar effects, in the background. Only the ones you confirmed talk to
 /// Google Calendar.
 fn execute_calendar(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
@@ -759,6 +766,32 @@ fn execute_calendar(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
             Effect::LoadGoogleStatus => match app.google_status().await {
                 Ok(status) => Msg::GoogleStatus(Box::new(status)),
                 Err(e) => Msg::Failed(format!("Google Calendar state: {e}")),
+            },
+            Effect::SyncCalendar => match app.sync_google(SyncTrigger::Manual).await {
+                Ok(report) => Msg::CalendarChanged(sync_summary(&report)),
+                Err(e) => Msg::CalendarFailed(format!(
+                    "Google Calendar sync failed: {e}. Your calendar stays available offline."
+                )),
+            },
+            Effect::PublishEntry(id) => match app.publish_entry(id).await {
+                Ok((e, Published::Updated)) => {
+                    Msg::CalendarChanged(format!("Sent your changes of \"{}\" to Google", e.title))
+                }
+                Ok((e, _)) => {
+                    Msg::CalendarChanged(format!("\"{}\" is in Google Calendar", e.title))
+                }
+                Err(e) => Msg::CalendarFailed(format!("Not published: {e}")),
+            },
+            Effect::DeleteInGoogle(id) => match app.delete_entry_in_google(id).await {
+                Ok(()) => Msg::CalendarChanged("Deleted in Google Calendar and here".into()),
+                Err(e) => Msg::CalendarFailed(format!("Not deleted: {e}")),
+            },
+            Effect::UnlinkEntry(id) => match app.keep_only_here(id).await {
+                Ok(e) => Msg::CalendarChanged(format!(
+                    "\"{}\" stays only in SENTRI; nothing changed in Google",
+                    e.title
+                )),
+                Err(e) => Msg::CalendarFailed(format!("Could not unlink: {e}")),
             },
             Effect::LoadCalendar(from, to) => match app.calendar(from, to).await {
                 Ok(data) => Msg::Calendar(Box::new(data)),
@@ -780,7 +813,7 @@ fn execute_calendar(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
                 Err(e) => Msg::Failed(format!("Could not update the entry: {e}")),
             },
             Effect::DeleteEntry(id) => match app.delete_entry(id).await {
-                Ok(()) => Msg::CalendarChanged("Entry deleted".into()),
+                Ok(()) => Msg::CalendarChanged("Entry deleted here".into()),
                 Err(e) => Msg::Failed(format!("Could not delete the entry: {e}")),
             },
             _ => return,

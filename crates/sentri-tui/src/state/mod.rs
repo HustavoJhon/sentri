@@ -469,9 +469,16 @@ pub enum Effect {
     LoadActivity,
     LoadDay(chrono::NaiveDate),
     LoadProfile,
-    CalendarDoctor,
     /// Google Calendar connection and sync state (SQLite and keyring only).
     LoadGoogleStatus,
+    /// Read changes from Google Calendar (you pressed g).
+    SyncCalendar,
+    /// Send an entry to Google Calendar (you confirmed).
+    PublishEntry(i64),
+    /// Delete an entry in Google Calendar and here (you confirmed).
+    DeleteInGoogle(i64),
+    /// Keep an entry only in SENTRI.
+    UnlinkEntry(i64),
     SaveSettings(Vec<(String, String)>),
     SaveSource {
         original: Option<String>,
@@ -629,6 +636,8 @@ pub enum Msg {
     /// Calendar changed; the text describes what happened.
     CalendarChanged(String),
     GoogleStatus(Box<sentri_app::GoogleStatus>),
+    /// A calendar action failed; the calendar and its state reload.
+    CalendarFailed(String),
     Activity(std::collections::BTreeMap<chrono::NaiveDate, sentri_app::DayActivity>),
     DayEntries(chrono::NaiveDate, Vec<sentri_app::DayEntry>),
     Profile(ProfileState),
@@ -1021,6 +1030,35 @@ impl State {
         Ok(Vec::new())
     }
 
+    /// Calendar results: data, Google state, and the outcome of actions.
+    fn on_calendar_msg(&mut self, msg: Msg) -> Vec<Effect> {
+        let (text, level) = match msg {
+            Msg::Calendar(data) => {
+                self.calendar.set_data(*data);
+                return Vec::new();
+            }
+            Msg::GoogleStatus(status) => {
+                self.calendar.google = Some(status);
+                return Vec::new();
+            }
+            Msg::CalendarChanged(text) => {
+                self.detail_requested = None;
+                (text, Level::Success)
+            }
+            Msg::CalendarFailed(text) => (text, Level::Error),
+            _ => return Vec::new(),
+        };
+        self.calendar.syncing = false;
+        self.info(text, level);
+        let mut effects: Vec<Effect> = self
+            .calendar
+            .reload()
+            .map(|e| self.cal_effect(e))
+            .unwrap_or_default();
+        effects.push(Effect::LoadGoogleStatus);
+        effects
+    }
+
     /// Translates calendar requests into runtime effects.
     fn cal_effect(&mut self, effect: CalEffect) -> Vec<Effect> {
         match effect {
@@ -1028,12 +1066,16 @@ impl State {
             CalEffect::Create(entry) => vec![Effect::CreateEntry(entry)],
             CalEffect::Update(id, entry) => vec![Effect::UpdateEntry(id, entry)],
             CalEffect::Delete(id) => vec![Effect::DeleteEntry(id)],
+            CalEffect::DeleteInGoogle(id) => vec![Effect::DeleteInGoogle(id)],
+            CalEffect::Publish(id) => vec![Effect::PublishEntry(id)],
+            CalEffect::Unlink(id) => vec![Effect::UnlinkEntry(id)],
+            CalEffect::Sync => vec![Effect::SyncCalendar],
+            CalEffect::OpenLink(url) => vec![Effect::OpenUrl(url)],
             CalEffect::Schedule(id) => vec![Effect::Schedule(id)],
             CalEffect::Message(text) => {
                 self.info(text, Level::Info);
                 Vec::new()
             }
-            CalEffect::Doctor => vec![Effect::CalendarDoctor],
             CalEffect::Open(item) => {
                 let id = item.id;
                 self.items = vec![Ranked {
@@ -2186,22 +2228,13 @@ impl State {
                 return self.reload();
             }
             Msg::Detail(detail) => self.detail = Some(*detail),
-            Msg::Calendar(data) => self.calendar.set_data(*data),
-            Msg::GoogleStatus(status) => self.calendar.google = Some(status),
+            msg @ (Msg::Calendar(_)
+            | Msg::GoogleStatus(_)
+            | Msg::CalendarFailed(_)
+            | Msg::CalendarChanged(_)) => return self.on_calendar_msg(msg),
             Msg::Activity(days) => self.history.set_activity(days),
             Msg::Profile(profile) => self.profile = profile,
             Msg::DayEntries(date, entries) => self.history.entries = Some((date, entries)),
-            Msg::CalendarChanged(text) => {
-                self.info(text, Level::Success);
-                self.detail_requested = None;
-                let mut effects: Vec<Effect> = self
-                    .calendar
-                    .reload()
-                    .map(|e| self.cal_effect(e))
-                    .unwrap_or_default();
-                effects.push(Effect::LoadGoogleStatus);
-                return effects;
-            }
             Msg::EditorReady(id, edit) => {
                 self.mode = Mode::Editor(Box::new(EditorState::new(id, *edit)));
             }

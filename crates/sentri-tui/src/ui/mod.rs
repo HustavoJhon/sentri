@@ -1034,6 +1034,41 @@ mod tests {
         );
         state.calendar.view = crate::state::calendar::CalView::Agenda;
         assert!(render(160, 44, &mut state).contains("Agenda from"));
+
+        // A published entry: its detail and the delete question.
+        let published = sentri_core::CalendarEntry {
+            id: 9,
+            opportunity_id: None,
+            kind: sentri_core::EntryKind::Personal,
+            title: "Team retro".into(),
+            starts_at: Utc::now(),
+            ends_at: None,
+            all_day: false,
+            notes: Some("Bring notes".into()),
+            location: Some("Room 2".into()),
+            time_zone: Some("Europe/Madrid".into()),
+            origin: sentri_core::calendar::Origin::Local,
+            google: Some(sentri_core::calendar::GoogleLink {
+                calendar_id: "primary".into(),
+                event_id: "sentri9".into(),
+                html_link: Some("https://calendar.google.com/e9".into()),
+                editable: true,
+                ..sentri_core::calendar::GoogleLink::default()
+            }),
+            sync_state: sentri_core::calendar::SyncState::Modified,
+            date_source: None,
+        };
+        state.calendar.dialog = Some(crate::state::calendar::Dialog::Detail(Box::new(
+            published.clone(),
+        )));
+        let screen = render(160, 44, &mut state);
+        assert!(screen.contains("SENTRI, published to Google"));
+        assert!(screen.contains("changed here, not sent to Google"));
+        assert!(screen.contains("Room 2"));
+        state.calendar.dialog = Some(crate::state::calendar::Dialog::Delete(Box::new(published)));
+        let screen = render(160, 44, &mut state);
+        assert!(screen.contains("it stays in Google Calendar"));
+        assert!(screen.contains("DELETE FROM GOOGLE CALENDAR"));
     }
 
     #[test]
