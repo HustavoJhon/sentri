@@ -20,6 +20,7 @@ use sentri_sources::github_api::{Answer, PER_PAGE};
 use sentri_sources::{FetchError, GitHubApi, RateLimit, Validators, Visibility};
 use sentri_storage::{GitHubSync, HttpValidators};
 
+use crate::secrets::{Token, TokenSource};
 use crate::{AppError, GitHubSignals, Sentri};
 
 /// Opening the section syncs when the last sync is older than this.
@@ -90,12 +91,39 @@ impl SyncReport {
     }
 }
 
-/// The token as the interface may show it: whether one is configured and
-/// found, never its value.
+/// The token as the interface may show it: where it comes from, never
+/// its value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TokenStatus {
+    /// `[github] token_env`, when configured.
     pub variable: Option<String>,
-    pub present: bool,
+    /// Where the token in use was found; `None` without a token.
+    pub source: Option<TokenSource>,
+    /// Why the keyring could not be read (locked, unavailable), when that
+    /// matters: no other token was found.
+    pub keyring_problem: Option<String>,
+}
+
+impl TokenStatus {
+    pub const fn present(&self) -> bool {
+        self.source.is_some()
+    }
+}
+
+/// The token to use and the status to show.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedToken {
+    pub token: Option<Token>,
+    pub status: TokenStatus,
+}
+
+/// What GitHub says about a token: whose it is and the quotas.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TokenCheck {
+    /// `None` when checked without a token.
+    pub login: Option<String>,
+    pub core: Option<RateLimit>,
+    pub search: Option<RateLimit>,
 }
 
 /// Everything the My Projects section shows, read from SQLite.
@@ -139,14 +167,14 @@ fn growth_since(now: DateTime<Utc>) -> chrono::NaiveDate {
 }
 
 /// Keeps the last quota headers seen.
-fn note_quota<T>(quota: &mut Option<RateLimit>, answer: &Answer<T>) {
+pub(crate) fn note_quota<T>(quota: &mut Option<RateLimit>, answer: &Answer<T>) {
     if answer.rate_limit.is_some() {
         *quota = answer.rate_limit;
     }
 }
 
 /// When GitHub said to try again, for a rate-limit error.
-fn retry_at(error: &AppError) -> Option<DateTime<Utc>> {
+pub(crate) fn retry_at(error: &AppError) -> Option<DateTime<Utc>> {
     match error {
         AppError::Http(FetchError::RateLimited { retry_at, .. }) => *retry_at,
         _ => None,
@@ -164,19 +192,120 @@ impl Sentri {
             .map(str::to_ascii_lowercase)
     }
 
-    /// The client with the configured token (read from the environment).
-    pub fn github_api(&self) -> GitHubApi {
-        GitHubApi::new(self.http().clone(), self.config().github.token())
+    /// The token: `token_env` first, then the system keyring (never with
+    /// an unlock prompt unless `prompt`). See [`crate::secrets`].
+    pub async fn github_token(&self, prompt: bool) -> ResolvedToken {
+        let config = self.config();
+        let variable = config.github.token_env.clone();
+        if let (Some(name), Some(token)) = (
+            &variable,
+            config.github.token().as_deref().and_then(Token::new),
+        ) {
+            return ResolvedToken {
+                token: Some(token),
+                status: TokenStatus {
+                    source: Some(TokenSource::Env(name.clone())),
+                    variable,
+                    keyring_problem: None,
+                },
+            };
+        }
+        let Some(account) = self.github_account() else {
+            return ResolvedToken {
+                token: None,
+                status: TokenStatus {
+                    variable,
+                    ..TokenStatus::default()
+                },
+            };
+        };
+        match self.secrets().get(&account, prompt).await {
+            Ok(token) => ResolvedToken {
+                status: TokenStatus {
+                    variable,
+                    source: token.as_ref().map(|_| TokenSource::Keyring),
+                    keyring_problem: None,
+                },
+                token,
+            },
+            Err(error) => {
+                // Unavailable stores are normal (no desktop session, tests);
+                // the reason is shown, never logged with any data.
+                tracing::debug!("keyring not read");
+                ResolvedToken {
+                    token: None,
+                    status: TokenStatus {
+                        variable,
+                        source: None,
+                        keyring_problem: Some(error.to_string()),
+                    },
+                }
+            }
+        }
+    }
+
+    /// The client with the resolved token (none: public data, 60/h).
+    pub async fn github_api(&self) -> GitHubApi {
+        let token = self.github_token(false).await.token;
+        GitHubApi::new(self.http().clone(), token.map(|t| t.expose().to_owned()))
+    }
+
+    /// Asks GitHub about `token` (or the one in use): `GET /rate_limit`,
+    /// which costs no quota, and `GET /user` for the login. A rejected
+    /// token is an error (`401`).
+    pub async fn check_github_token(&self, token: Option<&Token>) -> Result<TokenCheck, AppError> {
+        let resolved = if token.is_none() {
+            self.github_token(false).await.token
+        } else {
+            None
+        };
+        let token = token.or(resolved.as_ref());
+        let api = GitHubApi::new(self.http().clone(), token.map(|t| t.expose().to_owned()));
+        let (core, search) = api.rate_limits().await?;
+        let login = if token.is_some() {
+            Some(api.whoami().await?.value)
+        } else {
+            None
+        };
+        Ok(TokenCheck {
+            login,
+            core,
+            search,
+        })
+    }
+
+    /// Stores `token` in the system keyring for the configured account.
+    pub async fn store_github_token(&self, token: &Token) -> Result<String, AppError> {
+        let account = self.require_account()?;
+        self.secrets()
+            .set(&account, token)
+            .await
+            .map_err(|e| AppError::Profile(e.to_string()))?;
+        Ok(account)
+    }
+
+    /// Removes the stored token; `false` when there was none.
+    pub async fn remove_github_token(&self) -> Result<bool, AppError> {
+        let account = self.require_account()?;
+        self.secrets()
+            .remove(&account)
+            .await
+            .map_err(|e| AppError::Profile(e.to_string()))
+    }
+
+    fn require_account(&self) -> Result<String, AppError> {
+        self.github_account().ok_or_else(|| {
+            AppError::Profile(
+                "set [github] username first: the keyring entry is stored per account".into(),
+            )
+        })
     }
 
     /// My Projects from SQLite: no network, whatever GitHub's state.
     pub async fn github_projects(&self) -> Result<ProjectsView, AppError> {
         let config = self.config();
         let now = Utc::now();
-        let token = TokenStatus {
-            variable: config.github.token_env.clone(),
-            present: config.github.token().is_some(),
-        };
+        let token = self.github_token(false).await.status;
         let Some(account) = self.github_account() else {
             return Ok(ProjectsView {
                 token,
@@ -267,7 +396,7 @@ impl Sentri {
 
     /// Syncs with the configured client. See [`Self::sync_github_with`].
     pub async fn sync_github(&self, mode: SyncMode) -> Result<SyncReport, AppError> {
-        self.sync_github_with(&self.github_api(), mode).await
+        self.sync_github_with(&self.github_api().await, mode).await
     }
 
     /// Syncs My Projects through `api` (GitHub Enterprise or a test server).

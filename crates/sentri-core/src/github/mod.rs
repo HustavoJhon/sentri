@@ -1,20 +1,31 @@
-//! GitHub Intelligence for your own repositories ("My Projects").
+//! GitHub Intelligence: your repositories ("My Projects"), the projects
+//! you star or follow ("Open Source") and issues open for contributors
+//! ("Contributions").
 //!
 //! Pure rules over data the sync stored: technology detection
-//! ([`tech`]), activity states and growth ([`activity`]), the technology
-//! profile ([`stack`]), recommendations ([`insights`]) and list filtering
-//! ([`filter`]). Nothing here talks to GitHub.
+//! ([`tech`]), activity states and growth ([`activity`], [`oss`]), the
+//! technology profile ([`stack`]), recommendations ([`insights`],
+//! [`oss::suggest`]), issue matching ([`contrib`]) and list filtering
+//! ([`filter`], [`qualifiers`]). Nothing here talks to GitHub.
 
 pub mod activity;
+pub mod contrib;
 pub mod filter;
 pub mod insights;
+pub mod oss;
+pub mod qualifiers;
 pub mod repo;
 pub mod stack;
 pub mod tech;
 
 pub use activity::{Activity, Growth};
+pub use contrib::{
+    ContribFilter, ContribSort, Contribution, Issue, IssueMark, LabelKind, Mark, Match,
+    MatchProfile, Relation,
+};
 pub use filter::{RepoFilter, RepoSort};
 pub use insights::{Recommendation, Rule, SearchLink};
+pub use oss::{OssFilter, OssRepo, OssSort, Pulse, RepoActivity, Track, Tracking};
 pub use repo::{Analysis, Project, Release, Repo, Snapshot};
 pub use stack::{LanguageShare, StackProfile, TechUse};
 pub use tech::{Confidence, Detection, Evidence, TechKind};

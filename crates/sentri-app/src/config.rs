@@ -262,10 +262,11 @@ pub struct GitHubConfig {
     pub username: Option<String>,
     /// Name of the environment variable holding a read-only token, never
     /// the token itself. Raises the quota from 60 to 5000 requests per
-    /// hour; required for `include_private`.
+    /// hour. Takes precedence over the token stored with
+    /// `sentri github auth set` (see `secrets`).
     pub token_env: Option<String>,
-    /// Also list private repositories (needs `token_env`; a fine-grained
-    /// token with read-only "Metadata" and "Contents" is enough).
+    /// Also list private repositories (needs a token, stored or in
+    /// `token_env`; read-only "Metadata" and "Contents" are enough).
     pub include_private: bool,
     /// Sync My Projects when the section opens and the data is older than
     /// six hours. `r` in the section always syncs.
@@ -586,11 +587,8 @@ impl Config {
                     .into(),
             ));
         }
-        if self.github.include_private && self.github.token_env.is_none() {
-            return Err(ConfigError::Invalid(
-                "github.include_private needs github.token_env (a read-only token)".into(),
-            ));
-        }
+        // `include_private` needs a token at run time (keyring or
+        // `token_env`); without one only public repositories are listed.
         Ok(())
     }
 
@@ -847,8 +845,8 @@ mod tests {
             "looks like a token"
         );
         assert!(
-            parse("[github]\ninclude_private = true").is_err(),
-            "private needs a token"
+            parse("[github]\ninclude_private = true").is_ok(),
+            "the token may be in the keyring"
         );
         assert!(
             parse("[github]\nusername = \"me\"")

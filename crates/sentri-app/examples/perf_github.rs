@@ -100,6 +100,8 @@ fn analysis(i: usize, r: &Repo, now: chrono::DateTime<Utc>) -> Analysis {
                 published_at: Some(now - Duration::days(200)),
                 name: None,
                 prerelease: false,
+                url: None,
+                summary: None,
             })
             .into_iter()
             .collect(),

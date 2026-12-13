@@ -34,6 +34,11 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
     ])
     .areas(inner);
     frame.render_widget(Paragraph::new(tab_line(gh.tab, theme)), tabs);
+    if !gh.tab.my_projects() {
+        let projects = gh.tab == Tab::OpenSource;
+        super::github_oss::render(frame, overview, body, state, projects, theme);
+        return;
+    }
     let Some(view) = gh.view.as_deref() else {
         frame.render_widget(
             Paragraph::new(Span::styled("Loading…", theme.muted())),
@@ -59,7 +64,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
         Tab::Repos => repos(frame, body, state, view, theme),
         Tab::Stack => stack(frame, body, &view.stack, theme),
         Tab::Insights => insights(frame, body, gh, view, theme),
-        Tab::OpenSource | Tab::Contributions => planned(frame, body, gh.tab, theme),
+        Tab::OpenSource | Tab::Contributions => {}
     }
 }
 
@@ -71,10 +76,8 @@ fn tab_line(current: Tab, theme: &Theme) -> Line<'static> {
         }
         let style = if tab == current {
             theme.badge(theme.p.yellow)
-        } else if tab.my_projects() {
-            Style::new().fg(theme.p.fg)
         } else {
-            theme.muted()
+            Style::new().fg(theme.p.fg)
         };
         spans.push(Span::styled(format!(" {} ", tab.label()), style));
         spans.push(Span::raw(" "));
@@ -148,7 +151,7 @@ fn overview_line(gh: &GitHubState, view: &ProjectsView, theme: &Theme) -> Line<'
             theme.bad(),
         ));
     }
-    if view.include_private && !view.token.present {
+    if view.include_private && !view.token.present() {
         spans.push(Span::styled("  token not found: public only", theme.warn()));
     }
     Line::from(spans)
@@ -718,28 +721,6 @@ fn insights(frame: &mut Frame, area: Rect, gh: &GitHubState, view: &ProjectsView
     };
     lines.push(Line::styled(hint, theme.dim()));
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
-}
-
-fn planned(frame: &mut Frame, area: Rect, tab: Tab, theme: &Theme) {
-    let text = match tab {
-        Tab::OpenSource => {
-            "Open Source (next phase): the repositories you star, their releases and \
-             activity, read with the same quota-aware, read-only sync."
-        }
-        _ => {
-            "Contributions (next phase): good first issues and help-wanted issues in \
-             projects that match your stack. SENTRI will never comment, open issues or \
-             pull requests for you."
-        }
-    };
-    frame.render_widget(
-        Paragraph::new(vec![
-            Line::styled(tab.label().to_owned(), theme.title()),
-            Line::styled(text, theme.muted()),
-        ])
-        .wrap(Wrap { trim: true }),
-        area,
-    );
 }
 
 #[cfg(test)]

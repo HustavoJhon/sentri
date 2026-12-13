@@ -287,6 +287,36 @@ sincronización 12,5 s (se detuvo con 11 peticiones restantes para respetar la
 reserva y dejó 1 repo pendiente); la segunda, con el listado sin cambios
 (304), 3,0 s y solo analizó el pendiente.
 
+## GitHub › Open Source y Contributions (2026-12-13)
+
+Igual que My Projects: nada de HTTP al dibujar, la vista (proyectos,
+issues puntuados y sugerencias) se calcula en una tarea de fondo y filtrar u
+ordenar ocurre en memoria. Medido con
+`cargo run --release -p sentri-app --example perf_open_source -- <estrellas> <issues>`
+(datos sintéticos, cada proyecto con 10 releases, 52 semanas de commits y
+actividad reciente):
+
+| | 500 / 1000 | 2000 / 3000 |
+|---|---:|---:|
+| Abrir las pestañas (`open_source`) | 25 ms | 125 ms |
+| SQLite: proyectos con actividad | 6,4 ms | 55 ms |
+| SQLite: issues con marcas y metadatos | 8,2 ms | 51 ms |
+| Filtrar proyectos (`is:active lang:rust`) | 0,02 ms | 0,18 ms |
+| Filtrar proyectos (palabra libre) | 0,35 ms | 1,4 ms |
+| Filtrar issues (`is:gfi`) | 0,26 ms | 0,82 ms |
+| Filtrar issues (palabra libre) | 0,58 ms | 1,8 ms |
+
+Una optimización salió de medir: el filtro de issues buscaba la relación con
+el proyecto (seguido, con estrella) recorriendo todos los proyectos por cada
+issue (3,9 ms por tecla con 2000/3000); un mapa construido con la vista lo
+deja en 0,8 ms.
+
+Red: todo en serie. Una sincronización de proyectos cuesta 1 petición por
+100 estrellas (304 si no cambiaron) más 3 por proyecto cuya actividad toca,
+como mucho 20; una de contribuciones, ≤ 8 búsquedas más ≤ 35 peticiones
+*core*. Sin token, la reserva de cuota corta antes y lo pendiente sigue en la
+siguiente.
+
 ## Limitaciones conocidas
 
 - **Noticias ordenada por relevancia lee todas las candidatas.** A 50 000

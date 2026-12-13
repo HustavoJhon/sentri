@@ -88,7 +88,7 @@ estado los atajos de la sección actual (con tus atajos personalizados).
 | Jobs … Travel | Vistas por categoría |
 | Saved, Likes, Applications | Listas personales (oportunidades y noticias) |
 | Calendar | Mes, semana, día y agenda ([calendar.md](calendar.md)) |
-| GitHub | My Projects: repositorios con estado y detalle, perfil técnico e insights; Open Source y Contributions reservadas. `t` cambia de pestaña, `/` filtra, `f` estado, `S` orden, `r` sincroniza, `o` abre en GitHub ([github.md](github.md)) |
+| GitHub | My Projects: repositorios con estado y detalle, perfil técnico e insights. Open Source: proyectos con estrella o seguidos, actividad, releases y sugerencias. Contributions: issues para contribuir puntuados con sus motivos. `t` cambia de pestaña, `/` filtra, `f` estado o preset, `S` orden, `r` sincroniza la pestaña, `o` abre en GitHub; en Open Source y Contributions `s` sigue/guarda, `d` ignora/descarta, `E` nota y `Enter` lleva de un proyecto a sus issues ([github.md](github.md#tui)) |
 | History | Mapa de actividad anual, rachas y resumen por día (`h`/`l` día, `H`/`L` semana, `t` hoy) |
 | Sources | Gestor: añadir/editar/activar/borrar/refrescar fuentes, último éxito y último error ([sources.md](sources.md)) |
 | Settings | Formulario editable ([configuration.md](configuration.md)); la cabecera indica cómo se dibujan las imágenes en esta terminal y por qué (`sentri terminal` da el detalle). Los cambios sin guardar se marcan con `●` en la barra lateral y salir con `q` pide confirmación (`s` vuelve a Settings, `y` sale sin guardar). `O` repite el onboarding con tus respuestas precargadas |

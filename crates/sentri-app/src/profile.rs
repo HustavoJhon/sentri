@@ -367,7 +367,8 @@ impl Sentri {
     /// request per 100 repositories, no analysis), so the list is never
     /// downloaded twice. Returns `Ok(None)` when no username is configured.
     pub async fn refresh_github_signals(&self) -> Result<Option<GitHubSignals>, AppError> {
-        self.refresh_github_signals_with(&self.github_api()).await
+        self.refresh_github_signals_with(&self.github_api().await)
+            .await
     }
 
     async fn refresh_github_signals_with(

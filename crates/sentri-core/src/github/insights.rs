@@ -43,6 +43,18 @@ pub enum Rule {
     License,
     /// No push for months, yet issues or stars.
     Review,
+    /// Open Source: a starred project that fits your stack and is active.
+    Follow,
+    /// Open Source: labeled issues open for contributors in a project you
+    /// star or follow.
+    Contribute,
+    /// Open Source: a project you follow published a release.
+    Released,
+    /// Open Source: a project you follow went quiet or was archived.
+    Quiet,
+    /// Open Source: a project found through issue search that fits your
+    /// stack.
+    Explore,
 }
 
 impl Rule {
@@ -56,6 +68,11 @@ impl Rule {
             Self::Integration => "integration",
             Self::License => "license",
             Self::Review => "review",
+            Self::Follow => "follow",
+            Self::Contribute => "contribute",
+            Self::Released => "new release",
+            Self::Quiet => "gone quiet",
+            Self::Explore => "explore",
         }
     }
 }
@@ -82,6 +99,12 @@ pub struct Recommendation {
     pub repo: Option<String>,
     /// Enter runs this search.
     pub search: Option<SearchLink>,
+    /// Your technologies it matches (coincidence, not experience).
+    #[serde(default)]
+    pub techs: Vec<String>,
+    /// The activity observed, in words ("push 3 days ago · release 2 weeks ago").
+    #[serde(default)]
+    pub activity: Option<String>,
 }
 
 /// Opportunities stored locally that mention a technology.
@@ -171,6 +194,8 @@ fn pull_requests(own: &[&Project]) -> Vec<Recommendation> {
                 n.to_string()
             };
             Recommendation {
+                techs: Vec::new(),
+                activity: None,
                 rule: Rule::PullRequests,
                 title: format!(
                     "Review {shown} open pull request{} in {}",
@@ -204,6 +229,8 @@ fn releases(own: &[&Project], now: DateTime<Utc>) -> Vec<Recommendation> {
             let commits = a.commits_in(12)?;
             let age = (now - published).num_days();
             (age > RELEASE_AGE_DAYS && commits >= RELEASE_MIN_COMMITS).then(|| Recommendation {
+                techs: Vec::new(),
+                activity: None,
                 rule: Rule::Release,
                 title: format!("Consider a new release of {}", p.repo.name),
                 why: format!(
@@ -239,6 +266,8 @@ fn learning(stack: &StackProfile, ctx: &Context) -> Vec<Recommendation> {
         };
         if m.learning > 0 {
             out.push(Recommendation {
+                techs: Vec::new(),
+                activity: None,
                 rule: Rule::Learning,
                 title: format!(
                     "{} course{} or event{} about {} in SENTRI",
@@ -259,6 +288,8 @@ fn learning(stack: &StackProfile, ctx: &Context) -> Vec<Recommendation> {
         }
         if m.collaboration > 0 {
             out.push(Recommendation {
+                techs: Vec::new(),
+                activity: None,
                 rule: Rule::Learning,
                 title: format!(
                     "{} open-source or hackathon item{} mention {}",
@@ -297,6 +328,8 @@ fn recurrent(stack: &StackProfile, ctx: &Context) -> Vec<Recommendation> {
         .filter(|t| !is_interest(ctx, &t.id, &t.name))
         .take(MAX_PER_RULE)
         .map(|t| Recommendation {
+            techs: Vec::new(),
+            activity: None,
             rule: Rule::Recurrent,
             title: format!("{} is recurrent in your projects", t.name),
             why: format!(
@@ -322,6 +355,8 @@ fn emerging(stack: &StackProfile) -> Vec<Recommendation> {
         .filter_map(|id| stack.tech(id))
         .take(MAX_PER_RULE)
         .map(|t| Recommendation {
+            techs: Vec::new(),
+            activity: None,
             rule: Rule::Emerging,
             title: format!("{} is new in your stack", t.name),
             why: "It only appears in repositories created in the last 6 months.".into(),
@@ -392,6 +427,8 @@ fn integration(own: &[&Project], now: DateTime<Utc>) -> Vec<Recommendation> {
                 continue;
             };
             out.push(Recommendation {
+                techs: Vec::new(),
+                activity: None,
                 rule: Rule::Integration,
                 title: format!(
                     "{} and {} may form one product",
@@ -428,6 +465,8 @@ fn license(own: &[&Project]) -> Vec<Recommendation> {
         .into_iter()
         .take(MAX_PER_RULE)
         .map(|p| Recommendation {
+            techs: Vec::new(),
+            activity: None,
             rule: Rule::License,
             title: format!("Add a license to {}", p.repo.name),
             why: "Without a license, others cannot legally reuse or contribute to the code.".into(),
@@ -454,6 +493,8 @@ fn review(own: &[&Project], now: DateTime<Utc>) -> Vec<Recommendation> {
         .into_iter()
         .take(MAX_PER_RULE)
         .map(|(p, days)| Recommendation {
+            techs: Vec::new(),
+            activity: None,
             rule: Rule::Review,
             title: format!("Review {}", p.repo.name),
             why: format!("No push for {days} days, but people still see it."),
@@ -621,6 +662,8 @@ mod tests {
             name: None,
             published_at: Some(ago(120)),
             prerelease: false,
+            url: None,
+            summary: None,
         }];
         let mut weekly = vec![0; 52];
         weekly[51] = 6;

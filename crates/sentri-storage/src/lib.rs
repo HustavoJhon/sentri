@@ -7,6 +7,7 @@
 mod calendar;
 mod error;
 mod github;
+mod github_oss;
 mod insights;
 mod interactions;
 mod layers;
@@ -28,6 +29,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 pub use calendar::NewEntry;
 pub use error::StorageError;
 pub use github::{GitHubSync, HttpValidators, SNAPSHOT_RETENTION_DAYS};
+pub use github_oss::{ResourceSync, resource};
 pub use insights::{Daily, DayActivity, DayEntry, Insights};
 pub use interactions::{AffinitySignal, HistoryEntry};
 pub use layers::{EditState, Override, Sighting};

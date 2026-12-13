@@ -1,4 +1,5 @@
-//! Read-only GitHub REST client for "My Projects".
+//! Read-only GitHub REST client for "My Projects", "Open Source" and
+//! "Contributions".
 //!
 //! Only `GET` requests, through [`SafeClient`] (no redirects when a token
 //! is attached). Endpoints, all documented at docs.github.com/rest:
@@ -13,17 +14,25 @@
 //! - `GET /repos/{repo}/stats/participation` — 52 weeks of commits
 //!   (`202` while GitHub computes it);
 //! - manifests from `raw.githubusercontent.com` (not counted against the
-//!   API quota).
+//!   API quota);
+//! - `GET /users/{user}/starred` (public stars, `star+json` for the date);
+//! - `GET /repos/{repo}` — one repository's metadata;
+//! - `GET /repos/{repo}/issues?state=all&since=…` — recent issues and pull
+//!   requests, counted;
+//! - `GET /search/issues` — issues labeled for contributors (search quota);
+//! - `GET /repos/{repo}/issues/{n}` — one issue, to refresh saved ones;
+//! - `GET /user` and `GET /rate_limit` (free) — to check a token.
 //!
 //! The token is sent only to the configured API and raw hosts, never
 //! logged and never stored by this module.
 
 use chrono::{DateTime, Utc};
-use sentri_core::github::{Release, Repo};
+use sentri_core::github::oss::{RecentActivity, plain_summary};
+use sentri_core::github::{Issue, Release, Repo};
 use serde_json::Value;
 use url::Url;
 
-use crate::http::{FetchError, RateLimit, SafeClient, Validators};
+use crate::http::{FetchError, QuotaResource, RateLimit, SafeClient, Validators};
 
 pub const API: &str = "https://api.github.com/";
 pub const RAW: &str = "https://raw.githubusercontent.com/";
@@ -335,34 +344,7 @@ impl GitHubApi {
     }
 
     pub async fn releases(&self, repo: &str) -> Result<Answer<Vec<Release>>, FetchError> {
-        let per_page = RELEASES.to_string();
-        let url = self.url(&["repos", repo, "releases"], &[("per_page", &per_page)]);
-        let answer = self.get(&url, &Validators::default()).await?;
-        let releases = answer
-            .value
-            .as_array()
-            .map(|list| {
-                list.iter()
-                    .filter(|r| !r.get("draft").and_then(Value::as_bool).unwrap_or(false))
-                    .filter_map(|r| {
-                        Some(Release {
-                            tag: text(r, "tag_name", 80)?,
-                            name: text(r, "name", 120),
-                            published_at: date(r, "published_at"),
-                            prerelease: r
-                                .get("prerelease")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Ok(Answer {
-            value: releases,
-            validators: answer.validators,
-            rate_limit: answer.rate_limit,
-        })
+        self.latest_releases(repo, RELEASES).await
     }
 
     /// Open pull requests, counted on one page (100 means "100 or more").
@@ -431,6 +413,393 @@ impl GitHubApi {
             return Ok(None);
         }
         Ok(String::from_utf8(fetched.body).ok())
+    }
+}
+
+/// A repository with when it was starred (`starred_at` comes with
+/// `application/vnd.github.star+json`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Starred {
+    pub repo: Repo,
+    pub starred_at: Option<DateTime<Utc>>,
+}
+
+/// One page of stars.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct StarPage {
+    /// Public repositories of others.
+    pub stars: Vec<Starred>,
+    /// Items GitHub returned before filtering (a page under
+    /// [`PER_PAGE`] is the last).
+    pub listed: usize,
+}
+
+/// One page of issue search.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SearchPage {
+    /// Matches GitHub counted (it returns at most 1000).
+    pub total: u64,
+    /// GitHub stopped the search early; some matches may be missing.
+    pub incomplete: bool,
+    pub issues: Vec<Issue>,
+    /// Pull requests dropped despite `is:issue`.
+    pub pulls_skipped: usize,
+}
+
+/// The repository part of an issue or pull request URL
+/// (`https://github.com/{owner}/{name}/issues/{n}`).
+fn repo_of(html_url: &str) -> Option<String> {
+    let path = html_url.strip_prefix("https://github.com/")?;
+    let mut parts = path.split('/');
+    let (owner, name) = (parts.next()?, parts.next()?);
+    let valid = |s: &str| {
+        !s.is_empty()
+            && s.len() <= 100
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
+    };
+    (valid(owner) && valid(name)).then(|| format!("{owner}/{name}"))
+}
+
+/// An issue object (search or issues endpoints); `None` for pull requests
+/// and malformed items.
+pub fn parse_issue(v: &Value) -> Option<Issue> {
+    if v.get("pull_request").is_some() {
+        return None;
+    }
+    let url = v.get("html_url")?.as_str()?;
+    let repo = repo_of(url)?;
+    Some(Issue {
+        id: v.get("id")?.as_i64()?,
+        number: v.get("number")?.as_u64()?,
+        repo,
+        title: text(v, "title", 200)?,
+        excerpt: v
+            .get("body")
+            .and_then(Value::as_str)
+            .and_then(|b| plain_summary(b, 280)),
+        url: url.chars().take(300).collect(),
+        labels: v
+            .get("labels")
+            .and_then(Value::as_array)
+            .map(|labels| {
+                labels
+                    .iter()
+                    .filter_map(|l| text(l, "name", 50))
+                    .take(15)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        comments: number(v, "comments"),
+        assignees: v.get("assignees").and_then(Value::as_array).map_or_else(
+            || u32::from(v.get("assignee").is_some_and(|a| !a.is_null())),
+            |a| u32::try_from(a.len()).unwrap_or(u32::MAX),
+        ),
+        open: v.get("state").and_then(Value::as_str) == Some("open"),
+        created_at: date(v, "created_at"),
+        updated_at: date(v, "updated_at"),
+    })
+}
+
+/// Counts issues and pull requests from one page of
+/// `GET /repos/{repo}/issues?state=all&since=…` (newest updates first).
+pub fn count_recent(items: &[Value], since: DateTime<Utc>, days: u32) -> RecentActivity {
+    let after = |v: Option<DateTime<Utc>>| v.is_some_and(|t| t >= since);
+    let mut recent = RecentActivity {
+        days,
+        capped: items.len() >= PER_PAGE,
+        ..RecentActivity::default()
+    };
+    let mut people = std::collections::BTreeSet::new();
+    for item in items {
+        let opened = after(date(item, "created_at"));
+        if let Some(pr) = item.get("pull_request") {
+            recent.pulls_opened += u32::from(opened);
+            recent.pulls_merged += u32::from(after(date(pr, "merged_at")));
+        } else {
+            recent.issues_opened += u32::from(opened);
+            recent.issues_closed += u32::from(after(date(item, "closed_at")));
+        }
+        if opened
+            && let Some(login) = item
+                .get("user")
+                .and_then(|u| u.get("login"))
+                .and_then(Value::as_str)
+        {
+            people.insert(login.to_ascii_lowercase());
+        }
+    }
+    recent.people = u32::try_from(people.len()).unwrap_or(u32::MAX);
+    recent
+}
+
+fn parse_release(r: &Value) -> Option<Release> {
+    if r.get("draft").and_then(Value::as_bool).unwrap_or(false) {
+        return None;
+    }
+    Some(Release {
+        tag: text(r, "tag_name", 80)?,
+        name: text(r, "name", 120),
+        published_at: date(r, "published_at"),
+        prerelease: r
+            .get("prerelease")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+        url: r
+            .get("html_url")
+            .and_then(Value::as_str)
+            .filter(|u| u.starts_with("https://"))
+            .map(|u| u.chars().take(300).collect()),
+        summary: r
+            .get("body")
+            .and_then(Value::as_str)
+            .and_then(|b| plain_summary(b, 200)),
+    })
+}
+
+/// Open Source and Contributions endpoints (all `GET`, all documented).
+impl GitHubApi {
+    /// A page of the user's public stars, most recent first (also the key
+    /// of its cached validators). Needs no token and no permission.
+    pub fn starred_url(&self, user: &str, page: usize) -> Url {
+        self.url(
+            &["users", user, "starred"],
+            &[
+                ("sort", "created"),
+                ("direction", "desc"),
+                ("per_page", &PER_PAGE.to_string()),
+                ("page", &page.to_string()),
+            ],
+        )
+    }
+
+    /// One page of stars. Private repositories and the user's own are
+    /// dropped (those belong to My Projects).
+    pub async fn starred_page(
+        &self,
+        user: &str,
+        page: usize,
+        validators: &Validators,
+    ) -> Result<Answer<StarPage>, FetchError> {
+        let url = self.starred_url(user, page);
+        let fetched = self
+            .http
+            .get_api_as(
+                &url,
+                &self.headers(),
+                validators,
+                "application/vnd.github.star+json",
+            )
+            .await?;
+        let value = json(&fetched.body)?;
+        let items = value
+            .as_array()
+            .ok_or_else(|| parse_error("expected a list of starred repositories"))?;
+        let stars = items
+            .iter()
+            .filter_map(|item| {
+                // With the star media type each item wraps the repository.
+                let (repo, at) = match item.get("repo") {
+                    Some(repo) => (repo, date(item, "starred_at")),
+                    None => (item, None),
+                };
+                let repo = parse_repo(repo)?;
+                let own = repo
+                    .full_name
+                    .split('/')
+                    .next()
+                    .is_some_and(|o| o.eq_ignore_ascii_case(user));
+                (!repo.private && !own).then_some(Starred {
+                    repo,
+                    starred_at: at,
+                })
+            })
+            .collect();
+        Ok(Answer {
+            value: StarPage {
+                stars,
+                listed: items.len(),
+            },
+            validators: fetched.validators,
+            rate_limit: fetched.rate_limit,
+        })
+    }
+
+    pub fn repo_url(&self, repo: &str) -> Url {
+        self.url(&["repos", repo], &[])
+    }
+
+    /// One repository's metadata.
+    pub async fn repo(
+        &self,
+        repo: &str,
+        validators: &Validators,
+    ) -> Result<Answer<Repo>, FetchError> {
+        let answer = self.get(&self.repo_url(repo), validators).await?;
+        let value =
+            parse_repo(&answer.value).ok_or_else(|| parse_error("expected a repository"))?;
+        Ok(Answer {
+            value,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// The latest `count` published releases (drafts are never listed
+    /// without push access, and dropped anyway).
+    pub async fn latest_releases(
+        &self,
+        repo: &str,
+        count: usize,
+    ) -> Result<Answer<Vec<Release>>, FetchError> {
+        let per_page = count.clamp(1, PER_PAGE).to_string();
+        let url = self.url(&["repos", repo, "releases"], &[("per_page", &per_page)]);
+        let answer = self.get(&url, &Validators::default()).await?;
+        let releases = answer
+            .value
+            .as_array()
+            .map(|list| list.iter().filter_map(parse_release).collect())
+            .unwrap_or_default();
+        Ok(Answer {
+            value: releases,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// Issues and pull requests updated in the last `days` days, counted
+    /// from one page (100 items; more means the counts are lower bounds).
+    pub async fn recent_activity(
+        &self,
+        repo: &str,
+        days: u32,
+        now: DateTime<Utc>,
+    ) -> Result<Answer<RecentActivity>, FetchError> {
+        let since = now - chrono::Duration::days(i64::from(days));
+        let since_text = since.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+        let url = self.url(
+            &["repos", repo, "issues"],
+            &[
+                ("state", "all"),
+                ("since", &since_text),
+                ("sort", "updated"),
+                ("direction", "desc"),
+                ("per_page", &PER_PAGE.to_string()),
+            ],
+        );
+        let answer = self.get(&url, &Validators::default()).await?;
+        let items = answer.value.as_array().map_or(&[][..], Vec::as_slice);
+        Ok(Answer {
+            value: count_recent(items, since, days),
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// The URL of an issue search (also the key of its validators):
+    /// freshest first, one page.
+    pub fn search_url(&self, query: &str, per_page: usize) -> Url {
+        self.url(
+            &["search", "issues"],
+            &[
+                ("q", query),
+                ("sort", "updated"),
+                ("order", "desc"),
+                ("per_page", &per_page.clamp(1, PER_PAGE).to_string()),
+            ],
+        )
+    }
+
+    /// One page of issue search. Counts against GitHub's separate search
+    /// quota (10 per minute without a token, 30 with one).
+    pub async fn search_issues(
+        &self,
+        query: &str,
+        per_page: usize,
+        validators: &Validators,
+    ) -> Result<Answer<SearchPage>, FetchError> {
+        let answer = self
+            .get(&self.search_url(query, per_page), validators)
+            .await?;
+        let items = answer
+            .value
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or_else(|| parse_error("expected search results"))?;
+        let issues: Vec<Issue> = items.iter().filter_map(parse_issue).collect();
+        let pulls_skipped = items
+            .iter()
+            .filter(|i| i.get("pull_request").is_some())
+            .count();
+        Ok(Answer {
+            value: SearchPage {
+                total: number(&answer.value, "total_count"),
+                incomplete: answer
+                    .value
+                    .get("incomplete_results")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                issues,
+                pulls_skipped,
+            },
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    pub fn issue_url(&self, repo: &str, number: u64) -> Url {
+        self.url(&["repos", repo, "issues", &number.to_string()], &[])
+    }
+
+    /// One issue, to refresh a saved opportunity (state, assignment).
+    /// `None` when it turned out to be a pull request.
+    pub async fn issue(
+        &self,
+        repo: &str,
+        number: u64,
+        validators: &Validators,
+    ) -> Result<Answer<Option<Issue>>, FetchError> {
+        let answer = self.get(&self.issue_url(repo, number), validators).await?;
+        Ok(Answer {
+            value: parse_issue(&answer.value),
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// The login the token belongs to (`GET /user`; needs a token).
+    pub async fn whoami(&self) -> Result<Answer<String>, FetchError> {
+        let answer = self
+            .get(&self.url(&["user"], &[]), &Validators::default())
+            .await?;
+        let login =
+            text(&answer.value, "login", 40).ok_or_else(|| parse_error("expected a user"))?;
+        Ok(Answer {
+            value: login,
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
+    /// Current quotas (`GET /rate_limit`, which costs none): core and
+    /// search.
+    pub async fn rate_limits(&self) -> Result<(Option<RateLimit>, Option<RateLimit>), FetchError> {
+        let answer = self
+            .get(&self.url(&["rate_limit"], &[]), &Validators::default())
+            .await?;
+        let read = |name: &str, resource: QuotaResource| -> Option<RateLimit> {
+            let r = answer.value.get("resources")?.get(name)?;
+            Some(RateLimit {
+                limit: r.get("limit")?.as_i64()?,
+                remaining: r.get("remaining")?.as_i64()?,
+                reset: DateTime::from_timestamp(r.get("reset")?.as_i64()?, 0)?,
+                resource,
+            })
+        };
+        Ok((
+            read("core", QuotaResource::Core),
+            read("search", QuotaResource::Search),
+        ))
     }
 }
 

@@ -13,9 +13,11 @@ pub mod image_source;
 pub mod images;
 pub mod keys;
 pub mod links;
+pub mod opensource;
 pub mod paths;
 pub mod profile;
 pub mod ranking;
+pub mod secrets;
 pub mod service;
 pub mod settings;
 pub mod timezone;
@@ -27,13 +29,14 @@ pub use config::{
     HttpConfig, ImageMode, OnboardingConfig, SourceConfig, UiConfig,
 };
 pub use daemon::DaemonError;
-pub use github::{ProjectsView, SyncMode, SyncReport, TokenStatus};
+pub use github::{ProjectsView, SyncMode, SyncReport, TokenCheck, TokenStatus};
 pub use images::{ImageError, Thumbnail};
 pub use links::{AddLinkError, AddOutcome, LinkOverrides};
+pub use opensource::{OpenSourceView, OssScope, OssSyncReport, Scored};
 pub use profile::{GitHubProfile, GitHubSignals, Lookup};
 pub use ranking::{Ranked, rank};
 pub use sentri_storage::{
     CollectionRun, Daily, DayActivity, DayEntry, EditState, HistoryEntry, Insights, NewEntry,
-    Override, RunStatus, Sighting, SourceState, StanceChange, Stats,
+    Override, ResourceSync, RunStatus, Sighting, SourceState, StanceChange, Stats,
 };
 pub use service::{AppError, FeedPage, Sentri};

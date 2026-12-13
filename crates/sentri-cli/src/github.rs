@@ -1,30 +1,326 @@
-//! `sentri github …`: My Projects from the command line. Only `sync`
-//! touches the network; the rest reads SQLite.
+//! `sentri github …`: My Projects, Open Source and Contributions from the
+//! command line. Only `sync` and `auth` (when verifying) touch the
+//! network, with `GET` requests; the rest reads or writes SQLite. Nothing
+//! is ever written to GitHub.
 
-use anyhow::Result;
-use sentri_app::{Sentri, SyncMode};
-use sentri_core::github::{Activity, Confidence, RepoFilter, activity, filter};
+use anyhow::{Result, bail};
+use sentri_app::secrets::{StoreStatus, Token};
+use sentri_app::{OssScope, Sentri, SyncMode};
+use sentri_core::github::contrib::{self, ContribFilter, ContribSort};
+use sentri_core::github::oss::{self, OssFilter, OssSort};
+use sentri_core::github::{Activity, Confidence, Mark, RepoFilter, Track, activity, filter};
 
-use crate::cli::GithubCommand;
+use crate::cli::{AuthCommand, GithubCommand, SyncScopeArg};
 
 pub async fn run(app: &Sentri, command: GithubCommand) -> Result<()> {
     match command {
-        GithubCommand::Sync { list_only } => {
-            let mode = if list_only {
-                SyncMode::ListOnly
-            } else {
-                SyncMode::Full
-            };
-            let report = app.sync_github(mode).await?;
-            println!("Synced: {}", report.summary());
-            for failure in &report.failed {
-                println!("  not analyzed: {failure}");
-            }
-        }
+        GithubCommand::Sync { list_only, scope } => sync(app, list_only, scope).await?,
+        GithubCommand::Auth(command) => auth(app, command).await?,
         GithubCommand::Repos { sort, query } => repos(app, sort.into(), &query.join(" ")).await?,
         GithubCommand::Stack => stack(app).await?,
         GithubCommand::Insights => insights(app).await?,
+        GithubCommand::OpenSource { sort, query } => {
+            open_source(app, sort.into(), &query.join(" ")).await?;
+        }
+        GithubCommand::Issues { sort, query } => issues(app, sort.into(), &query.join(" ")).await?,
+        GithubCommand::Suggest => suggest(app).await?,
+        GithubCommand::Follow { repo } => track(app, &repo, Some(Track::Following)).await?,
+        GithubCommand::Unfollow { repo } => track(app, &repo, None).await?,
+        GithubCommand::Ignore { repo } => track(app, &repo, Some(Track::Ignored)).await?,
+        GithubCommand::Note { repo, text } => {
+            let repo = app.find_oss_repo(&repo).await?;
+            let text = text.join(" ");
+            app.note_repo(&repo, Some(text.as_str()).filter(|t| !t.trim().is_empty()))
+                .await?;
+            println!("Note saved for {}.", repo.full_name);
+        }
+        GithubCommand::Save { issue } => mark(app, &issue, Some(Mark::Saved)).await?,
+        GithubCommand::Dismiss { issue } => mark(app, &issue, Some(Mark::Dismissed)).await?,
+        GithubCommand::Unmark { issue } => mark(app, &issue, None).await?,
+        GithubCommand::IssueNote { issue, text } => {
+            let id = issue_id(app, &issue).await?;
+            let text = text.join(" ");
+            app.note_issue(id, Some(text.as_str()).filter(|t| !t.trim().is_empty()))
+                .await?;
+            println!("Note saved for {issue}.");
+        }
     }
+    Ok(())
+}
+
+async fn sync(app: &Sentri, list_only: bool, scope: SyncScopeArg) -> Result<()> {
+    let all = scope == SyncScopeArg::All;
+    if all || scope == SyncScopeArg::Mine {
+        let mode = if list_only {
+            SyncMode::ListOnly
+        } else {
+            SyncMode::Full
+        };
+        let report = app.sync_github(mode).await?;
+        println!("My Projects: {}", report.summary());
+        for failure in &report.failed {
+            println!("  not analyzed: {failure}");
+        }
+    }
+    for (wanted, oss_scope, name) in [
+        (SyncScopeArg::OpenSource, OssScope::Projects, "Open Source"),
+        (
+            SyncScopeArg::Contributions,
+            OssScope::Contributions,
+            "Contributions",
+        ),
+    ] {
+        if all || scope == wanted {
+            let report = app.sync_open_source(oss_scope).await?;
+            println!("{name}: {}", report.summary(oss_scope));
+            for failure in &report.failed {
+                println!("  failed: {failure}");
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn auth(app: &Sentri, command: AuthCommand) -> Result<()> {
+    match command {
+        AuthCommand::Status { check } => auth_status(app, check).await?,
+        AuthCommand::Set { no_verify } => {
+            if app.github_account().is_none() {
+                bail!("set [github] username first: the keyring entry is stored per account");
+            }
+            let Some(text) = sentri_tui::prompt::read_hidden("GitHub token (input hidden): ")?
+            else {
+                bail!("cancelled; nothing stored");
+            };
+            let Some(token) = Token::new(&text) else {
+                bail!("that does not look like a token (empty, too long or with spaces)");
+            };
+            drop(text);
+            if !no_verify {
+                let check = app
+                    .check_github_token(Some(&token))
+                    .await
+                    .map_err(|e| anyhow::anyhow!("GitHub did not accept the token: {e}"))?;
+                let login = check.login.unwrap_or_default();
+                println!("GitHub accepted the token for {login}.");
+                if app
+                    .github_account()
+                    .is_some_and(|a| !a.eq_ignore_ascii_case(&login))
+                {
+                    println!(
+                        "Note: it belongs to {login}, not to the configured username; \
+                         only public data of the configured account is read."
+                    );
+                }
+            }
+            let account = app.store_github_token(&token).await?;
+            println!("Stored in the system keyring for {account}.");
+            let status = app.github_token(false).await.status;
+            if let Some(sentri_app::secrets::TokenSource::Env(name)) = status.source {
+                println!("Note: {name} is set and takes precedence over the keyring.");
+            }
+        }
+        AuthCommand::Remove => {
+            if app.remove_github_token().await? {
+                println!("Removed the token from the system keyring.");
+            } else {
+                println!("No token stored in the system keyring.");
+            }
+            println!("Revoke it on GitHub too if it is no longer needed.");
+        }
+    }
+    Ok(())
+}
+
+async fn auth_status(app: &Sentri, check: bool) -> Result<()> {
+    let config = app.config();
+    let resolved = app.github_token(false).await;
+    let status = &resolved.status;
+    match &status.variable {
+        Some(name) => println!(
+            "token_env:  {name} ({})",
+            if config.github.token().is_some() {
+                "set"
+            } else {
+                "not set"
+            }
+        ),
+        None => println!("token_env:  not configured"),
+    }
+    let keyring = match app.secrets().status().await {
+        StoreStatus::Available => "available".to_owned(),
+        StoreStatus::Locked => "locked (unlock your desktop session)".to_owned(),
+        StoreStatus::Unavailable(why) => format!("unavailable: {why}"),
+    };
+    println!("keyring:    {keyring}");
+    if let Some(problem) = &status.keyring_problem {
+        println!("            {problem}");
+    }
+    match &status.source {
+        Some(source) => println!("in use:     {} (token never shown)", source.describe()),
+        None => println!("in use:     none — public data only, 60 requests/hour"),
+    }
+    println!("precedence: token_env variable, then system keyring");
+    if check {
+        let result = app.check_github_token(resolved.token.as_ref()).await?;
+        if let Some(login) = &result.login {
+            println!("GitHub:     token of {login}");
+        }
+        for (name, quota) in [("core", result.core), ("search", result.search)] {
+            if let Some(q) = quota {
+                println!(
+                    "{name:<11} {}/{} left, resets {}",
+                    q.remaining,
+                    q.limit,
+                    q.reset.format("%H:%M UTC")
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn open_source(app: &Sentri, sort: OssSort, query: &str) -> Result<()> {
+    let view = app.open_source().await?;
+    if view.account.is_none() {
+        println!("No [github] username configured (sentri config path shows the file).");
+        return Ok(());
+    }
+    if view.stars_sync.synced_at.is_none() {
+        println!("Not synced yet: run `sentri github sync --scope open-source`.");
+    }
+    let parsed = OssFilter::parse(query);
+    let mut list: Vec<_> = view
+        .repos
+        .iter()
+        .filter(|r| parsed.matches(r, view.now))
+        .collect();
+    oss::sort(&mut list, sort);
+    for r in list {
+        let mark = if r.following() {
+            "●"
+        } else if r.ignored() {
+            "×"
+        } else {
+            " "
+        };
+        println!(
+            "{mark} {:<36} {:<22} ★{:<6} {:<11} {}",
+            r.repo.full_name,
+            r.pulse(view.now).label(),
+            r.repo.stars,
+            r.repo.language.as_deref().unwrap_or("-"),
+            oss::activity_line(r, view.now)
+        );
+        if let Some(note) = &r.tracking.note {
+            println!("    note: {note}");
+        }
+    }
+    Ok(())
+}
+
+async fn issues(app: &Sentri, sort: ContribSort, query: &str) -> Result<()> {
+    let view = app.open_source().await?;
+    if view.account.is_none() {
+        println!("No [github] username configured (sentri config path shows the file).");
+        return Ok(());
+    }
+    if view.issues_sync.synced_at.is_none() {
+        println!("Not synced yet: run `sentri github sync --scope contributions`.");
+    }
+    let parsed = ContribFilter::parse(query);
+    let mut list: Vec<_> = view
+        .contributions
+        .iter()
+        .filter(|s| {
+            let c = &s.contribution;
+            (contrib::listable(c) || c.saved())
+                && (parsed.wants_dismissed() || !c.dismissed())
+                && parsed.matches(c, &s.score, view.relation(&c.issue.repo), view.now)
+        })
+        .map(|s| (&s.contribution, &s.score))
+        .collect();
+    contrib::sort(&mut list, sort);
+    for (c, m) in list {
+        let i = &c.issue;
+        let mark = if c.saved() { "♥" } else { " " };
+        println!(
+            "{mark} {:>3} pts  {}#{}  {}",
+            m.points, i.repo, i.number, i.title
+        );
+        println!(
+            "    {} · {}",
+            contrib::facts(c, view.now),
+            i.labels.join(", ")
+        );
+        for f in &m.factors {
+            println!("    {:+} {}", f.points, f.text);
+        }
+        for n in &m.notes {
+            println!("    note: {n}");
+        }
+        println!("    {}", i.url);
+    }
+    println!("Points add up fixed reasons (see docs/github.md); they are not a probability.");
+    Ok(())
+}
+
+async fn suggest(app: &Sentri) -> Result<()> {
+    let view = app.open_source().await?;
+    if view.suggestions.is_empty() {
+        println!("No suggestion: no rule found evidence in your stars and issues.");
+    }
+    for r in &view.suggestions {
+        println!("[{}] {}", r.rule.label(), r.title);
+        println!("  why: {}", r.why);
+        for e in &r.evidence {
+            println!("  evidence: {e}");
+        }
+        if !r.techs.is_empty() {
+            println!("  matches: {}", r.techs.join(", "));
+        }
+        if let Some(a) = &r.activity {
+            println!("  activity: {a}");
+        }
+        println!("  action: {}", r.action);
+    }
+    Ok(())
+}
+
+async fn track(app: &Sentri, name: &str, track: Option<Track>) -> Result<()> {
+    let repo = app.find_oss_repo(name).await?;
+    app.track_repo(&repo, track).await?;
+    let what = match track {
+        Some(Track::Following) => "Following",
+        Some(Track::Ignored) => "Ignoring",
+        None => "No longer tracking",
+    };
+    println!(
+        "{what} {} (in SENTRI only; GitHub stars unchanged).",
+        repo.full_name
+    );
+    Ok(())
+}
+
+async fn issue_id(app: &Sentri, reference: &str) -> Result<i64> {
+    let view = app.open_source().await?;
+    match view.issue(reference) {
+        Some(s) => Ok(s.contribution.issue.id),
+        None => bail!(
+            "no stored issue {reference:?}: use owner/name#number or the id shown by `sentri github issues`"
+        ),
+    }
+}
+
+async fn mark(app: &Sentri, reference: &str, mark: Option<Mark>) -> Result<()> {
+    let id = issue_id(app, reference).await?;
+    app.mark_issue(id, mark).await?;
+    let what = match mark {
+        Some(Mark::Saved) => "Saved",
+        Some(Mark::Dismissed) => "Dismissed",
+        None => "Cleared",
+    };
+    println!("{what} {reference}.");
     Ok(())
 }
 

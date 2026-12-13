@@ -14,6 +14,7 @@ mod editor;
 mod feed;
 mod filters;
 mod github;
+mod github_oss;
 mod history;
 pub mod image;
 mod onboarding;
@@ -422,6 +423,31 @@ fn hints(state: &State) -> Vec<(String, &'static str)> {
             ("+", "new"),
         ]),
         Section::Settings => fixed(&[("Enter", "edit"), ("ctrl-s", "save")]),
+        Section::GitHub if !state.github.tab.my_projects() => {
+            let projects = state.github.tab == crate::state::github::Tab::OpenSource;
+            let mut keys = fixed(&[("t", "tab"), ("j/k", "move")]);
+            keys.extend(
+                [
+                    (KeyAction::Reload, "sync"),
+                    (KeyAction::Save, if projects { "follow" } else { "save" }),
+                    (
+                        KeyAction::Dismiss,
+                        if projects { "ignore" } else { "dismiss" },
+                    ),
+                    (KeyAction::Edit, "note"),
+                    (KeyAction::Filters, "preset"),
+                    (KeyAction::Search, "search"),
+                    (KeyAction::Sort, "sort"),
+                    (KeyAction::Open, "open"),
+                ]
+                .into_iter()
+                .map(|(a, w)| (key_of(state, a), w)),
+            );
+            if projects {
+                keys.extend(fixed(&[("Enter", "issues")]));
+            }
+            keys
+        }
         Section::GitHub => {
             let mut keys = fixed(&[("t", "tab"), ("j/k", "move")]);
             keys.extend(
@@ -639,8 +665,108 @@ mod tests {
         let screen = render(140, 40, &mut state);
         assert!(screen.contains("100.0%"), "{screen}");
         assert!(screen.contains("not experience"));
+        for (w, h) in [(40, 10), (20, 5), (80, 24)] {
+            render(w, h, &mut state);
+        }
+    }
+
+    #[test]
+    fn open_source_and_contributions_draw_from_stored_data_only() {
+        use sentri_core::github::contrib::{Factor, Match};
+        use sentri_core::github::{
+            Contribution, Issue, OssRepo, Release, Repo, RepoActivity, Track, Tracking,
+        };
+        let mut state = State {
+            section: Section::ALL
+                .iter()
+                .position(|s| *s == Section::GitHub)
+                .unwrap(),
+            ..State::default()
+        };
+        state.github.tab = crate::state::github::Tab::OpenSource;
+        assert!(render(140, 40, &mut state).contains("Loading"));
+        let now = chrono::Utc::now();
+        let repo = Repo {
+            id: 10,
+            name: "axum".into(),
+            full_name: "tokio-rs/axum".into(),
+            html_url: "https://github.com/tokio-rs/axum".into(),
+            description: Some("Web framework".into()),
+            language: Some("Rust".into()),
+            pushed_at: Some(now - chrono::Duration::days(20)),
+            stars: 20_000,
+            ..Repo::default()
+        };
+        let oss = OssRepo {
+            repo: repo.clone(),
+            starred: true,
+            activity: Some(RepoActivity {
+                checked_at: Some(now),
+                pushed_at: repo.pushed_at,
+                releases: vec![Release {
+                    tag: "v0.9.0".into(),
+                    name: None,
+                    published_at: Some(now - chrono::Duration::days(3)),
+                    prerelease: false,
+                    url: None,
+                    summary: Some("New router".into()),
+                }],
+                ..RepoActivity::default()
+            }),
+            tracking: Tracking {
+                track: Some(Track::Following),
+                note: Some("read the changelog".into()),
+                ..Tracking::default()
+            },
+            ..OssRepo::default()
+        };
+        let issue = sentri_app::Scored {
+            contribution: Contribution {
+                issue: Issue {
+                    id: 100,
+                    number: 7,
+                    repo: "tokio-rs/axum".into(),
+                    title: "Document the router".into(),
+                    url: "https://github.com/tokio-rs/axum/issues/7".into(),
+                    labels: vec!["good first issue".into()],
+                    open: true,
+                    created_at: Some(now - chrono::Duration::days(2)),
+                    ..Issue::default()
+                },
+                ..Contribution::default()
+            },
+            score: Match {
+                points: 40,
+                factors: vec![Factor {
+                    points: 25,
+                    text: "Written in Rust, your main language".into(),
+                }],
+                ..Match::default()
+            },
+        };
+        state.on_msg(Msg::OpenSource(Box::new(sentri_app::OpenSourceView {
+            account: Some("me".into()),
+            repos: vec![oss],
+            contributions: vec![issue],
+            now,
+            ..sentri_app::OpenSourceView::default()
+        })));
+        let screen = render(160, 45, &mut state);
+        assert!(
+            screen.contains("1 starred · 1 following · 1 new releases"),
+            "{screen}"
+        );
+        assert!(screen.contains("tokio-rs/axum"));
+        assert!(screen.contains("v0.9.0"), "{screen}");
+        assert!(screen.contains("New router"));
+        assert!(screen.contains("read the changelog"));
+        assert!(screen.contains("never synced"));
         state.github.tab = crate::state::github::Tab::Contributions;
-        assert!(render(140, 40, &mut state).contains("next phase"));
+        let screen = render(160, 45, &mut state);
+        assert!(screen.contains("Document the router"), "{screen}");
+        assert!(screen.contains("40 points"));
+        assert!(screen.contains("your main language"));
+        assert!(screen.contains("not a difficulty"));
         for (w, h) in [(40, 10), (20, 5), (80, 24)] {
             render(w, h, &mut state);
         }

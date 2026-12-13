@@ -20,6 +20,9 @@ defecto) en modo WAL.
 - 0008 crea el índice de búsqueda `opportunity_search` (FTS5) y lo rellena
   una vez con lo que ya hay; no modifica datos.
 - 0009 crea las tablas de GitHub › My Projects; no toca las existentes.
+- 0010 crea las tablas de Open Source y Contributions; no toca las
+  existentes (un test migra una base en versión 9 con datos y comprueba que
+  se conservan).
 
 ## Modelo
 
@@ -47,6 +50,17 @@ Tablas que llegarán con sus fases (en migraciones nuevas): `calendar_links`
 | `github_repo_snapshots` | Estrellas, forks e issues por repo y día; una fila por día (se reemplaza), 400 días. |
 | `github_sync` | Por cuenta: última sincronización y análisis, cuota vista, último error y *back-off*. |
 | `github_http_cache` | ETag y Last-Modified por URL de la API. |
+
+### GitHub Open Source y Contributions (0010)
+
+| Tabla | Contenido |
+|---|---|
+| `github_oss_repos` | Repositorios de otros (con estrella, seguidos o vistos en la búsqueda de issues): objeto saneado en JSON, `pushed_at` y la última actividad (releases, commits, issues/PRs recientes) en JSON. |
+| `github_stars` | Qué repos tiene una cuenta con estrella, `starred_at` y `missing_since` si se quitó la estrella (no se borra). |
+| `github_tracking` | Tus decisiones por repo: `following` / `ignored` y nota. Una fila sin estado ni nota se elimina. |
+| `github_issues` | Caché de issues encontrados: issue saneado en JSON, lenguaje de la búsqueda, primera y última vez visto. Los no marcados se borran a los 30 días sin verse. |
+| `github_issue_marks` | Tus decisiones por issue: `saved` / `dismissed` y nota. Nunca se borran por una sincronización. |
+| `github_sync_resources` | Por cuenta y recurso (`stars`, `activity`, `issues`): última sincronización, error, *back-off* y la cuota propia del recurso (búsqueda). La cuota *core* sigue en `github_sync`. |
 
 Ninguna guarda tokens. Detalle en [github.md](github.md).
 

@@ -8,6 +8,7 @@
 pub mod graphics;
 pub mod input;
 pub mod observer;
+pub mod prompt;
 mod runtime;
 pub mod state;
 pub mod terminal;

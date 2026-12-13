@@ -49,6 +49,12 @@ pub struct Release {
     pub name: Option<String>,
     pub published_at: Option<DateTime<Utc>>,
     pub prerelease: bool,
+    /// The release page on GitHub (absent in analyses stored before it).
+    #[serde(default)]
+    pub url: Option<String>,
+    /// The start of the release notes, as plain text.
+    #[serde(default)]
+    pub summary: Option<String>,
 }
 
 /// What a deep analysis found (a few requests per repository, repeated only

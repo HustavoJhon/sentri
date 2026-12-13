@@ -103,6 +103,7 @@ personal para decidir **qué oportunidad merece tu tiempo**.
 | **Dashboard configurable** | Elige qué widgets y métricas aparecen, su orden, y un diseño detallado o compacto. |
 | **Calendario** | Vistas de mes, semana, día y agenda; programa las fechas de una oportunidad sin inscribirte en nada. |
 | **GitHub › My Projects** | Tus repositorios con estados de actividad y sus criterios, tecnologías detectadas con evidencia (detectadas frente a inferidas), un perfil técnico (recurrentes, nuevas, en desuso) y recomendaciones por reglas que dicen por qué. Solo lectura, incremental, respeta la cuota y funciona sin conexión. Ver [docs/github.md](docs/github.md). |
+| **GitHub › Open Source y Contributions** | Proyectos con estrella o seguidos con su actividad, releases y cadencia; issues *good first issue* y *help wanted* puntuados contra tu stack con motivos visibles. Seguir, ignorar, guardar y las notas son locales: tus estrellas nunca cambian. El token opcional vive en el llavero del sistema (`sentri github auth set`). |
 | **Configuración declarativa** | Perfil, intereses, pesos del scoring y fuentes en un `config.toml` comentado, también editable desde la TUI. Añadir un interés no requiere código. |
 | **Daemon en segundo plano** | Recopilación periódica con bloqueo de instancia única, recuperación tras caídas y unidad de systemd. |
 | **Seguro por defecto** | Se bloquean IPs privadas, de loopback y de metadatos cloud; se limitan redirecciones, tipos de contenido y tamaños; el texto se sanea para la terminal. |
