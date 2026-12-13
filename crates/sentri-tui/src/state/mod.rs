@@ -20,6 +20,7 @@ use sentri_core::{
 };
 
 pub mod calendar;
+pub mod calendar_form;
 pub mod collect;
 pub mod editor;
 pub mod filters;
@@ -461,10 +462,17 @@ pub enum Effect {
     LoadDetail(OpportunityId),
     LoadImage(String),
     OpenEditor(OpportunityId),
-    Schedule(OpportunityId),
+    /// Propose the calendar event of an opportunity (for the form).
+    LoadDraft(OpportunityId),
+    /// Save what the event form produced; publish only when confirmed.
+    SaveEntry {
+        target: calendar_form::Target,
+        entry: sentri_app::NewEntry,
+        date_source: sentri_core::calendar::DateSource,
+        publish: bool,
+    },
     LoadCalendar(chrono::DateTime<chrono::Utc>, chrono::DateTime<chrono::Utc>),
     CreateEntry(sentri_app::NewEntry),
-    UpdateEntry(i64, sentri_app::NewEntry),
     DeleteEntry(i64),
     LoadActivity,
     LoadDay(chrono::NaiveDate),
@@ -641,6 +649,8 @@ pub enum Msg {
     GoogleStatus(Box<sentri_app::GoogleStatus>),
     /// A calendar action failed; the calendar and its state reload.
     CalendarFailed(String),
+    /// The event proposed for an opportunity, to review.
+    Draft(OpportunityId, Box<sentri_core::calendar::EventDraft>),
     /// An entry and Google's version of it.
     Conflict(
         Box<sentri_core::CalendarEntry>,
@@ -1053,6 +1063,10 @@ impl State {
                 self.calendar.open_conflict(*entry, *remote);
                 return Vec::new();
             }
+            Msg::Draft(id, draft) => {
+                self.calendar.open_draft(id, &draft);
+                return Vec::new();
+            }
             Msg::CalendarChanged(text) => {
                 self.detail_requested = None;
                 (text, Level::Success)
@@ -1076,7 +1090,18 @@ impl State {
         match effect {
             CalEffect::Load(from, to) => vec![Effect::LoadCalendar(from, to)],
             CalEffect::Create(entry) => vec![Effect::CreateEntry(entry)],
-            CalEffect::Update(id, entry) => vec![Effect::UpdateEntry(id, entry)],
+            CalEffect::Save {
+                target,
+                entry,
+                date_source,
+                publish,
+            } => vec![Effect::SaveEntry {
+                target,
+                entry,
+                date_source,
+                publish,
+            }],
+            CalEffect::LoadDraft(id) => vec![Effect::LoadDraft(id)],
             CalEffect::Delete(id) => vec![Effect::DeleteEntry(id)],
             CalEffect::DeleteInGoogle(id) => vec![Effect::DeleteInGoogle(id)],
             CalEffect::Publish(id) => vec![Effect::PublishEntry(id)],
@@ -1085,7 +1110,6 @@ impl State {
             CalEffect::Resolve(id, fields) => vec![Effect::ResolveConflict(id, fields)],
             CalEffect::Sync => vec![Effect::SyncCalendar],
             CalEffect::OpenLink(url) => vec![Effect::OpenUrl(url)],
-            CalEffect::Schedule(id) => vec![Effect::Schedule(id)],
             CalEffect::Message(text) => {
                 self.info(text, Level::Info);
                 Vec::new()
@@ -1455,6 +1479,14 @@ impl State {
             let requests = wizard.on_key(key);
             return self.onboarding_requests(requests);
         }
+        if self.calendar.form.is_some() {
+            // The event form is on top of everything until saved or closed.
+            let effects = self.calendar.on_form_key(key);
+            return effects
+                .into_iter()
+                .flat_map(|e| self.cal_effect(e))
+                .collect();
+        }
         match self.mode.clone() {
             Mode::Normal => self.on_normal_key(key),
             Mode::Help => {
@@ -1761,7 +1793,7 @@ impl State {
             KeyAction::Applied => self.toggle_flag(Flag::Applied),
             KeyAction::Enrolled => self.toggle_flag(Flag::Enrolled),
             KeyAction::Completed => self.toggle_flag(Flag::Completed),
-            KeyAction::Schedule => selected(self, |r| Effect::Schedule(r.item.id)),
+            KeyAction::Schedule => selected(self, |r| Effect::LoadDraft(r.item.id)),
             KeyAction::Edit => selected(self, |r| Effect::OpenEditor(r.item.id)),
             KeyAction::Open => selected(self, |r| {
                 Effect::OpenUrl(r.item.opportunity.original_url.clone())
@@ -1993,6 +2025,13 @@ impl State {
             self.density = density;
         }
         self.calendar.sunday_first = saved.config.calendar.week_start == "sunday";
+        self.calendar.zone = saved
+            .config
+            .profile
+            .timezone
+            .clone()
+            .filter(|z| !z.is_empty())
+            .or_else(sentri_app::timezone::detect);
         self.keymap = keymap(&saved.config.keys);
         let selected = self.settings.selected;
         self.settings = SettingsState::from_config(&saved.config);
@@ -2246,6 +2285,7 @@ impl State {
             | Msg::GoogleStatus(_)
             | Msg::CalendarFailed(_)
             | Msg::Conflict(..)
+            | Msg::Draft(..)
             | Msg::CalendarChanged(_)) => return self.on_calendar_msg(msg),
             Msg::Activity(days) => self.history.set_activity(days),
             Msg::Profile(profile) => self.profile = profile,

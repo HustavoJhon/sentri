@@ -8,6 +8,7 @@ use sentri_app::{CalendarData, GoogleStatus, NewEntry};
 use sentri_core::calendar::{EventFields, Field, Origin, SyncState};
 use sentri_core::{CalendarEntry, Category, EntryKind, FeedItem, OpportunityId};
 
+use super::calendar_form::{EventFormState, Outcome, Target};
 use crate::input::LineInput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -121,11 +122,10 @@ impl CalItem {
     }
 }
 
-/// Text input currently open in the calendar.
+/// The quick one-line entry (`+`) when open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CalInput {
     New(LineInput),
-    Edit(i64, LineInput),
 }
 
 /// A window open over the calendar.
@@ -181,7 +181,15 @@ impl ConflictChoice {
 pub enum CalEffect {
     Load(DateTime<Utc>, DateTime<Utc>),
     Create(NewEntry),
-    Update(i64, NewEntry),
+    /// What the event form saves; `publish` only after its explicit `y`.
+    Save {
+        target: Target,
+        entry: NewEntry,
+        date_source: sentri_core::calendar::DateSource,
+        publish: bool,
+    },
+    /// Propose the event of an opportunity, to review in the form.
+    LoadDraft(OpportunityId),
     /// Delete here only (an entry in Google stays there).
     Delete(i64),
     /// Delete in Google Calendar and here (confirmed).
@@ -197,7 +205,6 @@ pub enum CalEffect {
     /// Read changes from Google Calendar.
     Sync,
     OpenLink(String),
-    Schedule(OpportunityId),
     Open(Box<FeedItem>),
     Message(String),
 }
@@ -220,6 +227,11 @@ pub struct CalendarState {
     pub google: Option<Box<GoogleStatus>>,
     /// A sync started from here is running.
     pub syncing: bool,
+    /// The event form, over any section (an opportunity can be added from
+    /// its detail).
+    pub form: Option<Box<EventFormState>>,
+    /// Your IANA zone (`[profile] timezone` or the system's).
+    pub zone: Option<String>,
 }
 
 impl Default for CalendarState {
@@ -238,6 +250,8 @@ impl Default for CalendarState {
             sunday_first: false,
             google: None,
             syncing: false,
+            form: None,
+            zone: None,
         }
     }
 }
@@ -455,15 +469,60 @@ impl CalendarState {
         }
     }
 
+    fn connected(&self) -> bool {
+        self.google.as_ref().is_some_and(|g| g.is_connected())
+    }
+
+    /// Opens the form to review an opportunity's event.
+    pub fn open_draft(&mut self, id: OpportunityId, draft: &sentri_core::calendar::EventDraft) {
+        self.form = Some(Box::new(EventFormState::opportunity(
+            id,
+            draft,
+            self.connected(),
+        )));
+    }
+
+    fn open_edit(&mut self, entry: &CalendarEntry) -> Vec<CalEffect> {
+        if entry.read_only() {
+            return vec![CalEffect::Message(
+                "Organized by someone else: change it in Google Calendar.".into(),
+            )];
+        }
+        self.form = Some(Box::new(EventFormState::edit(entry, self.connected())));
+        Vec::new()
+    }
+
+    /// A key for the open form.
+    pub fn on_form_key(&mut self, key: KeyEvent) -> Vec<CalEffect> {
+        let Some(mut form) = self.form.take() else {
+            return Vec::new();
+        };
+        match form.on_key(key, self.zone.as_deref()) {
+            Outcome::Open => {
+                self.form = Some(form);
+                Vec::new()
+            }
+            Outcome::Cancelled => vec![CalEffect::Message("Nothing was saved.".into())],
+            Outcome::Save {
+                target,
+                entry,
+                date_source,
+                publish,
+            } => vec![CalEffect::Save {
+                target,
+                entry,
+                date_source,
+                publish,
+            }],
+        }
+    }
+
     fn on_input_key(&mut self, mut input: CalInput, key: KeyEvent) -> Vec<CalEffect> {
-        let (CalInput::New(line) | CalInput::Edit(_, line)) = &mut input;
+        let CalInput::New(line) = &mut input;
         match key.code {
             KeyCode::Esc => Vec::new(),
             KeyCode::Enter => match parse_entry(&line.value(), self.cursor) {
-                Ok(entry) => match input {
-                    CalInput::New(_) => vec![CalEffect::Create(entry)],
-                    CalInput::Edit(id, _) => vec![CalEffect::Update(id, entry)],
-                },
+                Ok(entry) => vec![CalEffect::Create(entry)],
                 Err(e) => {
                     self.input = Some(input);
                     vec![CalEffect::Message(e)]
@@ -550,6 +609,7 @@ impl CalendarState {
                 Vec::new()
             }
             Dialog::Detail(entry) => match ch {
+                Some('e') => self.open_edit(&entry),
                 Some('r') if entry.sync_state == SyncState::Conflict => {
                     vec![CalEffect::LoadConflict(entry.id)]
                 }
@@ -589,15 +649,8 @@ impl CalendarState {
         }
     }
 
-    /// Handles a key in the Calendar section. Returns `None` when the key is
-    /// not a calendar key (so global bindings apply).
-    pub fn on_key(&mut self, key: KeyEvent) -> Option<Vec<CalEffect>> {
-        if let Some(input) = self.input.take() {
-            return Some(self.on_input_key(input, key));
-        }
-        if let Some(dialog) = self.dialog.take() {
-            return Some(self.on_dialog_key(dialog, key));
-        }
+    /// Moves the cursor or the view; `false` when the key is not a move.
+    fn navigate(&mut self, key: KeyEvent) -> bool {
         let agenda = self.view == CalView::Agenda;
         let count = if agenda {
             self.agenda().len()
@@ -631,15 +684,34 @@ impl CalendarState {
                 self.view = self.view.next();
                 self.selected = 0;
             }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Handles a key in the Calendar section. Returns `None` when the key is
+    /// not a calendar key (so global bindings apply).
+    pub fn on_key(&mut self, key: KeyEvent) -> Option<Vec<CalEffect>> {
+        if let Some(input) = self.input.take() {
+            return Some(self.on_input_key(input, key));
+        }
+        if let Some(dialog) = self.dialog.take() {
+            return Some(self.on_dialog_key(dialog, key));
+        }
+        if self.navigate(key) {
+            return Some(self.ensure_loaded().into_iter().collect());
+        }
+        match key.code {
             KeyCode::Char('+') => self.input = Some(CalInput::New(LineInput::default())),
             KeyCode::Char('e') => {
-                let item = self.selected_item()?.clone();
-                let id = item.entry_id?;
-                let text = match item.time {
-                    Some(t) => format!("{t} {}", item.title),
-                    None => item.title,
-                };
-                self.input = Some(CalInput::Edit(id, LineInput::with_value(&text)));
+                let entry = self.selected_item()?.entry.clone()?;
+                return Some(self.open_edit(&entry));
+            }
+            KeyCode::Char('n') => {
+                self.form = Some(Box::new(EventFormState::new_on(
+                    self.cursor,
+                    self.connected(),
+                )));
             }
             KeyCode::Char('x') => {
                 if let Some(entry) = self.selected_item().and_then(|i| i.entry.clone()) {
@@ -670,7 +742,7 @@ impl CalendarState {
                 if item.is_scheduled() {
                     return Some(vec![CalEffect::Message("Already in your calendar.".into())]);
                 }
-                return Some(vec![CalEffect::Schedule(item.opportunity_id?)]);
+                return Some(vec![CalEffect::LoadDraft(item.opportunity_id?)]);
             }
             KeyCode::Enter => {
                 let selected = self.selected_item()?;

@@ -6,6 +6,7 @@
 
 mod ascii;
 mod calendar;
+mod calendar_form;
 mod card;
 mod charts;
 mod dashboard;
@@ -76,6 +77,9 @@ pub fn draw(frame: &mut Frame, state: &mut State, theme: &Theme) {
     popups::render(frame, state, theme);
     if let crate::state::Mode::Editor(editor) = &state.mode {
         editor::render(frame, editor, theme);
+    }
+    if let Some(form) = &state.calendar.form {
+        calendar_form::render(frame, form, state.calendar.zone.as_deref(), theme);
     }
     widgets::normalize_widths(frame.buffer_mut());
     if state.ui.ascii_icons {
@@ -1069,6 +1073,31 @@ mod tests {
         let screen = render(160, 44, &mut state);
         assert!(screen.contains("it stays in Google Calendar"));
         assert!(screen.contains("DELETE FROM GOOGLE CALENDAR"));
+    }
+
+    #[test]
+    fn event_form_draws_over_any_section() {
+        let mut state = State::default();
+        state.calendar.zone = Some("America/Lima".into());
+        let draft = sentri_core::calendar::EventDraft {
+            kind: sentri_core::EntryKind::Deadline,
+            title: "Grant deadline".into(),
+            description: None,
+            location: None,
+            starts_at: None,
+            ends_at: None,
+            all_day: true,
+            date_source: None,
+        };
+        state
+            .calendar
+            .open_draft(sentri_core::OpportunityId(1), &draft);
+        let screen = render(140, 44, &mut state);
+        assert!(screen.contains("Add to calendar"));
+        assert!(screen.contains("Grant deadline"));
+        assert!(screen.contains("No date published"));
+        assert!(screen.contains("(America/Lima)"), "zone hint");
+        assert!(screen.contains("does not register"));
     }
 
     #[test]

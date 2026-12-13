@@ -99,7 +99,7 @@ pub fn render(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
     }
     frame.render_widget(
         Paragraph::new(Span::styled(
-            "←→ day · ↑↓ week · < > period · t today · v view · J/K pick · Enter details · a add · + new · e edit · x delete · p publish · o open · g sync",
+            "←→ day · ↑↓ week · < > period · t today · v view · J/K pick · Enter details · a add · n new · + quick · e edit · x delete · p publish · o open · g sync",
             theme.muted(),
         )),
         help,
@@ -649,7 +649,6 @@ fn draw_dialog(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) 
 fn draw_input(frame: &mut Frame, area: Rect, c: &CalendarState, theme: &Theme) {
     let (title, input) = match &c.input {
         Some(CalInput::New(i)) => ("New entry", i),
-        Some(CalInput::Edit(_, i)) => ("Edit entry", i),
         None => {
             draw_dialog(frame, area, c, theme);
             return;

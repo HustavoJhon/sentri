@@ -416,10 +416,10 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
             let _ = tx.send(msg);
         }
         history @ (Effect::LoadActivity | Effect::LoadDay(_)) => execute_history(app, &history, tx),
-        calendar @ (Effect::Schedule(_)
+        calendar @ (Effect::LoadDraft(_)
+        | Effect::SaveEntry { .. }
         | Effect::LoadCalendar(..)
         | Effect::CreateEntry(_)
-        | Effect::UpdateEntry(..)
         | Effect::DeleteEntry(_)
         | Effect::LoadGoogleStatus
         | Effect::SyncCalendar
@@ -744,6 +744,50 @@ fn execute_history(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
     }
 }
 
+/// Saves the event form here and, only when you confirmed it, in Google.
+/// A failed publish keeps the entry saved here, pending.
+async fn save_entry(
+    app: &Sentri,
+    target: crate::state::calendar_form::Target,
+    entry: &sentri_app::NewEntry,
+    date_source: sentri_core::calendar::DateSource,
+    publish: bool,
+) -> Msg {
+    use crate::state::calendar_form::Target;
+    let saved = match target {
+        Target::New => app.create_entry(entry).await,
+        Target::Edit(id) => app.update_entry(id, entry).await,
+        Target::Opportunity(id) => app.add_opportunity_event(id, entry, date_source).await,
+    };
+    let saved = match saved {
+        Ok(saved) => saved,
+        Err(e) => return Msg::Failed(format!("Not saved: {e}")),
+    };
+    let note = if matches!(target, Target::Opportunity(_)) {
+        " (this does not register you)"
+    } else {
+        ""
+    };
+    if !publish {
+        let pending = if saved.sync_state == sentri_core::calendar::SyncState::Modified {
+            " · p sends the changes to Google"
+        } else {
+            ""
+        };
+        return Msg::CalendarChanged(format!("Saved \"{}\"{note}{pending}", saved.title));
+    }
+    match app.publish_entry(saved.id).await {
+        Ok(_) => Msg::CalendarChanged(format!(
+            "Saved \"{}\" here and in Google Calendar{note}",
+            saved.title
+        )),
+        Err(e) => Msg::CalendarFailed(format!(
+            "Saved \"{}\" here; Google Calendar failed ({e}). It stays pending: p retries.",
+            saved.title
+        )),
+    }
+}
+
 /// One line about what a Google Calendar sync did.
 fn sync_summary(report: &sentri_app::GoogleSyncReport) -> String {
     let a = report.applied;
@@ -818,20 +862,19 @@ fn execute_calendar(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
                 Ok(data) => Msg::Calendar(Box::new(data)),
                 Err(e) => Msg::Failed(format!("Could not load the calendar: {e}")),
             },
-            Effect::Schedule(id) => match app.schedule(id).await {
-                Ok(entries) => Msg::CalendarChanged(format!(
-                    "Added {} date(s) to SENTRI's calendar (this does not register you)",
-                    entries.len()
-                )),
-                Err(e) => Msg::Failed(format!("Could not add to calendar: {e}")),
+            Effect::LoadDraft(id) => match app.opportunity_draft(id).await {
+                Ok(draft) => Msg::Draft(id, Box::new(draft)),
+                Err(e) => Msg::Failed(format!("Could not prepare the event: {e}")),
             },
+            Effect::SaveEntry {
+                target,
+                entry,
+                date_source,
+                publish,
+            } => save_entry(&app, target, &entry, date_source, publish).await,
             Effect::CreateEntry(entry) => match app.create_entry(&entry).await {
                 Ok(e) => Msg::CalendarChanged(format!("Created \"{}\"", e.title)),
                 Err(e) => Msg::Failed(format!("Could not create the entry: {e}")),
-            },
-            Effect::UpdateEntry(id, entry) => match app.update_entry(id, &entry).await {
-                Ok(e) => Msg::CalendarChanged(format!("Updated \"{}\"", e.title)),
-                Err(e) => Msg::Failed(format!("Could not update the entry: {e}")),
             },
             Effect::DeleteEntry(id) => match app.delete_entry(id).await {
                 Ok(()) => Msg::CalendarChanged("Entry deleted here".into()),
