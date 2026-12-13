@@ -99,3 +99,49 @@ async fn personal_entries_crud_and_range_queries() {
         .unwrap();
     assert_eq!(found.len(), 1);
 }
+
+#[tokio::test]
+async fn reviewed_opportunity_events_are_saved_once_with_their_date_source() {
+    use sentri_core::calendar::DateSource;
+    let store = Store::in_memory().await.unwrap();
+    let id = store
+        .upsert_opportunity(&opp("https://h.example/", "Hackathon", Category::Hackathon))
+        .await
+        .unwrap()
+        .id();
+    let typed = NewEntry {
+        kind: EntryKind::Event,
+        title: "Hackathon".into(),
+        starts_at: now() + Duration::days(9),
+        location: Some("Online".into()),
+        ..NewEntry::default()
+    };
+    let first = store
+        .save_opportunity_entry(id, &typed, DateSource::User, now())
+        .await
+        .unwrap();
+    assert_eq!(first.date_source, Some(DateSource::User));
+    assert_eq!(first.opportunity_id, Some(id.0));
+    let again = store
+        .save_opportunity_entry(
+            id,
+            &NewEntry {
+                title: "Hackathon (day 1)".into(),
+                ..typed
+            },
+            DateSource::User,
+            now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(again.id, first.id, "no duplicate");
+    assert_eq!(again.title, "Hackathon (day 1)");
+    let scheduled = store
+        .history(10)
+        .await
+        .unwrap()
+        .iter()
+        .filter(|h| h.action == Action::Scheduled)
+        .count();
+    assert_eq!(scheduled, 1);
+}

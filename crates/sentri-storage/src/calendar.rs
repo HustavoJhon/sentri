@@ -175,6 +175,69 @@ impl Store {
         rows.iter().map(entry).collect()
     }
 
+    /// Saves the event you reviewed for an opportunity. One entry per
+    /// opportunity and kind: saving again updates it (an entry already in
+    /// Google becomes "modified", sent only when you publish).
+    pub async fn save_opportunity_entry(
+        &self,
+        id: OpportunityId,
+        new: &NewEntry,
+        date_source: DateSource,
+        at: DateTime<Utc>,
+    ) -> Result<CalendarEntry, StorageError> {
+        let clean = validate(new)?;
+        self.get(id).await?;
+        let mut tx = self.write_tx().await?;
+        let existed: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM calendar_entries WHERE opportunity_id = ? AND kind = ?)",
+        )
+        .bind(id.0)
+        .bind(new.kind.as_str())
+        .fetch_one(&mut *tx)
+        .await?;
+        let row = sqlx::query(
+            "INSERT INTO calendar_entries
+                (opportunity_id, kind, title, starts_at, ends_at, all_day, notes, location,
+                 time_zone, date_source, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT (opportunity_id, kind) WHERE opportunity_id IS NOT NULL DO UPDATE SET
+                title = excluded.title, starts_at = excluded.starts_at,
+                ends_at = excluded.ends_at, all_day = excluded.all_day, notes = excluded.notes,
+                location = excluded.location, time_zone = excluded.time_zone,
+                date_source = excluded.date_source, hidden = 0,
+                sync_state = CASE sync_state WHEN 'synced' THEN 'modified' ELSE sync_state END,
+                updated_at = excluded.updated_at
+             RETURNING *",
+        )
+        .bind(id.0)
+        .bind(new.kind.as_str())
+        .bind(clean.title)
+        .bind(to_db(new.starts_at))
+        .bind(new.ends_at.map(to_db))
+        .bind(new.all_day)
+        .bind(clean.notes)
+        .bind(clean.location)
+        .bind(clean.time_zone)
+        .bind(date_source.as_str())
+        .bind(to_db(at))
+        .bind(to_db(at))
+        .fetch_one(&mut *tx)
+        .await?;
+        if !existed {
+            sqlx::query(
+                "INSERT INTO interaction_events (opportunity_id, action, at) VALUES (?, ?, ?)",
+            )
+            .bind(id.0)
+            .bind(Action::Scheduled.as_db())
+            .bind(to_db(at))
+            .execute(&mut *tx)
+            .await?;
+        }
+        let saved = entry(&row)?;
+        tx.commit().await?;
+        Ok(saved)
+    }
+
     pub async fn create_entry(
         &self,
         new: &NewEntry,
