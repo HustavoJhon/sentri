@@ -158,14 +158,14 @@ fn growth_since(now: DateTime<Utc>) -> chrono::NaiveDate {
 }
 
 /// Keeps the last quota headers seen.
-fn note_quota<T>(quota: &mut Option<RateLimit>, answer: &Answer<T>) {
+pub(crate) fn note_quota<T>(quota: &mut Option<RateLimit>, answer: &Answer<T>) {
     if answer.rate_limit.is_some() {
         *quota = answer.rate_limit;
     }
 }
 
 /// When GitHub said to try again, for a rate-limit error.
-fn retry_at(error: &AppError) -> Option<DateTime<Utc>> {
+pub(crate) fn retry_at(error: &AppError) -> Option<DateTime<Utc>> {
     match error {
         AppError::Http(FetchError::RateLimited { retry_at, .. }) => *retry_at,
         _ => None,

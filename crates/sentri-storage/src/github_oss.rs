@@ -143,6 +143,27 @@ impl Store {
         Ok(())
     }
 
+    /// Stores a repository only when unknown (tracking needs its row;
+    /// fresher metadata is never replaced by an older copy).
+    pub async fn save_oss_repo_if_missing(
+        &self,
+        repo: &Repo,
+        now: DateTime<Utc>,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT OR IGNORE INTO github_oss_repos (id, full_name, repo, pushed_at, fetched_at)
+             VALUES (?, ?, ?, ?, ?)",
+        )
+        .bind(repo.id)
+        .bind(&repo.full_name)
+        .bind(to_json(repo))
+        .bind(opt_to_db(repo.pushed_at))
+        .bind(to_db(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn save_oss_activity(
         &self,
         repo_id: i64,

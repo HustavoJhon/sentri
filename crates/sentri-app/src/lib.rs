@@ -13,6 +13,7 @@ pub mod image_source;
 pub mod images;
 pub mod keys;
 pub mod links;
+pub mod opensource;
 pub mod paths;
 pub mod profile;
 pub mod ranking;
@@ -31,6 +32,7 @@ pub use daemon::DaemonError;
 pub use github::{ProjectsView, SyncMode, SyncReport, TokenStatus};
 pub use images::{ImageError, Thumbnail};
 pub use links::{AddLinkError, AddOutcome, LinkOverrides};
+pub use opensource::{OpenSourceView, OssScope, OssSyncReport, Scored};
 pub use profile::{GitHubProfile, GitHubSignals, Lookup};
 pub use ranking::{Ranked, rank};
 pub use sentri_storage::{
