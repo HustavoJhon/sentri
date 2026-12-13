@@ -20,6 +20,7 @@ use sentri_sources::github_api::{Answer, PER_PAGE};
 use sentri_sources::{FetchError, GitHubApi, RateLimit, Validators, Visibility};
 use sentri_storage::{GitHubSync, HttpValidators};
 
+use crate::secrets::{Token, TokenSource};
 use crate::{AppError, GitHubSignals, Sentri};
 
 /// Opening the section syncs when the last sync is older than this.
@@ -90,12 +91,30 @@ impl SyncReport {
     }
 }
 
-/// The token as the interface may show it: whether one is configured and
-/// found, never its value.
+/// The token as the interface may show it: where it comes from, never
+/// its value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TokenStatus {
+    /// `[github] token_env`, when configured.
     pub variable: Option<String>,
-    pub present: bool,
+    /// Where the token in use was found; `None` without a token.
+    pub source: Option<TokenSource>,
+    /// Why the keyring could not be read (locked, unavailable), when that
+    /// matters: no other token was found.
+    pub keyring_problem: Option<String>,
+}
+
+impl TokenStatus {
+    pub const fn present(&self) -> bool {
+        self.source.is_some()
+    }
+}
+
+/// The token to use and the status to show.
+#[derive(Debug, Clone, Default)]
+pub struct ResolvedToken {
+    pub token: Option<Token>,
+    pub status: TokenStatus,
 }
 
 /// Everything the My Projects section shows, read from SQLite.
@@ -164,19 +183,69 @@ impl Sentri {
             .map(str::to_ascii_lowercase)
     }
 
-    /// The client with the configured token (read from the environment).
-    pub fn github_api(&self) -> GitHubApi {
-        GitHubApi::new(self.http().clone(), self.config().github.token())
+    /// The token: `token_env` first, then the system keyring (never with
+    /// an unlock prompt unless `prompt`). See [`crate::secrets`].
+    pub async fn github_token(&self, prompt: bool) -> ResolvedToken {
+        let config = self.config();
+        let variable = config.github.token_env.clone();
+        if let (Some(name), Some(token)) = (
+            &variable,
+            config.github.token().as_deref().and_then(Token::new),
+        ) {
+            return ResolvedToken {
+                token: Some(token),
+                status: TokenStatus {
+                    source: Some(TokenSource::Env(name.clone())),
+                    variable,
+                    keyring_problem: None,
+                },
+            };
+        }
+        let Some(account) = self.github_account() else {
+            return ResolvedToken {
+                token: None,
+                status: TokenStatus {
+                    variable,
+                    ..TokenStatus::default()
+                },
+            };
+        };
+        match self.secrets().get(&account, prompt).await {
+            Ok(token) => ResolvedToken {
+                status: TokenStatus {
+                    variable,
+                    source: token.as_ref().map(|_| TokenSource::Keyring),
+                    keyring_problem: None,
+                },
+                token,
+            },
+            Err(error) => {
+                // Unavailable stores are normal (no desktop session, tests);
+                // the reason is shown, never logged with any data.
+                tracing::debug!("keyring not read");
+                ResolvedToken {
+                    token: None,
+                    status: TokenStatus {
+                        variable,
+                        source: None,
+                        keyring_problem: Some(error.to_string()),
+                    },
+                }
+            }
+        }
+    }
+
+    /// The client with the resolved token (none: public data, 60/h).
+    pub async fn github_api(&self) -> GitHubApi {
+        let token = self.github_token(false).await.token;
+        GitHubApi::new(self.http().clone(), token.map(|t| t.expose().to_owned()))
     }
 
     /// My Projects from SQLite: no network, whatever GitHub's state.
     pub async fn github_projects(&self) -> Result<ProjectsView, AppError> {
         let config = self.config();
         let now = Utc::now();
-        let token = TokenStatus {
-            variable: config.github.token_env.clone(),
-            present: config.github.token().is_some(),
-        };
+        let token = self.github_token(false).await.status;
         let Some(account) = self.github_account() else {
             return Ok(ProjectsView {
                 token,
@@ -267,7 +336,7 @@ impl Sentri {
 
     /// Syncs with the configured client. See [`Self::sync_github_with`].
     pub async fn sync_github(&self, mode: SyncMode) -> Result<SyncReport, AppError> {
-        self.sync_github_with(&self.github_api(), mode).await
+        self.sync_github_with(&self.github_api().await, mode).await
     }
 
     /// Syncs My Projects through `api` (GitHub Enterprise or a test server).

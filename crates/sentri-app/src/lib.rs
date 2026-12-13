@@ -16,6 +16,7 @@ pub mod links;
 pub mod paths;
 pub mod profile;
 pub mod ranking;
+pub mod secrets;
 pub mod service;
 pub mod settings;
 pub mod timezone;

@@ -148,7 +148,7 @@ fn overview_line(gh: &GitHubState, view: &ProjectsView, theme: &Theme) -> Line<'
             theme.bad(),
         ));
     }
-    if view.include_private && !view.token.present {
+    if view.include_private && !view.token.present() {
         spans.push(Span::styled("  token not found: public only", theme.warn()));
     }
     Line::from(spans)

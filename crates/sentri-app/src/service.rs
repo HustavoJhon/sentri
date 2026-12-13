@@ -39,6 +39,7 @@ pub struct Sentri {
     config: std::sync::Arc<std::sync::RwLock<std::sync::Arc<Config>>>,
     store: Store,
     http: SafeClient,
+    secrets: crate::secrets::Secrets,
 }
 
 /// One page of the feed.
@@ -53,11 +54,13 @@ impl Sentri {
     /// Opens the database configured in `config`.
     pub async fn open(config: Config) -> Result<Self, AppError> {
         let store = Store::open(&config.database_path()).await?;
-        Self::with_store(config, store, false)
+        Ok(Self::with_store(config, store, false)?.with_secrets(crate::secrets::Secrets::system()))
     }
 
     /// Builds a context around an existing store. `allow_private_networks`
-    /// exists only for tests against local mock servers.
+    /// exists only for tests against local mock servers. The secret store
+    /// starts disabled (tests never touch the real keyring); `open` uses
+    /// the system one.
     pub fn with_store(
         config: Config,
         store: Store,
@@ -73,7 +76,19 @@ impl Sentri {
             http: SafeClient::new(limits)?,
             config: std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(config))),
             store,
+            secrets: crate::secrets::Secrets::disabled(),
         })
+    }
+
+    /// Replaces the secret store (the system one, or memory in tests).
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: crate::secrets::Secrets) -> Self {
+        self.secrets = secrets;
+        self
+    }
+
+    pub const fn secrets(&self) -> &crate::secrets::Secrets {
+        &self.secrets
     }
 
     /// Snapshot of the current configuration.
