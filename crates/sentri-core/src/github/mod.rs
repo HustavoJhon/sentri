@@ -4,7 +4,8 @@
 //!
 //! Pure rules over data the sync stored: technology detection
 //! ([`tech`]), activity states and growth ([`activity`], [`oss`]), the
-//! technology profile ([`stack`]), recommendations ([`insights`],
+//! technology profile ([`stack`]) and what the feed matches from it
+//! ([`matching`]), recommendations ([`insights`],
 //! [`oss::suggest`]), issue matching ([`contrib`]) and list filtering
 //! ([`filter`], [`qualifiers`]). Nothing here talks to GitHub.
 
@@ -12,6 +13,7 @@ pub mod activity;
 pub mod contrib;
 pub mod filter;
 pub mod insights;
+pub mod matching;
 pub mod oss;
 pub mod qualifiers;
 pub mod repo;
@@ -25,6 +27,7 @@ pub use contrib::{
 };
 pub use filter::{RepoFilter, RepoSort};
 pub use insights::{Recommendation, Rule, SearchLink};
+pub use matching::{Exclusions, ProfileTech, TechProfile, Tier};
 pub use oss::{OssFilter, OssRepo, OssSort, Pulse, RepoActivity, Track, Tracking};
 pub use repo::{Analysis, Project, Release, Repo, Snapshot};
 pub use stack::{LanguageShare, StackProfile, TechUse};
