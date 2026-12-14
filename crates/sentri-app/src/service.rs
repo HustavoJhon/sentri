@@ -14,7 +14,7 @@ use sentri_storage::{
 
 use crate::links::{self, AddLinkError, AddOutcome, LinkOverrides};
 use crate::ranking::Ranker;
-use crate::{Config, Ranked, rank};
+use crate::{Config, Ranked};
 
 /// Errors surfaced by use cases.
 #[derive(Debug, thiserror::Error)]
@@ -168,7 +168,8 @@ impl Sentri {
             // "Today" is the user's day, not UTC's.
             storage_query.utc_offset = chrono::Local::now().offset().local_minus_utc();
         }
-        let profile = self.personal_profile(&config);
+        let stack = self.feed_stack().await;
+        let profile = self.personal_profile(&config, stack.is_some());
         let mut ranker = Ranker::new(
             query,
             &Scorer {
@@ -176,7 +177,7 @@ impl Sentri {
                 discovery: &config.discovery,
                 weights: &config.scoring,
                 affinity: &affinity,
-                stack: None,
+                stack: stack.as_ref(),
                 now,
             },
         );
@@ -197,13 +198,24 @@ impl Sentri {
         Ok(FeedPage { items, total })
     }
 
-    /// The configured profile plus what public GitHub repositories add
-    /// (cached languages and topics; never fetched here).
-    fn personal_profile(&self, config: &Config) -> sentri_core::Profile {
+    /// The technology profile of your projects, when there is one. Read
+    /// from SQLite; a failure only leaves it out of the ranking.
+    async fn feed_stack(&self) -> Option<sentri_core::github::TechProfile> {
+        self.match_profile().await.unwrap_or_else(|error| {
+            tracing::debug!(%error, "ranking without the GitHub profile");
+            None
+        })
+    }
+
+    /// The configured profile. Until your projects were analyzed (no
+    /// technology profile), what the public listing says (cached languages
+    /// and topics; never fetched here) counts as one more interest.
+    fn personal_profile(&self, config: &Config, has_stack: bool) -> sentri_core::Profile {
         let mut profile = config.profile.clone();
-        if let Some(interest) = self
-            .cached_github_signals()
-            .and_then(|signals| signals.interest())
+        if !has_stack
+            && let Some(interest) = self
+                .cached_github_signals()
+                .and_then(|signals| signals.interest())
         {
             profile.interests.push(interest);
         }
@@ -232,16 +244,19 @@ impl Sentri {
         let item = self.store.get(id).await?;
         let affinity = self.affinity().await?;
         let config = self.config();
-        let mut ranked = rank(
-            vec![item],
-            &FeedQuery::default(),
-            &config.profile,
-            &config.discovery,
-            &config.scoring,
-            &affinity,
-            Utc::now(),
-        );
-        Ok(ranked.remove(0))
+        // The same profile as the feed, so the explanation matches the order.
+        let stack = self.feed_stack().await;
+        let profile = self.personal_profile(&config, stack.is_some());
+        let scorer = Scorer {
+            profile: &profile,
+            discovery: &config.discovery,
+            weights: &config.scoring,
+            affinity: &affinity,
+            stack: stack.as_ref(),
+            now: Utc::now(),
+        };
+        let relevance = scorer.score(&item.opportunity);
+        Ok(Ranked { item, relevance })
     }
 
     async fn affinity(&self) -> Result<Affinity, AppError> {
