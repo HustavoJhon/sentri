@@ -937,6 +937,29 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_internship_abroad_can_match_and_a_local_item_alone_does_not() {
+        let stack = stack_profile();
+        let mut remote = opp("Rust internship", Category::Internship);
+        remote.location = Some("Berlin, Germany".into());
+        remote.modality = Modality::Online;
+        remote.eligibility = Eligibility::Open;
+        let r = score_stack(&remote, Some(&stack));
+        assert!(r.personal, "your stack, wherever it is");
+        assert_eq!(r.summary().as_deref(), Some("Match: Rust + Remote"));
+
+        let mut local = opp("Pottery meetup", Category::Meetup);
+        local.location = Some("Cusco, Peru".into());
+        let r = score_stack(&local, Some(&stack));
+        assert!(
+            r.reasons
+                .iter()
+                .any(|x| x.text == "Takes place in your city")
+        );
+        assert!(!r.personal, "being close is not a match with you");
+        assert_eq!(r.summary(), None);
+    }
+
+    #[test]
     fn the_stack_counts_three_technologies_at_most_and_whole_words_only() {
         let stack = stack_profile();
         let o = opp(
