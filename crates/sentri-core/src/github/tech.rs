@@ -6,8 +6,9 @@
 //!   `Dockerfile`, `drizzle.config.ts`), a dependency declared in a
 //!   manifest (`react` in `package.json`), a service declared in a compose
 //!   file (`image: postgres:16`) or bytes of code in a language;
-//! - **inferred** (indirect): a repository topic, or a database client
-//!   library (`pg` suggests PostgreSQL but does not prove which server).
+//! - **inferred** (indirect): a repository topic, a technology named in the
+//!   repository description, or a database client library (`pg` suggests
+//!   PostgreSQL but does not prove which server).
 //!
 //! Matching is exact (file names, dependency names, image names), never by
 //! substring, and files under vendored, generated or example directories
@@ -114,6 +115,8 @@ pub enum Evidence {
     Language { bytes: u64, permille: u32 },
     /// The repository has this topic.
     Topic { topic: String },
+    /// The repository description names it.
+    Description { term: String },
 }
 
 impl Evidence {
@@ -130,12 +133,13 @@ impl Evidence {
                 bytes.div_ceil(1024)
             ),
             Self::Topic { topic } => format!("topic {topic}"),
+            Self::Description { term } => format!("\"{term}\" in the description"),
         }
     }
 
     const fn confidence(&self) -> Confidence {
         match self {
-            Self::Topic { .. } => Confidence::Inferred,
+            Self::Topic { .. } | Self::Description { .. } => Confidence::Inferred,
             _ => Confidence::Detected,
         }
     }
@@ -397,6 +401,110 @@ pub const CATALOG: &[Tech] = &[
     tech("phpunit", "PHPUnit", Testing),
     tech("rspec", "RSpec", Testing),
 ];
+
+/// Names too common as ordinary words to be read as a technology in free
+/// text ("express your interest", "go to", "Spring 2027", "the C level").
+/// They still count in files, manifests, languages and topics.
+pub const AMBIGUOUS_TERMS: &[&str] = &[
+    "c",
+    "r",
+    "d",
+    "go",
+    "ts",
+    "uv",
+    "bun",
+    "yarn",
+    "poetry",
+    "composer",
+    "next",
+    "solid",
+    "remix",
+    "expo",
+    "express",
+    "rocket",
+    "warp",
+    "gin",
+    "echo",
+    "fiber",
+    "chi",
+    "slim",
+    "electron",
+    "clap",
+    "iced",
+    "bootstrap",
+    "apollo",
+    "cobra",
+    "celery",
+    "transformers",
+    "drizzle",
+    "diesel",
+    "doctrine",
+    "helm",
+    "nix",
+    "make",
+    "just",
+    "biome",
+    "jest",
+    "nx",
+    "swift",
+    "shell",
+    "dart",
+    "rails",
+    "sinatra",
+    "koa",
+    "astro",
+    "node",
+    "torch",
+    "warp",
+    "mui",
+    "chi",
+    "hono",
+    "elysia",
+    "meson",
+    "vagrant",
+    "egui",
+    "yew",
+    "leptos",
+    "redux",
+];
+
+/// Spellings of a technology that are safe to look for in free text
+/// (descriptions, opportunity texts), lowercase: id, name and aliases
+/// without [`AMBIGUOUS_TERMS`].
+pub fn text_terms(t: &Tech) -> Vec<String> {
+    let mut terms: Vec<String> = std::iter::once(t.id)
+        .chain(std::iter::once(t.name))
+        .chain(t.aliases.iter().copied())
+        .map(str::to_lowercase)
+        .filter(|term| term.len() > 1 && !AMBIGUOUS_TERMS.contains(&term.as_str()))
+        .collect();
+    terms.sort();
+    terms.dedup();
+    terms
+}
+
+/// Technologies a repository description names, as inferred detections
+/// (a description says what a project is about, not what it is built with).
+pub fn from_description(description: &str) -> Vec<Detection> {
+    let text = description.to_lowercase();
+    let mut out = Vec::new();
+    for t in CATALOG {
+        let Some(term) = text_terms(t)
+            .into_iter()
+            .find(|term| crate::profile::contains_term(&text, term))
+        else {
+            continue;
+        };
+        out.push(Detection {
+            id: t.id.to_owned(),
+            name: t.name.to_owned(),
+            kind: t.kind,
+            confidence: Confidence::Inferred,
+            evidence: vec![Evidence::Description { term }],
+        });
+    }
+    out
+}
 
 /// The catalog entry for an id, alias or language name.
 pub fn lookup(name: &str) -> Option<&'static Tech> {
@@ -1500,5 +1608,23 @@ mod tests {
         for (_, id) in IMAGE_RULES {
             assert!(lookup(id).is_some(), "{id}");
         }
+    }
+
+    #[test]
+    fn descriptions_name_technologies_only_with_unambiguous_words() {
+        let found = from_description("A Rust TUI on PostgreSQL; express your ideas, go!");
+        let ids: Vec<&str> = found.iter().map(|d| d.id.as_str()).collect();
+        assert_eq!(ids, ["rust", "postgresql"]);
+        assert!(found.iter().all(|d| d.confidence == Confidence::Inferred));
+        assert_eq!(
+            found[1].evidence[0].describe(),
+            "\"postgresql\" in the description"
+        );
+        assert_eq!(
+            from_description("Ideas for the next C level meeting"),
+            Vec::new()
+        );
+        assert!(text_terms(lookup("go").unwrap()).contains(&"golang".to_owned()));
+        assert!(!text_terms(lookup("go").unwrap()).contains(&"go".to_owned()));
     }
 }

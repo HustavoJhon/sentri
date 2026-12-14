@@ -432,12 +432,12 @@ fn technology_lines(p: &Project, theme: &Theme) -> Vec<Line<'static>> {
             .collect();
         lines.push(field("Languages", shown.join(" · "), theme));
     }
+    let detections = p.detections();
     for (confidence, title) in [
         (Confidence::Detected, "Detected (direct evidence)"),
         (Confidence::Inferred, "Inferred (indirect signal)"),
     ] {
-        let techs: Vec<_> = a
-            .technologies
+        let techs: Vec<_> = detections
             .iter()
             .filter(|d| d.confidence == confidence && d.kind != TechKind::Language)
             .collect();
