@@ -24,9 +24,7 @@ use std::collections::{BTreeSet, HashMap};
 use chrono::{DateTime, Duration, Utc};
 use sentri_core::github::contrib::{self, Match, MatchProfile, Relation};
 use sentri_core::github::oss::{self, OssContext, RECENT_DAYS};
-use sentri_core::github::{
-    Contribution, Mark, OssRepo, Recommendation, Repo, RepoActivity, StackProfile, Track,
-};
+use sentri_core::github::{Contribution, Mark, OssRepo, Recommendation, Repo, RepoActivity, Track};
 use sentri_sources::github_api::{Answer, PER_PAGE};
 use sentri_sources::{FetchError, GitHubApi, RateLimit, Validators};
 use sentri_storage::{GitHubSync, HttpValidators, ResourceSync, resource};
@@ -287,8 +285,9 @@ impl Sentri {
             });
         };
         let store = self.store();
-        let projects = store.github_projects(&account).await?;
-        let stack = StackProfile::build(&projects, now);
+        let exclusions = store.github_exclusions(&account).await?;
+        let (projects, stack) =
+            crate::github::analysis_input(store.github_projects(&account).await?, &exclusions, now);
         let profile = MatchProfile::build(&stack, &projects);
         let repos = store.oss_repos(&account).await?;
         let issues_sync = store.github_resource(&account, resource::ISSUES).await?;
@@ -715,8 +714,12 @@ impl Sentri {
         quota: &mut Quota,
         report: &mut OssSyncReport,
     ) -> Result<(), AppError> {
-        let projects = self.store().github_projects(account).await?;
-        let stack = StackProfile::build(&projects, now);
+        let exclusions = self.store().github_exclusions(account).await?;
+        let (projects, stack) = crate::github::analysis_input(
+            self.store().github_projects(account).await?,
+            &exclusions,
+            now,
+        );
         let profile = MatchProfile::build(&stack, &projects);
         let repos = self.store().oss_repos(account).await?;
         let queries = contrib::plan(&profile, &contrib::search_repos(&repos, now));

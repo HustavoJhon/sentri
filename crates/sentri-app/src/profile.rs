@@ -409,7 +409,8 @@ impl Sentri {
             .store()
             .github_projects_since(username, now.date_naive())
             .await?;
-        let stack = sentri_core::github::StackProfile::build(&projects, now);
+        let exclusions = self.store().github_exclusions(username).await?;
+        let (projects, stack) = crate::github::analysis_input(projects, &exclusions, now);
         let signals = GitHubSignals::from_projects(&projects, &stack);
         self.save_github_signals(username, &signals);
         Ok(Some(signals))
