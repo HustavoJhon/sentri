@@ -7,6 +7,7 @@
 mod calendar;
 mod error;
 mod github;
+mod github_matching;
 mod github_oss;
 mod google_calendar;
 mod insights;
@@ -30,6 +31,7 @@ use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, S
 pub use calendar::NewEntry;
 pub use error::StorageError;
 pub use github::{GitHubSync, HttpValidators, SNAPSHOT_RETENTION_DAYS};
+pub use github_matching::ExclusionKind;
 pub use github_oss::{ResourceSync, resource};
 pub use google_calendar::{Applied, CalendarSync, EntryConflict};
 pub use insights::{Daily, DayActivity, DayEntry, Insights};
