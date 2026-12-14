@@ -113,6 +113,8 @@ pub fn render(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme, t
             "Loading…".to_owned()
         } else if state.query.text.is_some() {
             "Nothing matches this search. Esc clears it; X clears every filter.".to_owned()
+        } else if state.query.view.personal_only() {
+            "Nothing matches your projects or interests yet.\n\nSync GitHub (GitHub section, r) so SENTRI knows your stack, or add interests in Settings › Profile. Discover still lists everything.".to_owned()
         } else if crate::state::filters::any_active(&state.query) {
             "Nothing matches these filters. f changes them; X clears them all.".to_owned()
         } else {

@@ -923,7 +923,7 @@ mod tests {
         row.value = "hustavojhon".into();
         assert!(state.settings.is_dirty());
 
-        let screen = render(140, 30, &mut state);
+        let screen = render(140, 32, &mut state);
         assert!(
             screen.contains("Settings       ● │"),
             "sidebar marker\n{screen}"

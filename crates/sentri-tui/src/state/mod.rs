@@ -54,7 +54,7 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 22] = [
         Self::Dashboard,
         Self::Feed(FeedView::Discover),
         Self::Feed(FeedView::News),
@@ -68,6 +68,8 @@ impl Section {
         Self::Feed(FeedView::Communities),
         Self::Feed(FeedView::CallForSpeakers),
         Self::Feed(FeedView::Travel),
+        // After the numbered sections, so 1…9 and 0 keep their places.
+        Self::Feed(FeedView::Recommended),
         Self::Feed(FeedView::Saved),
         Self::Feed(FeedView::Liked),
         Self::Feed(FeedView::Applied),
@@ -116,6 +118,7 @@ impl Section {
             Self::Feed(FeedView::Communities) => "◍",
             Self::Feed(FeedView::CallForSpeakers) => "✐",
             Self::Feed(FeedView::Travel) => "✈",
+            Self::Feed(FeedView::Recommended) => "◎",
             Self::Feed(FeedView::Saved) => "★",
             Self::Feed(FeedView::Liked) => "♥",
             Self::Feed(FeedView::Applied) => "✓",
