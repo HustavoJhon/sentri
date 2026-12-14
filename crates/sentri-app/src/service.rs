@@ -176,6 +176,7 @@ impl Sentri {
                 discovery: &config.discovery,
                 weights: &config.scoring,
                 affinity: &affinity,
+                stack: None,
                 now,
             },
         );

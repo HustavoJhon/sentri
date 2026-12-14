@@ -36,6 +36,7 @@ pub fn rank(
             discovery,
             weights,
             affinity,
+            stack: None,
             now,
         },
     );
@@ -211,6 +212,7 @@ mod tests {
             discovery: &d,
             weights: &w,
             affinity: &a,
+            stack: None,
             now,
         };
         for (limit, sort, min_score) in [

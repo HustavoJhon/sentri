@@ -581,6 +581,7 @@ mod tests {
                     points: 42,
                     text: "Matches interest 'AI'".into(),
                 }],
+                ..Relevance::default()
             },
         }
     }
