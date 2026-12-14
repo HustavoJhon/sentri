@@ -583,6 +583,8 @@ impl From<SortArg> for SortOrder {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum ViewArg {
     Discover,
+    /// Matches your projects (GitHub) or interests, with the reasons.
+    Recommended,
     News,
     All,
     Jobs,
@@ -609,6 +611,7 @@ impl From<ViewArg> for FeedView {
     fn from(v: ViewArg) -> Self {
         match v {
             ViewArg::Discover => Self::Discover,
+            ViewArg::Recommended => Self::Recommended,
             ViewArg::News => Self::News,
             ViewArg::All => Self::All,
             ViewArg::Jobs => Self::Jobs,

@@ -53,6 +53,8 @@ pub fn rank(
 pub struct Ranker<'a> {
     scorer: sentri_core::scoring::Prepared<'a>,
     min_score: Option<i32>,
+    /// Only items matching your projects or interests (Recommended).
+    personal_only: bool,
     sort: SortOrder,
     /// Ordered by a score (relevance, interests, location), not by arrival.
     by_relevance: bool,
@@ -71,6 +73,7 @@ impl<'a> Ranker<'a> {
         Self {
             scorer: scorer.prepare(),
             min_score: query.min_score,
+            personal_only: query.view.personal_only(),
             sort: query.sort,
             by_relevance: query.sort.by_score(),
             limit: query.limit.map(|limit| limit as usize),
@@ -82,7 +85,9 @@ impl<'a> Ranker<'a> {
 
     pub fn push(&mut self, item: FeedItem) {
         let (relevance, parts) = self.scorer.score_parts(&item.opportunity);
-        if self.min_score.is_some_and(|min| relevance.score < min) {
+        if self.min_score.is_some_and(|min| relevance.score < min)
+            || (self.personal_only && !relevance.personal)
+        {
             return;
         }
         let key = match self.sort {

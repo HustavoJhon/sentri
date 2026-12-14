@@ -12,6 +12,9 @@ use crate::{Category, Flag, Modality, Region, SourceKind};
 pub enum FeedView {
     #[default]
     Discover,
+    /// Opportunities that match your projects or interests, best first
+    /// (the filter needs the score: see `Relevance::personal`).
+    Recommended,
     News,
     /// Opportunities and news together (global search).
     All,
@@ -39,6 +42,7 @@ impl FeedView {
     pub const fn label(self) -> &'static str {
         match self {
             Self::Discover => "Discover",
+            Self::Recommended => "Recommended",
             Self::News => "Tech News",
             Self::All => "Everything",
             Self::Jobs => "Jobs",
@@ -107,6 +111,7 @@ impl FeedView {
         match self {
             Self::News => Some(crate::ContentKind::News),
             Self::Discover
+            | Self::Recommended
             | Self::Jobs
             | Self::Courses
             | Self::Events
@@ -119,6 +124,11 @@ impl FeedView {
             | Self::Travel => Some(crate::ContentKind::Opportunity),
             _ => None,
         }
+    }
+
+    /// Whether only items matching your projects or interests are shown.
+    pub const fn personal_only(self) -> bool {
+        matches!(self, Self::Recommended)
     }
 
     /// Whether dismissed items are hidden. Explicit flag views show everything

@@ -158,8 +158,13 @@ impl Sentri {
         let config = self.config();
         let mut storage_query = query.clone();
         // Relevance is computed here, so storage must return every candidate.
-        if query.sort.by_score() {
+        // Recommended filters by the score too, whatever the order.
+        if query.sort.by_score() || query.view.personal_only() {
             storage_query.limit = None;
+        }
+        if query.view.personal_only() {
+            // Recommending what already closed helps nobody.
+            storage_query.only_upcoming = true;
         }
         if storage_query.home_country.is_none() {
             storage_query.home_country = config.profile.home_code().map(str::to_owned);
@@ -188,7 +193,10 @@ impl Sentri {
         let mut total = ranker.matched();
         let items = ranker.finish();
         // Storage stopped at the limit: count the rest without reading it.
-        if storage_query.limit.is_some_and(|l| total >= l as usize) && query.min_score.is_none() {
+        if storage_query.limit.is_some_and(|l| total >= l as usize)
+            && query.min_score.is_none()
+            && !query.view.personal_only()
+        {
             let unlimited = FeedQuery {
                 limit: None,
                 ..storage_query
@@ -235,7 +243,17 @@ impl Sentri {
                 ..FeedQuery::view(*view)
             })
             .collect();
-        let counts = self.store.count_each(&queries, Utc::now()).await?;
+        let mut counts = self.store.count_each(&queries, Utc::now()).await?;
+        // SQL cannot tell what matches you: those views count by scoring.
+        for (count, query) in counts.iter_mut().zip(&queries) {
+            if query.view.personal_only() {
+                let one = FeedQuery {
+                    limit: Some(1),
+                    ..query.clone()
+                };
+                *count = self.feed_page(&one).await?.total;
+            }
+        }
         Ok(views.iter().copied().zip(counts).collect())
     }
 

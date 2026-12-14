@@ -139,6 +139,20 @@ async fn the_feed_ranks_with_your_stack_and_explains_it_the_same_way() {
             .unwrap()
             .starts_with("Match: TypeScript + React")
     );
+    let recommended = app
+        .feed(&FeedQuery::view(FeedView::Recommended))
+        .await
+        .unwrap();
+    let ids: Vec<OpportunityId> = recommended.iter().map(|r| r.item.id).collect();
+    assert_eq!(ids, [ts], "only what matches you");
+    let counts = app
+        .view_counts(&[FeedView::Discover, FeedView::Recommended])
+        .await
+        .unwrap();
+    assert_eq!(
+        counts,
+        [(FeedView::Discover, 2), (FeedView::Recommended, 1)]
+    );
     let explained = app.explain(ts).await.unwrap();
     assert_eq!(explained.relevance, *top, "detail and feed agree");
     assert!(
