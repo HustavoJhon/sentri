@@ -190,7 +190,7 @@ Al terminar, el instalador muestra la versión, la ubicación del binario y el
 estado de tu configuración. No abre SENTRI por su cuenta.
 
 ```text
-  ✓ SENTRI 0.1.0 is ready.
+  ✓ SENTRI 0.9.0 is ready.
 
   Start SENTRI:
 
