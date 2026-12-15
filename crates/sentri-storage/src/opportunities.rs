@@ -590,8 +590,9 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             m.as_str()
         });
     }
-    // Full-text search (migration 0008); every value is quoted and bound.
-    if let Some(expr) = q.search().fts5() {
+    // Full-text search and technologies (migration 0008); every value is
+    // quoted and bound.
+    if let Some(expr) = q.fts5() {
         qb.push(
             " AND o.id IN (SELECT rowid FROM opportunity_search WHERE opportunity_search MATCH ",
         )
@@ -625,6 +626,7 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
     if q.with_travel {
         qb.push(" AND (o.travel_covered = 1 OR o.accommodation_covered = 1)");
     }
+    push_worldwide(qb, q);
     if q.open_to_country {
         // Candidates; `FeedQuery::geo_matches` decides the unknown ones.
         qb.push(" AND (o.eligibility = 'open' OR (o.eligibility = 'unknown' AND o.work_from IS NOT NULL))");
@@ -647,6 +649,28 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             .push_bind(to_db(now))
             .push(")");
     }
+}
+
+/// Candidates for "open to anyone" (see the comment inside).
+fn push_worldwide(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery) {
+    if !q.worldwide {
+        return;
+    }
+    // Candidates: the place or where candidates may work from names one of
+    // the "anywhere" words (LIKE ignores ASCII case); `FeedQuery::geo_matches`
+    // confirms them as whole words.
+    qb.push(" AND (");
+    let mut any = qb.separated(" OR ");
+    for term in sentri_core::geo::WORLDWIDE {
+        let pattern = like_pattern(term);
+        any.push("COALESCE(o.work_from, '') LIKE ")
+            .push_bind_unseparated(pattern.clone())
+            .push_unseparated(" ESCAPE '\\'");
+        any.push("COALESCE(o.location, '') LIKE ")
+            .push_bind_unseparated(pattern)
+            .push_unseparated(" ESCAPE '\\'");
+    }
+    qb.push(")");
 }
 
 /// Filters added by the filter panel: kind, status, source and date.
@@ -696,6 +720,7 @@ fn push_status_source_date(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: Da
 const fn status_condition(status: ItemStatus) -> &'static str {
     match status {
         ItemStatus::New => "i.last_viewed_at IS NULL",
+        ItemStatus::Read => "i.last_viewed_at IS NOT NULL",
         ItemStatus::Saved => "COALESCE(i.saved, 0) = 1",
         ItemStatus::Favorite => "COALESCE(i.liked, 0) = 1",
         ItemStatus::Dismissed => "COALESCE(i.dismissed, 0) = 1",
@@ -773,9 +798,17 @@ fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) 
         (FeedView::News, _) => {
             " ORDER BY COALESCE(o.published_at, o.discovered_at) DESC, o.id DESC"
         }
+        (_, SortOrder::Category) => " ORDER BY o.category ASC, o.discovered_at DESC, o.id DESC",
+        (_, SortOrder::Source) => {
+            " ORDER BY o.source_name COLLATE NOCASE ASC, o.discovered_at DESC, o.id DESC"
+        }
         (
             _,
-            SortOrder::Newest | SortOrder::Relevance | SortOrder::Interests | SortOrder::Location,
+            SortOrder::Newest
+            | SortOrder::Relevance
+            | SortOrder::Interests
+            | SortOrder::Location
+            | SortOrder::Technology,
         ) => " ORDER BY o.discovered_at DESC, o.id DESC",
     };
     qb.push(order);

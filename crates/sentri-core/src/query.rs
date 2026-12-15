@@ -233,11 +233,14 @@ pub enum ItemStatus {
     Applied,
     /// Has an entry in SENTRI's calendar.
     Scheduled,
+    /// Opened at least once (the opposite of `New`).
+    Read,
 }
 
 impl ItemStatus {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::New,
+        Self::Read,
         Self::Saved,
         Self::Favorite,
         Self::Dismissed,
@@ -253,6 +256,7 @@ impl ItemStatus {
             Self::Dismissed => "Dismissed",
             Self::Applied => "Applied",
             Self::Scheduled => "Scheduled",
+            Self::Read => "Read",
         }
     }
 }
@@ -357,17 +361,26 @@ pub enum SortOrder {
     Interests,
     /// Closest to home first (city, country, region, open to you).
     Location,
+    /// Best match with the technologies of your GitHub projects first.
+    Technology,
+    /// Grouped by category (A–Z), newest first in each.
+    Category,
+    /// Grouped by source name (A–Z), newest first in each.
+    Source,
 }
 
 impl SortOrder {
     /// Order the sort cycles through.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Relevance,
         Self::Newest,
         Self::Soonest,
         Self::Deadline,
         Self::Interests,
+        Self::Technology,
         Self::Location,
+        Self::Category,
+        Self::Source,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -378,13 +391,19 @@ impl SortOrder {
             Self::Soonest => "soonest",
             Self::Interests => "interests",
             Self::Location => "location",
+            Self::Technology => "technology",
+            Self::Category => "category",
+            Self::Source => "source",
         }
     }
 
     /// Whether the order comes from the scorer (computed in Rust over every
     /// candidate) rather than from a stored column.
     pub const fn by_score(self) -> bool {
-        matches!(self, Self::Relevance | Self::Interests | Self::Location)
+        matches!(
+            self,
+            Self::Relevance | Self::Interests | Self::Location | Self::Technology
+        )
     }
 
     #[must_use]
@@ -401,7 +420,10 @@ impl SortOrder {
 }
 
 /// Every filter the feed supports. `None`/empty means "no restriction".
+/// Missing fields deserialize to their defaults, so saved filters survive
+/// new fields.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 // Boolean filters are independent toggles exposed directly in the UI.
 #[allow(clippy::struct_excessive_bools)]
 pub struct FeedQuery {
@@ -413,6 +435,11 @@ pub struct FeedQuery {
     /// Items of any of these kinds (see [`Kind`]).
     pub kinds: Vec<Kind>,
     pub modalities: Vec<Modality>,
+    /// Technologies: items naming any of them as a whole word in the title,
+    /// description or tags.
+    pub technologies: Vec<String>,
+    /// Items open to candidates from anywhere ("Worldwide", "Anywhere").
+    pub worldwide: bool,
     pub location: Option<String>,
     /// Cities: items in one of them, or in one of `countries`/`regions`
     /// (the place filters of the panel add up).
@@ -462,6 +489,20 @@ impl FeedQuery {
             || !self.regions.is_empty()
             || !self.cities.is_empty()
             || self.open_to_country
+            || self.worldwide
+    }
+
+    /// FTS5 expression for the search text and the technology filter
+    /// together (both must match).
+    pub fn fts5(&self) -> Option<String> {
+        let parts: Vec<String> = [
+            self.search().fts5(),
+            crate::Search::any_of(crate::SearchField::Tech, &self.technologies),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" AND "))
     }
 
     /// Whether dismissed items are left out: views hide them unless the
@@ -472,6 +513,12 @@ impl FeedQuery {
 
     /// Geographic part of the filter, applied to one item.
     pub fn geo_matches(&self, o: &crate::Opportunity) -> bool {
+        if self.worldwide
+            && !crate::geo::work_reach(o).worldwide
+            && !crate::geo::located(o).worldwide
+        {
+            return false;
+        }
         if self.open_to_country
             && crate::geo::effective_eligibility(o, self.home_country.as_deref())
                 != crate::Eligibility::Open

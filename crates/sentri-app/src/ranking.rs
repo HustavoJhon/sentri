@@ -93,6 +93,7 @@ impl<'a> Ranker<'a> {
         let key = match self.sort {
             SortOrder::Interests => parts.interests,
             SortOrder::Location => parts.location,
+            SortOrder::Technology => parts.technology,
             _ => relevance.score,
         };
         let kept = Kept {
@@ -339,5 +340,56 @@ mod tests {
         };
         assert_eq!(order(SortOrder::Interests), [1, 2]);
         assert_eq!(order(SortOrder::Location), [2, 1]);
+    }
+
+    #[test]
+    fn technology_order_uses_the_stack_share_and_ties_fall_back_to_relevance() {
+        use sentri_core::github::{ProfileTech, TechProfile, Tier};
+        let stack = TechProfile {
+            techs: vec![ProfileTech {
+                id: "go".into(),
+                name: "Go".into(),
+                kind: None,
+                tier: Tier::Predominant,
+                active: false,
+                repos: 3,
+                projects: vec!["api".into()],
+                terms: vec!["go".into()],
+            }],
+            ..TechProfile::default()
+        };
+        // Rust is an interest (higher relevance), Go only your stack.
+        let items = vec![
+            item(1, "Rust meetup"),
+            item(2, "Go workshop"),
+            item(3, "Knitting circle"),
+            item(4, "Rust and Go summit"),
+        ];
+        let p = profile();
+        let order = |sort: SortOrder| -> Vec<i64> {
+            let query = FeedQuery {
+                sort,
+                ..FeedQuery::default()
+            };
+            let scorer = Scorer {
+                profile: &p,
+                discovery: &Discovery::default(),
+                weights: &Weights::default(),
+                affinity: &Affinity::default(),
+                stack: Some(&stack),
+                now: Utc::now(),
+            };
+            let mut ranker = Ranker::new(&query, &scorer);
+            for i in items.clone() {
+                ranker.push(i);
+            }
+            ranker.finish().iter().map(|r| r.item.id.0).collect()
+        };
+        assert_eq!(
+            order(SortOrder::Technology),
+            [4, 2, 1, 3],
+            "Go first; the tie between 4 and 2 goes to the more relevant one; \
+             then relevance, then arrival"
+        );
     }
 }

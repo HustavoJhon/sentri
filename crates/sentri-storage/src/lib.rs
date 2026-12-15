@@ -13,6 +13,7 @@ mod google_calendar;
 mod insights;
 mod interactions;
 mod layers;
+mod meta;
 mod opportunities;
 mod private_fs;
 mod reclassify;

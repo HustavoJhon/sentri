@@ -7,6 +7,7 @@ pub mod calendar;
 pub mod collect;
 pub mod config;
 pub mod daemon;
+pub mod filters;
 pub mod gcal;
 pub mod github;
 pub mod google;

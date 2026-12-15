@@ -180,8 +180,10 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
             }
         }
         Command::Search { words, filters } => {
-            let mut query = feed_query(FeedView::All, &filters);
-            query.text = Some(words.join(" "));
+            let mut query = feed_query(FeedView::All, &filters)?;
+            // Words and --search add up.
+            let text = [Some(words.join(" ")), filters.search.clone()];
+            query.text = Some(text.into_iter().flatten().collect::<Vec<_>>().join(" "));
             print!("{}", output::feed(&app.feed(&query).await?));
         }
         Command::Feed { view, filters } => list(app, view.into(), &filters).await?,
@@ -423,26 +425,80 @@ fn when(d: chrono::DateTime<chrono::Utc>) -> String {
     }
 }
 
-fn feed_query(view: FeedView, f: &FeedArgs) -> FeedQuery {
-    FeedQuery {
+/// The query for `feed`, `search` and the per-view commands. Fails on
+/// combinations that cannot mean anything (two date filters, a range that
+/// ends before it starts).
+fn feed_query(view: FeedView, f: &FeedArgs) -> Result<FeedQuery> {
+    use cli::{FromArg, ModalityArg, SourceArg, StatusArg};
+    let mut modalities: Vec<sentri_core::Modality> = Vec::new();
+    let mut worldwide = f.global;
+    for m in &f.modality {
+        match m {
+            ModalityArg::Modality(m) if !modalities.contains(m) => modalities.push(*m),
+            ModalityArg::Modality(_) => {}
+            ModalityArg::Global => worldwide = true,
+        }
+    }
+    if f.remote && !modalities.contains(&sentri_core::Modality::Online) {
+        modalities.push(sentri_core::Modality::Online);
+    }
+    let (mut sources, mut source_names) = (Vec::new(), Vec::new());
+    for s in &f.source {
+        match s {
+            SourceArg::Kind(kind) => sources.push(*kind),
+            SourceArg::Name(name) => source_names.push(name.clone()),
+        }
+    }
+    let from_day = match &f.from {
+        Some(FromArg::Day(day)) => Some(*day),
+        Some(FromArg::Source(name)) => {
+            source_names.push(name.clone());
+            None
+        }
+        None => None,
+    };
+    let date = match (f.date, from_day, f.to) {
+        (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
+            anyhow::bail!("use either --date or --from/--to, not both")
+        }
+        (date, None, None) => date,
+        (None, from, to) => {
+            // Open ends: far enough for any stored date, and still valid
+            // local midnights.
+            let from =
+                from.unwrap_or(chrono::NaiveDate::from_ymd_opt(1970, 1, 1).unwrap_or_default());
+            let to =
+                to.unwrap_or(chrono::NaiveDate::from_ymd_opt(2999, 12, 31).unwrap_or_default());
+            if to < from {
+                anyhow::bail!("--to {to} is before --from {from}");
+            }
+            Some(sentri_core::DateFilter::Custom { from, to })
+        }
+    };
+    let mut statuses = Vec::new();
+    let mut only_upcoming = f.upcoming;
+    for s in &f.status {
+        match s {
+            StatusArg::Item(status) => statuses.push(*status),
+            StatusArg::Upcoming => only_upcoming = true,
+        }
+    }
+    Ok(FeedQuery {
         view,
-        sources: f.source.clone(),
+        text: f.search.clone().filter(|t| !t.trim().is_empty()),
+        technologies: f.technology.clone(),
+        worldwide,
+        sources,
         categories: f.category.clone(),
-        modalities: if f.remote && !f.modality.contains(&sentri_core::Modality::Online) {
-            let mut m = f.modality.clone();
-            m.push(sentri_core::Modality::Online);
-            m
-        } else {
-            f.modality.clone()
-        },
+        modalities,
         location: f.location.clone(),
         cities: f.city.clone(),
         countries: f.country.clone(),
         regions: f.region.clone(),
         kinds: f.kind.clone(),
-        statuses: f.status.clone(),
-        date: f.date,
-        source_names: f.from_source.clone(),
+        statuses,
+        date,
+        source_names,
         price: match (f.free, f.paid) {
             (true, _) => Some(PriceFilter::Free),
             (false, true) => Some(PriceFilter::Paid),
@@ -452,16 +508,16 @@ fn feed_query(view: FeedView, f: &FeedArgs) -> FeedQuery {
         with_prizes: f.prizes,
         with_travel: f.travel,
         open_to_country: f.eligible,
-        only_upcoming: f.upcoming,
+        only_upcoming,
         min_score: f.min_score,
         sort: f.sort.into(),
         limit: Some(f.limit),
         ..FeedQuery::default()
-    }
+    })
 }
 
 async fn list(app: &Sentri, view: FeedView, filters: &FeedArgs) -> Result<()> {
-    let mut query = feed_query(view, filters);
+    let mut query = feed_query(view, filters)?;
     // News is a kind too: asking for it looks beyond opportunities.
     if view == FeedView::Discover && !query.kinds.is_empty() {
         query.view = FeedView::All;
@@ -586,4 +642,121 @@ async fn backup(app: &Sentri, target: PathBuf) -> Result<()> {
     app.store().backup(&target).await?;
     println!("Backup written to {}", target.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
+    use sentri_core::{
+        Category, DateFilter, FeedView, ItemStatus, Modality, Region, SortOrder, SourceKind,
+    };
+
+    use super::*;
+
+    fn query(args: &[&str]) -> Result<FeedQuery> {
+        let mut command_line = vec!["sentri", "feed"];
+        command_line.extend_from_slice(args);
+        let cli = Cli::try_parse_from(command_line).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let Some(Command::Feed { view, filters }) = cli.command else {
+            panic!("expected feed");
+        };
+        feed_query(view.into(), &filters)
+    }
+
+    fn day(s: &str) -> chrono::NaiveDate {
+        chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()
+    }
+
+    #[test]
+    fn combines_every_filter_into_one_query() {
+        let q = query(&[
+            "--view",
+            "recommended",
+            "--search",
+            "backend intern",
+            "--technology",
+            "rust",
+            "--tech",
+            "PostgreSQL",
+            "--country",
+            "pe",
+            "--region",
+            "latam",
+            "--modality",
+            "hybrid",
+            "--modality",
+            "global",
+            "--remote",
+            "--category",
+            "job",
+            "--status",
+            "read",
+            "--status",
+            "saved",
+            "--status",
+            "upcoming",
+            "--source",
+            "remotive",
+            "--source",
+            "gdg-lima",
+            "--from",
+            "2026-12-01",
+            "--to",
+            "2026-12-31",
+            "--sort",
+            "technology",
+        ])
+        .unwrap();
+        assert_eq!(q.view, FeedView::Recommended);
+        assert_eq!(q.text.as_deref(), Some("backend intern"));
+        assert_eq!(q.technologies, ["rust", "PostgreSQL"]);
+        assert_eq!(q.countries, ["PE"]);
+        assert_eq!(q.regions, [Region::LatinAmerica]);
+        assert_eq!(q.modalities, [Modality::Hybrid, Modality::Online]);
+        assert!(q.worldwide);
+        assert_eq!(q.categories, [Category::Job]);
+        assert_eq!(q.statuses, [ItemStatus::Read, ItemStatus::Saved]);
+        assert!(q.only_upcoming);
+        assert_eq!(q.sources, [SourceKind::Remotive]);
+        assert_eq!(q.source_names, ["gdg-lima"]);
+        assert_eq!(
+            q.date,
+            Some(DateFilter::Custom {
+                from: day("2026-12-01"),
+                to: day("2026-12-31")
+            })
+        );
+        assert_eq!(q.sort, SortOrder::Technology);
+    }
+
+    #[test]
+    fn open_ended_ranges_and_the_old_from_source() {
+        let q = query(&["--from", "2026-12-01"]).unwrap();
+        assert!(
+            matches!(q.date, Some(DateFilter::Custom { from, .. }) if from == day("2026-12-01"))
+        );
+        let q = query(&["--to", "2026-12-31"]).unwrap();
+        assert!(matches!(q.date, Some(DateFilter::Custom { to, .. }) if to == day("2026-12-31")));
+        let q = query(&["--from", "gdg-lima"]).unwrap();
+        assert_eq!(q.source_names, ["gdg-lima"], "--from NAME still works");
+        assert_eq!(q.date, None);
+        let q = query(&["--global"]).unwrap();
+        assert!(q.worldwide && q.modalities.is_empty());
+        assert_eq!(query(&[]).unwrap().text, None);
+    }
+
+    #[test]
+    fn rejects_invalid_values_with_the_valid_ones() {
+        let err = |args: &[&str]| query(args).unwrap_err().to_string();
+        assert!(err(&["--from", "2026-13-01"]).contains("YYYY-MM-DD"));
+        assert!(err(&["--to", "next week"]).contains("YYYY-MM-DD"));
+        assert!(err(&["--from", "2026-12-31", "--to", "2026-12-01"]).contains("before"));
+        assert!(err(&["--date", "week", "--from", "2026-12-01"]).contains("not both"));
+        assert!(err(&["--modality", "teleport"]).contains("remote, hybrid, onsite, global"));
+        assert!(err(&["--status", "maybe"]).contains("read"));
+        assert!(err(&["--category", "pets"]).contains("hackathon"));
+        assert!(err(&["--source", "no way!"]).contains("sentri sources"));
+        assert!(err(&["--sort", "luck"]).contains("technology"));
+        assert!(err(&["--region", "mars"]).contains("europe"));
+    }
 }

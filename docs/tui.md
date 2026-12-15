@@ -219,6 +219,9 @@ Sintaxis (sin distinguir mayúsculas ni tildes: `peru` encuentra «Perú»):
 | `source:devpost` | conector o plataforma |
 
 Los signos sueltos (`%`, `-`) no se buscan. `C++` y `C#` sí son palabras.
+En los títulos de las cards, lo que coincidió (palabras, `title:`, `tech:` y
+el filtro de tecnología) se subraya en naranja, con las mismas reglas: al
+inicio de una palabra y sin distinguir mayúsculas ni tildes.
 
 `f` abre el **panel de filtros** sobre el borde derecho; se cierra con `Esc`
 o `f`. A la izquierda, los grupos (con cuántas opciones activas tienen); a la
@@ -226,17 +229,20 @@ derecha, sus opciones:
 
 | Grupo | Opciones |
 |---|---|
-| Sort | relevancia, recientes, fecha próxima, deadline, intereses, ubicación |
+| Sort | relevancia, recientes, fecha próxima, deadline, intereses, tecnología (solo con tu perfil de GitHub analizado), ubicación, categoría, fuente |
 | Kind | empleos, prácticas, becas, hackathons, eventos, cursos, competencias, open source, noticias, comunidades |
+| Tech | las tecnologías de tu perfil de GitHub, luego otras comunes, y «Other…» para escribir cualquiera |
 | Place | tu ciudad, tu país, Latinoamérica, Estados Unidos, Europa, Asia, África, Oceanía |
-| Modality | remoto, híbrido, presencial, desconocida |
-| Status | nuevo (nunca abierto), guardado, favorito, descartado, postulado, agendado |
+| Modality | remoto, presencial, híbrido, desconocida, global (abierta a candidatos de cualquier país) |
+| Status | nuevo (nunca abierto), leído, guardado, favorito, descartado, postulado, agendado |
 | Date | hoy, próximos 7 días, próximos 30 días, próximamente, personalizado (`2026-12-01 2026-12-31`) |
 | Source | cada fuente habilitada, por nombre |
 
 `j`/`k` eligen, `h`/`l` o `Tab` cambian de grupo, `Espacio` marca. Las
 opciones de un grupo se suman (Cusco **o** Europa) y los grupos se combinan
-(empleos **y** remotos **y** guardados). «Any» limpia el grupo, `c` también,
+(empleos **y** remotos **y** guardados). Una tecnología cuenta como palabra
+completa en el título, la descripción o las etiquetas (`go` no encuentra
+«Google»). «Any» limpia el grupo, `c` también,
 y `C` o `X` limpian todo (el orden se mantiene). Los cambios se aplican al
 momento y el panel muestra el número de resultados. «Date» mira el inicio
 de un evento (o si sigue en curso), su fecha límite y, en noticias, la
@@ -248,11 +254,20 @@ mucho tres; el resto se resume en `+N`), y el título de la lista cuenta todo
 lo que coincide aunque solo se carguen 500 (`3/500 of 1234`). Al recargar, la
 selección se queda en el mismo elemento si sigue en la lista.
 
+Los filtros y el orden se conservan al cambiar de sección y, con
+`ui.remember_filters = true` (por defecto), entre sesiones: al abrir SENTRI
+un aviso dice que siguen activos y `X` los quita. El texto de búsqueda no se
+recuerda. Recommended respeta los filtros: muestra lo que coincide contigo
+**y** con ellos.
+
 Los órdenes **intereses** y **ubicación** usan las mismas reglas que la
 relevancia ([ADR-0003](adr/0003-rule-based-relevance.md)), pero solo la parte
 de intereses (configurados, lenguajes de GitHub, afinidad aprendida) o la de
-cercanía. No hay orden por popularidad: ninguna fuente la publica de forma
-fiable.
+cercanía; **tecnología**, solo la parte que viene de tu perfil de GitHub
+([github.md](github.md#matching-de-oportunidades)). Los empates se resuelven
+por relevancia y luego por llegada. **Categoría** y **fuente** agrupan de la
+A a la Z y, dentro de cada grupo, lo más reciente primero. No hay orden por
+popularidad: ninguna fuente la publica de forma fiable.
 
 ## Descubrimiento global
 

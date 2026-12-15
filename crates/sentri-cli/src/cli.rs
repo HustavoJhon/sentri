@@ -523,12 +523,24 @@ pub struct FeedArgs {
     pub limit: u32,
     #[arg(long, value_enum, default_value_t = SortArg::Relevance)]
     pub sort: SortArg,
+    /// Search text, same syntax as the TUI: words (prefixes), "phrases",
+    /// `title:`, `org:`, `place:`, `tech:`, `source:`…
+    #[arg(long)]
+    pub search: Option<String>,
+    /// A technology the item names as a whole word (repeatable; any of
+    /// them): `--technology rust --technology go`.
+    #[arg(long, visible_alias = "tech")]
+    pub technology: Vec<String>,
+    /// A connector kind (rss, github, remotive…) or a configured source
+    /// name such as gdg-lima (repeatable; any of them).
     #[arg(long, value_parser = parse_source)]
-    pub source: Vec<SourceKind>,
+    pub source: Vec<SourceArg>,
     #[arg(long, value_parser = parse_category)]
     pub category: Vec<Category>,
+    /// remote (online), hybrid, onsite (in person) or global (open to
+    /// candidates from anywhere); repeatable.
     #[arg(long, value_parser = parse_modality)]
-    pub modality: Vec<Modality>,
+    pub modality: Vec<ModalityArg>,
     #[arg(long)]
     pub location: Option<String>,
     /// In, or open to, this country (ISO code such as PE, MX; repeatable).
@@ -546,20 +558,28 @@ pub struct FeedArgs {
     /// courses, competitions, open-source, news, communities (repeatable).
     #[arg(long, value_parser = parse_kind)]
     pub kind: Vec<Kind>,
-    /// What you did with it: new, saved, favorite, dismissed, applied,
-    /// scheduled (repeatable; any of them).
+    /// What you did with it: new, read, saved, favorite, dismissed, applied,
+    /// scheduled (repeatable; any of them), or upcoming (still ahead).
     #[arg(long, value_parser = parse_status)]
-    pub status: Vec<ItemStatus>,
+    pub status: Vec<StatusArg>,
     /// When it happens: today, week (next 7 days), month (next 30 days),
     /// upcoming, a day (YYYY-MM-DD) or a range (YYYY-MM-DD..YYYY-MM-DD).
     #[arg(long, value_parser = parse_date_filter)]
     pub date: Option<DateFilter>,
-    /// Seen in this configured source, by name (repeatable).
-    #[arg(long = "from")]
-    pub from_source: Vec<String>,
-    /// Only remote opportunities (same as `--modality online`).
+    /// From this local day (YYYY-MM-DD, included). A source name is still
+    /// accepted here for compatibility; prefer `--source`.
+    #[arg(long, value_parser = parse_from)]
+    pub from: Option<FromArg>,
+    /// Until this local day (YYYY-MM-DD, included).
+    #[arg(long, value_parser = parse_day)]
+    pub to: Option<NaiveDate>,
+    /// Only remote opportunities (same as `--modality remote`).
     #[arg(long)]
     pub remote: bool,
+    /// Only opportunities open to candidates from anywhere (same as
+    /// `--modality global`).
+    #[arg(long, visible_alias = "worldwide")]
+    pub global: bool,
     /// Only free opportunities.
     #[arg(long, conflicts_with = "paid")]
     pub free: bool,
@@ -594,8 +614,42 @@ pub enum SortArg {
     Soonest,
     /// Best match with your interests first.
     Interests,
+    /// Best match with the technologies of your GitHub projects first.
+    Technology,
     /// Closest to home first.
     Location,
+    /// Grouped by category, newest first in each.
+    Category,
+    /// Grouped by source name, newest first in each.
+    Source,
+}
+
+/// `--source`: a connector kind or a configured source name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SourceArg {
+    Kind(SourceKind),
+    Name(String),
+}
+
+/// `--modality`: a stored modality, or open to anyone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModalityArg {
+    Modality(Modality),
+    Global,
+}
+
+/// `--status`: what you did with it, or still ahead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusArg {
+    Item(ItemStatus),
+    Upcoming,
+}
+
+/// `--from`: a day, or (older usage) a source name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FromArg {
+    Day(NaiveDate),
+    Source(String),
 }
 
 impl From<SortArg> for SortOrder {
@@ -606,7 +660,10 @@ impl From<SortArg> for SortOrder {
             SortArg::Deadline => Self::Deadline,
             SortArg::Soonest => Self::Soonest,
             SortArg::Interests => Self::Interests,
+            SortArg::Technology => Self::Technology,
             SortArg::Location => Self::Location,
+            SortArg::Category => Self::Category,
+            SortArg::Source => Self::Source,
         }
     }
 }
@@ -693,11 +750,50 @@ impl From<FlagArg> for Flag {
 }
 
 fn parse_category(s: &str) -> Result<Category, String> {
-    s.parse().map_err(|e| format!("{e}"))
+    s.parse().map_err(|_| {
+        let names: Vec<&str> = Category::ALL.iter().map(|c| c.as_str()).collect();
+        format!("expected one of: {}", names.join(", "))
+    })
 }
 
-fn parse_modality(s: &str) -> Result<Modality, String> {
-    s.parse().map_err(|e| format!("{e}"))
+fn parse_modality(s: &str) -> Result<ModalityArg, String> {
+    if matches!(
+        s.trim().to_lowercase().as_str(),
+        "global" | "worldwide" | "anywhere"
+    ) {
+        return Ok(ModalityArg::Global);
+    }
+    match s.parse() {
+        Ok(Modality::Unknown) | Err(_) => {
+            Err("expected one of: remote, hybrid, onsite, global".into())
+        }
+        Ok(m) => Ok(ModalityArg::Modality(m)),
+    }
+}
+
+fn parse_day(s: &str) -> Result<NaiveDate, String> {
+    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
+        .map_err(|_| format!("{s:?}: expected a day as YYYY-MM-DD"))
+}
+
+/// A day, or a source name (what `--from` meant before `--source` took
+/// names). Anything that looks like a date must be a valid one.
+fn parse_from(s: &str) -> Result<FromArg, String> {
+    let looks_like_date = s.trim().chars().next().is_some_and(|c| c.is_ascii_digit());
+    if looks_like_date {
+        return parse_day(s).map(FromArg::Day);
+    }
+    if valid_source_name(s) {
+        Ok(FromArg::Source(s.to_owned()))
+    } else {
+        Err(format!("{s:?}: expected a day as YYYY-MM-DD"))
+    }
+}
+
+fn valid_source_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
 fn parse_country(s: &str) -> Result<String, String> {
@@ -707,7 +803,10 @@ fn parse_country(s: &str) -> Result<String, String> {
 }
 
 fn parse_region(s: &str) -> Result<Region, String> {
-    s.parse().map_err(|e| format!("{e}"))
+    s.parse().map_err(|_| {
+        let names: Vec<&str> = Region::ALL.iter().map(|r| r.as_str()).collect();
+        format!("expected one of: {}", names.join(", "))
+    })
 }
 
 /// Lowercase name with `-` for spaces ("open-source").
@@ -725,13 +824,17 @@ fn parse_kind(s: &str) -> Result<Kind, String> {
         })
 }
 
-fn parse_status(s: &str) -> Result<ItemStatus, String> {
+fn parse_status(s: &str) -> Result<StatusArg, String> {
+    if matches!(slug(s).as_str(), "upcoming" | "future") {
+        return Ok(StatusArg::Upcoming);
+    }
     ItemStatus::ALL
         .into_iter()
         .find(|k| slug(k.label()) == slug(s))
+        .map(StatusArg::Item)
         .ok_or_else(|| {
             let names: Vec<String> = ItemStatus::ALL.iter().map(|k| slug(k.label())).collect();
-            format!("expected one of: {}", names.join(", "))
+            format!("expected one of: {}, upcoming", names.join(", "))
         })
 }
 
@@ -758,8 +861,17 @@ pub fn parse_date_filter(s: &str) -> Result<DateFilter, String> {
     })
 }
 
-fn parse_source(s: &str) -> Result<SourceKind, String> {
-    s.parse().map_err(|e| format!("{e}"))
+fn parse_source(s: &str) -> Result<SourceArg, String> {
+    if let Ok(kind) = s.parse() {
+        return Ok(SourceArg::Kind(kind));
+    }
+    if valid_source_name(s) {
+        Ok(SourceArg::Name(s.to_owned()))
+    } else {
+        Err(format!(
+            "{s:?}: expected a connector kind (rss, github…) or a source name from `sentri sources`"
+        ))
+    }
 }
 
 /// Accepts `YYYY-MM-DD` (midnight UTC) or a full RFC 3339 timestamp.
@@ -851,9 +963,9 @@ mod tests {
             panic!("expected search");
         };
         assert_eq!(filters.kind, [Kind::OpenSource, Kind::News]);
-        assert_eq!(filters.status, [ItemStatus::Saved]);
+        assert_eq!(filters.status, [StatusArg::Item(ItemStatus::Saved)]);
         assert!(matches!(filters.date, Some(DateFilter::Custom { .. })));
-        assert_eq!(filters.from_source, ["gdg-lima"]);
+        assert_eq!(filters.from, Some(FromArg::Source("gdg-lima".into())));
         assert_eq!(filters.city, ["Cusco"]);
         assert_eq!(SortOrder::from(filters.sort), SortOrder::Soonest);
         assert_eq!(parse_date_filter("week"), Ok(DateFilter::Next7Days));

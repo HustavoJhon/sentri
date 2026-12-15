@@ -263,6 +263,37 @@ medir:
 - **Un solo reindexado por ítem nuevo**, después de escribir sus etiquetas,
   en lugar de un trigger por etiqueta (47 s → 43 s).
 
+### Filtros de E6 (2026-12-14)
+
+Misma máquina y método, 50 000 ítems de `perf_seed`, listar los 500
+primeros:
+
+| Consulta | Coincidencias | ms |
+|---|---:|---:|
+| Sin búsqueda (recientes) | 49 000 | 9,5 |
+| Tecnologías rust **o** go **o** python | 18 706 | 60 |
+| Tecnología rust + «cloud» + leídas | 0 | 6,7 |
+| Global (abierta a cualquier país) | 0 ¹ | ~100 |
+| Orden por categoría, todo | 49 000 | 86 |
+| Orden por fuente, todo | 49 000 | 89 |
+
+¹ La base sintética no tiene ofertas «worldwide»: es el coste de descartar.
+
+- **Global** tardaba 336 ms: el filtro SQL dejaba pasar todo lo que tenía
+  lugar y Rust leía el lugar de 49 000 ítems. Ahora SQL ya exige una de las
+  palabras de «cualquier lugar» (`LIKE`) y Rust solo confirma que es una
+  palabra completa.
+- **Sin índice para categoría/fuente.** Un índice
+  `(content_kind, category, discovered_at)` bajaba la consulta SQL aislada
+  de ~20 ms a ~1 ms, pero no cambiaba los 86 ms reales (la vista «todo» no
+  filtra por `content_kind`, así que SQLite no lo usa) y añadía ~3,4 MB. No
+  se añadió.
+- FTS5 frente a `LIKE` ya se midió en E1 (tabla de arriba); el filtro de
+  tecnologías reutiliza el mismo índice.
+- Recordar los filtros es una lectura al arrancar y, tras cada carga del
+  feed, un `INSERT … ON CONFLICT DO UPDATE … WHERE` que no escribe si no
+  cambiaron, en segundo plano.
+
 ## GitHub › My Projects (2026-12-12)
 
 La sección nunca hace HTTP al dibujar: lee SQLite en una tarea de fondo y la

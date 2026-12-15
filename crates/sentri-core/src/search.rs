@@ -169,6 +169,20 @@ impl Search {
             .collect();
         Some(parts.join(" AND "))
     }
+
+    /// FTS5 expression matching any of `values` as whole words (or exact
+    /// phrases) in `field`: the technology filter, where `go` must not
+    /// find "Google". Every value is quoted; `None` when there is nothing
+    /// to match.
+    pub fn any_of(field: SearchField, values: &[String]) -> Option<String> {
+        let alternatives: Vec<String> = values
+            .iter()
+            .map(|v| v.trim())
+            .filter(|v| !v.is_empty())
+            .map(|v| format!("{} : \"{}\"", field.columns(), v.replace('"', "\"\"")))
+            .collect();
+        (!alternatives.is_empty()).then(|| format!("({})", alternatives.join(" OR ")))
+    }
 }
 
 #[cfg(test)]
@@ -181,6 +195,18 @@ mod tests {
             text: text.into(),
             exact,
         }
+    }
+
+    #[test]
+    fn any_of_quotes_each_value_as_a_whole_word() {
+        assert_eq!(
+            Search::any_of(
+                SearchField::Tech,
+                &["Rust".into(), " ".into(), "C\"#".into()]
+            ),
+            Some("({title body tags} : \"Rust\" OR {title body tags} : \"C\"\"#\")".into())
+        );
+        assert_eq!(Search::any_of(SearchField::Tech, &[]), None);
     }
 
     #[test]

@@ -338,14 +338,17 @@ type PlaceKey = (Option<String>, Option<String>);
 /// unusually varied data).
 const PLACE_CACHE_LIMIT: usize = 4096;
 
-/// How much of a score comes from interests and from place, for the
-/// "interests" and "location" sort orders. Same rules as the total.
+/// How much of a score comes from interests, place and your GitHub stack,
+/// for the "interests", "location" and "technology" sort orders. Same rules
+/// as the total.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Parts {
     /// Interests, discovery topics, avoided terms and learned affinity.
     pub interests: i32,
     /// Distance from home and eligibility from the user's country.
     pub location: i32,
+    /// Technologies of your projects the item names (also in `interests`).
+    pub technology: i32,
 }
 
 impl Prepared<'_> {
@@ -359,11 +362,13 @@ impl Prepared<'_> {
         let haystack = o.haystack();
         let found = self.terms.find(&haystack);
         self.stack(&found, &mut r);
+        let technology = r.score;
         self.interests(o, &found, &mut r);
         self.topic(o, &mut r);
         let mut parts = Parts {
             interests: r.score,
             location: 0,
+            technology,
         };
         let work = self.work_reach(o);
         let eligibility = if o.eligibility == Eligibility::Unknown {

@@ -129,6 +129,7 @@ postulado/inscrito +3, descartado −3.
 | `feed_width` | 30–80 (% del área principal) |
 | `collect_on_start` | `auto` (por defecto): recolecta al abrir la TUI si la base está vacía o ninguna fuente tuvo éxito dentro de `daemon.interval_minutes`; `always`; `never` |
 | `cache_dir` | Caché de imágenes y avatar (`~/.cache/sentri/images`) |
+| `remember_filters` | `true` (por defecto): los filtros y el orden del feed se conservan entre sesiones (en la base, `app_meta`), no el texto de búsqueda. `false` los olvida. |
 
 ## `[dashboard]`
 

@@ -16,6 +16,7 @@ mod feed;
 mod filters;
 mod github;
 mod github_oss;
+mod highlight;
 mod history;
 pub mod image;
 mod onboarding;
@@ -201,8 +202,12 @@ fn all_filters(state: &State) -> Vec<String> {
     if q.with_certificate {
         chips.push("certificate".to_owned());
     }
+    chips.extend(q.technologies.iter().cloned());
     for modality in &q.modalities {
         chips.push(modality.label().to_lowercase());
+    }
+    if q.worldwide {
+        chips.push("global".to_owned());
     }
     if let Some(location) = q.location.as_deref().filter(|l| !l.trim().is_empty()) {
         chips.push(location.to_owned());
@@ -815,6 +820,18 @@ mod tests {
         assert!(screen.contains("Kind (2)"));
         assert!(screen.contains("(•) Relevance"));
         assert!(screen.contains("[+2 · f]"), "chips summed up: {screen}");
+
+        state.mode = Mode::Normal;
+        state.query = sentri_core::FeedQuery {
+            technologies: vec!["Rust".into()],
+            worldwide: true,
+            ..sentri_core::FeedQuery::default()
+        };
+        let screen = render(140, 40, &mut state);
+        assert!(
+            screen.contains("[Rust]") && screen.contains("[global]"),
+            "{screen}"
+        );
         // Small terminals draw without panicking.
         for (w, h) in [(40, 10), (20, 5), (80, 24)] {
             render(w, h, &mut state);

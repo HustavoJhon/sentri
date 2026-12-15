@@ -44,6 +44,15 @@ recomendaciones; `matching` para el perfil por niveles y las exclusiones;
 `sentri_app::secrets` (token en el llavero del sistema). La TUI solo lee las
 vistas ya calculadas ([github.md](github.md)).
 
+La búsqueda y los filtros del feed viven en `sentri_core::FeedQuery`: storage
+traduce lo que SQL puede expresar (FTS5 para texto y tecnologías, columnas
+para el resto, siempre con valores enlazados) y `FeedQuery::geo_matches`
+confirma en Rust lo geográfico (países, regiones, «global»). Los órdenes por
+puntuación (relevancia, intereses, tecnología, ubicación) se calculan en
+`sentri_app::ranking` con un montículo acotado; los demás, en SQL. Los
+filtros se recuerdan en `app_meta` y la TUI los guarda tras cada carga del
+feed, en segundo plano.
+
 El matching con oportunidades no consulta GitHub: `sentri_app` guarda el
 perfil por niveles al sincronizar y el feed lo pasa al `Scorer` de
 `sentri_core::scoring`, que lo cruza en local con el texto de cada ítem. Las
