@@ -89,6 +89,11 @@ Pesos de cada regla (valores por defecto entre paréntesis):
 en `[discovery]`), `international` (4), `home_region` (6), `remote_open`
 (5), `preferred_country` (6), `preferred_region` (4).
 
+Coincidencias con tu perfil de GitHub ([github.md](github.md#matching-de-oportunidades)):
+`stack_predominant` (12), `stack_recurrent` (8), `stack_detected` (4, en un
+solo proyecto), `stack_mentioned` (2), `stack_topic` (3), `stack_active`
+(+2 si tiene push en 30 días), `stack_cap` (24, máximo de las 3 mejores).
+
 La afinidad aprendida suma señales de tus interacciones por categoría,
 etiqueta y "ofrece viaje": like +2, guardado +3, interesante +1,
 postulado/inscrito +3, descartado −3.

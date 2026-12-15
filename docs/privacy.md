@@ -12,7 +12,7 @@ queda en tu equipo.
 | Progreso del onboarding | `config.toml` (`[onboarding]`) | `completed`, `step` y `startup_animation`. |
 | Copias de seguridad | `config.toml.bak-AAAAMMDD-HHMMSS`, junto al original | Una antes del primer cambio de cada sesión del asistente y una por cada guardado en Settings. Bórralas cuando quieras. |
 | Perfil público de GitHub | `~/.cache/sentri/github-<usuario>.json` | Respuesta pública de `GET /users/<usuario>`, 24 h. |
-| Lenguajes, *topics* y tecnologías de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` | Solo nombres de los más usados, para el ranking. |
+| Lenguajes, *topics* y tecnologías de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` y la tabla `github_match_profile` | Solo nombres, niveles y nombres de tus repositorios, para el ranking; se calcula en local y no se envía a ningún servicio. |
 | Tus repositorios (GitHub › My Projects) | Base de datos, tablas `github_*` | Metadatos públicos (o privados, si lo autorizas), análisis, fotos diarias de estrellas/forks/issues, estado de sincronización y ETags. Ningún token. |
 | Proyectos con estrella, su actividad e issues para contribuir | Base de datos, tablas `github_*` (0010) | Datos públicos de GitHub y tus decisiones locales (seguir, ignorar, guardar, descartar, notas). Nada de esto se envía a GitHub. |
 | Token de GitHub (opcional) | Llavero del sistema (`sentri github auth set`) o la variable de entorno que nombra `token_env` | SENTRI no lo copia a ningún fichero, base de datos ni log, y no lo muestra. `sentri github auth remove` lo borra del llavero. |
