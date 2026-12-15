@@ -100,7 +100,7 @@ deciding **which opportunity deserves your time**.
 | **Rich details** | Description with its paragraphs and lists, key facts, image (with a full-screen viewer), author, notes, edit history and custom fields. |
 | **Configurable dashboard** | Choose which widgets and metrics appear, their order, and a detailed or compact layout. |
 | **Calendar** | Month, week, day and agenda views; schedule an opportunity's dates without signing up for anything. |
-| **GitHub › My Projects** | Your repositories with activity states and their criteria, detected technologies with evidence (detected vs. inferred), a technology profile (recurrent, new, fading) and rule-based recommendations that say why. Read-only, incremental, quota-aware and usable offline. See [docs/github.md](docs/github.md). |
+| **GitHub › My Projects** | Your repositories with activity states and their criteria, detected technologies with evidence (detected vs. inferred), a technology profile (recurrent, new, fading, and tiers from predominant to mentioned) and rule-based recommendations that say why. The feed matches that profile against each opportunity (`Match: Rust + PostgreSQL + Remote`), the **Recommended** view gathers what matches you, and `x` excludes a repository or a wrongly detected technology. Read-only, incremental, quota-aware and usable offline. See [docs/github.md](docs/github.md). |
 | **GitHub › Open Source & Contributions** | Projects you star or follow with their activity, releases and cadence; good first issues and help-wanted issues scored against your stack with visible reasons. Follow, ignore, save and notes stay local — your stars are never changed. The optional token lives in the system keyring (`sentri github auth set`). |
 | **Declarative configuration** | Profile, interests, scoring weights and sources in a commented `config.toml`, also editable from the TUI. Adding an interest needs no code. |
 | **Background daemon** | Periodic collection with a single-instance lock, crash recovery and a systemd unit. |
@@ -309,7 +309,7 @@ username = "your-github-user"  # profile card and GitHub › My Projects
 Personalization only reorders the feed: nothing is hidden, international and
 remote opportunities stay visible, and every bonus shows its reason
 ("Takes place in your city", "Matches your interest in Hackathons", "Matches
-interest 'your GitHub languages: rust, go'").
+your projects: Rust (predominant, active: sentri)").
 
 Scoring weights (`home_city`, `travel`, `deadline_soon`, `not_eligible`,
 `avoid_keyword`…) are configurable, and every recommendation can be explained

@@ -36,12 +36,19 @@ mismos casos de uso.
 
 GitHub atraviesa las capas sin crate propio:
 `sentri_core::github` (modelo, detector de tecnologías, actividad, perfil y
-recomendaciones; `oss` y `contrib` para Open Source y Contributions; puro),
+recomendaciones; `matching` para el perfil por niveles y las exclusiones;
+`oss` y `contrib` para Open Source y Contributions; puro),
 `sentri_sources::github_api` (cliente REST de solo lectura sobre
 `SafeClient`), `sentri_storage::github` y `github_oss` (tablas `github_*`),
 `sentri_app::github` y `opensource` (sincronización incremental, cuotas) y
 `sentri_app::secrets` (token en el llavero del sistema). La TUI solo lee las
 vistas ya calculadas ([github.md](github.md)).
+
+El matching con oportunidades no consulta GitHub: `sentri_app` guarda el
+perfil por niveles al sincronizar y el feed lo pasa al `Scorer` de
+`sentri_core::scoring`, que lo cruza en local con el texto de cada ítem. Las
+puntuaciones no se guardan; se calculan igual al listar y al explicar
+([ADR-0013](adr/0013-github-opportunity-matching.md)).
 
 Google Calendar también atraviesa las capas, con cada pieza separada
 ([calendar.md](calendar.md), [ADR-0012](adr/0012-google-calendar-integration.md)):

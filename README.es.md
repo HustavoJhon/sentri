@@ -106,7 +106,7 @@ personal para decidir **qué oportunidad merece tu tiempo**.
 | **Detalles completos** | Descripción con sus párrafos y listas, datos clave, imagen (con visor a pantalla completa), autor, notas, historial de cambios y campos personalizados. |
 | **Dashboard configurable** | Elige qué widgets y métricas aparecen, su orden, y un diseño detallado o compacto. |
 | **Calendario** | Vistas de mes, semana, día y agenda; programa las fechas de una oportunidad sin inscribirte en nada. |
-| **GitHub › My Projects** | Tus repositorios con estados de actividad y sus criterios, tecnologías detectadas con evidencia (detectadas frente a inferidas), un perfil técnico (recurrentes, nuevas, en desuso) y recomendaciones por reglas que dicen por qué. Solo lectura, incremental, respeta la cuota y funciona sin conexión. Ver [docs/github.md](docs/github.md). |
+| **GitHub › My Projects** | Tus repositorios con estados de actividad y sus criterios, tecnologías detectadas con evidencia (detectadas frente a inferidas), un perfil técnico (recurrentes, nuevas, en desuso, y niveles de predominante a mencionada) y recomendaciones por reglas que dicen por qué. El feed cruza ese perfil con cada oportunidad (`Match: Rust + PostgreSQL + Remote`), la vista **Recommended** reúne lo que coincide contigo y `x` excluye un repositorio o una tecnología mal detectada. Solo lectura, incremental, respeta la cuota y funciona sin conexión. Ver [docs/github.md](docs/github.md). |
 | **GitHub › Open Source y Contributions** | Proyectos con estrella o seguidos con su actividad, releases y cadencia; issues *good first issue* y *help wanted* puntuados contra tu stack con motivos visibles. Seguir, ignorar, guardar y las notas son locales: tus estrellas nunca cambian. El token opcional vive en el llavero del sistema (`sentri github auth set`). |
 | **Configuración declarativa** | Perfil, intereses, pesos del scoring y fuentes en un `config.toml` comentado, también editable desde la TUI. Añadir un interés no requiere código. |
 | **Daemon en segundo plano** | Recopilación periódica con bloqueo de instancia única, recuperación tras caídas y unidad de systemd. |
@@ -317,8 +317,8 @@ username = "tu-usuario-de-github"  # card de perfil y GitHub › My Projects
 
 La personalización solo reordena el feed: nada se oculta, lo internacional y
 lo remoto siguen visibles y cada bonificación muestra su razón ("Takes place
-in your city", "Matches your interest in Hackathons", "Matches interest 'your
-GitHub languages: rust, go'").
+in your city", "Matches your interest in Hackathons", "Matches your projects:
+Rust (predominant, active: sentri)").
 
 Los pesos del scoring (`home_city`, `travel`, `deadline_soon`,
 `not_eligible`, `avoid_keyword`…) son configurables y cada recomendación se

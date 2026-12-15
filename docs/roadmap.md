@@ -40,6 +40,26 @@ Plan y arquitectura en [ADR-0010](adr/0010-search-github-intelligence-google-cal
 | E2 | GitHub Intelligence: My Projects, tecnologías detectadas y recurrentes, matching explicable | ✅ |
 | E3 | Open Source y Contributions: repos con estrella, actividad, releases, seguimiento, issues para contribuir puntuados, token en el llavero | ✅ |
 | E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ✅ |
+| E5 | GitHub Intelligence y matching: perfil por niveles, exclusiones, matching explicable con tu stack, vista Recommended | ✅ |
+
+E5 hecho ([ADR-0013](adr/0013-github-opportunity-matching.md),
+[github.md](github.md#matching-de-oportunidades)):
+
+- Tecnologías nombradas en la descripción de un repositorio (inferidas,
+  palabras completas, sin nombres ambiguos).
+- Perfil por niveles (predominant, recurrent, in one project, mentioned,
+  topic, activo) calculado en local y guardado.
+- Exclusiones de repositorios y tecnologías (`x` en la TUI,
+  `sentri github exclude|include`) aplicadas a Stack, Insights, Open Source,
+  Contributions y el feed.
+- Regla de puntuación con tu stack, con motivos que nombran los
+  repositorios y una línea `Match:`; la explicación del detalle usa el mismo
+  perfil que el feed.
+- Vista Recommended (TUI y `feed --view recommended`).
+- Migración 0012, no destructiva.
+
+Pendiente de E5: relacionar la oportunidad con un proyecto concreto
+(«encaja con sentri») más allá de nombrarlo en el motivo.
 
 E4 hecho ([ADR-0012](adr/0012-google-calendar-integration.md),
 [calendar.md](calendar.md)):
