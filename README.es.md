@@ -197,6 +197,7 @@ sentri add https://example.com/evento   # añade un enlace con sus metadatos
 sentri feed --view jobs --free --upcoming
 sentri search rust --category open_source
 sentri search 'tech:react org:acme' --kind jobs --status saved
+sentri feed --view recommended --technology rust --global --from 2026-12-01 --to 2026-12-31
 sentri feed --date week --city Cusco --sort soonest
 sentri show 42                          # detalles y explicación del score
 sentri like 42                          # alterna like
@@ -225,7 +226,8 @@ sentri backup ~/backups/sentri.db
 | `sentri add URL` | Añade un enlace y lee sus metadatos públicos. |
 | `sentri edit ID` | Corrige o completa campos; `--set campo=valor` y `--reset campo`. |
 | `sentri feed --view …` | Feed filtrado por sección: `discover`, `news`, `jobs`, `courses`, `events`, `hackathons`, `scholarships`, `volunteering`, `open-source`, `travel`… |
-| `sentri search …` | Busca como en la TUI (`org:`, `place:`, `tag:`, `tech:`, frases) con los mismos filtros del feed: `--kind`, `--status`, `--date`, `--city`, `--from <fuente>`, `--sort`. |
+| `sentri search …` | Busca como en la TUI (`org:`, `place:`, `tag:`, `tech:`, frases) con los mismos filtros del feed. |
+| Filtros de `sentri feed …` | `--search`, `--technology`, `--country`, `--region`, `--city`, `--remote`, `--global`, `--modality remote\|hybrid\|onsite\|global`, `--category`, `--kind`, `--status new\|read\|saved\|…\|upcoming`, `--source <tipo o nombre>`, `--date`, `--from/--to AAAA-MM-DD`, `--sort relevance\|newest\|soonest\|deadline\|interests\|technology\|location\|category\|source`. Se combinan; un valor inválido muestra los válidos. |
 | `sentri show ID` | Detalles y explicación de la relevancia. |
 | `sentri like/save/dismiss ID` | Alterna una interacción. |
 | `sentri mark/unmark ID FLAG` | Estado: `applied`, `enrolled`, `completed`, `interesting`… |
