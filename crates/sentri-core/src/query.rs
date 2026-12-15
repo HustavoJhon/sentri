@@ -233,11 +233,14 @@ pub enum ItemStatus {
     Applied,
     /// Has an entry in SENTRI's calendar.
     Scheduled,
+    /// Opened at least once (the opposite of `New`).
+    Read,
 }
 
 impl ItemStatus {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::New,
+        Self::Read,
         Self::Saved,
         Self::Favorite,
         Self::Dismissed,
@@ -253,6 +256,7 @@ impl ItemStatus {
             Self::Dismissed => "Dismissed",
             Self::Applied => "Applied",
             Self::Scheduled => "Scheduled",
+            Self::Read => "Read",
         }
     }
 }
@@ -413,6 +417,11 @@ pub struct FeedQuery {
     /// Items of any of these kinds (see [`Kind`]).
     pub kinds: Vec<Kind>,
     pub modalities: Vec<Modality>,
+    /// Technologies: items naming any of them as a whole word in the title,
+    /// description or tags.
+    pub technologies: Vec<String>,
+    /// Items open to candidates from anywhere ("Worldwide", "Anywhere").
+    pub worldwide: bool,
     pub location: Option<String>,
     /// Cities: items in one of them, or in one of `countries`/`regions`
     /// (the place filters of the panel add up).
@@ -462,6 +471,20 @@ impl FeedQuery {
             || !self.regions.is_empty()
             || !self.cities.is_empty()
             || self.open_to_country
+            || self.worldwide
+    }
+
+    /// FTS5 expression for the search text and the technology filter
+    /// together (both must match).
+    pub fn fts5(&self) -> Option<String> {
+        let parts: Vec<String> = [
+            self.search().fts5(),
+            crate::Search::any_of(crate::SearchField::Tech, &self.technologies),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        (!parts.is_empty()).then(|| parts.join(" AND "))
     }
 
     /// Whether dismissed items are left out: views hide them unless the
@@ -472,6 +495,12 @@ impl FeedQuery {
 
     /// Geographic part of the filter, applied to one item.
     pub fn geo_matches(&self, o: &crate::Opportunity) -> bool {
+        if self.worldwide
+            && !crate::geo::work_reach(o).worldwide
+            && !crate::geo::located(o).worldwide
+        {
+            return false;
+        }
         if self.open_to_country
             && crate::geo::effective_eligibility(o, self.home_country.as_deref())
                 != crate::Eligibility::Open

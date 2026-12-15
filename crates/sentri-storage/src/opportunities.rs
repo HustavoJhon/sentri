@@ -590,8 +590,9 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             m.as_str()
         });
     }
-    // Full-text search (migration 0008); every value is quoted and bound.
-    if let Some(expr) = q.search().fts5() {
+    // Full-text search and technologies (migration 0008); every value is
+    // quoted and bound.
+    if let Some(expr) = q.fts5() {
         qb.push(
             " AND o.id IN (SELECT rowid FROM opportunity_search WHERE opportunity_search MATCH ",
         )
@@ -624,6 +625,12 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
     }
     if q.with_travel {
         qb.push(" AND (o.travel_covered = 1 OR o.accommodation_covered = 1)");
+    }
+    if q.worldwide {
+        // Candidates: something says where; `FeedQuery::geo_matches` reads it.
+        qb.push(
+            " AND (o.work_from IS NOT NULL OR o.location IS NOT NULL OR o.country IS NOT NULL)",
+        );
     }
     if q.open_to_country {
         // Candidates; `FeedQuery::geo_matches` decides the unknown ones.
@@ -696,6 +703,7 @@ fn push_status_source_date(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: Da
 const fn status_condition(status: ItemStatus) -> &'static str {
     match status {
         ItemStatus::New => "i.last_viewed_at IS NULL",
+        ItemStatus::Read => "i.last_viewed_at IS NOT NULL",
         ItemStatus::Saved => "COALESCE(i.saved, 0) = 1",
         ItemStatus::Favorite => "COALESCE(i.liked, 0) = 1",
         ItemStatus::Dismissed => "COALESCE(i.dismissed, 0) = 1",

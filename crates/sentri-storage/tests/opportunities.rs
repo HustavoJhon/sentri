@@ -541,6 +541,11 @@ async fn status_filters_add_up_and_can_show_dismissed_items() {
     let mut new = titles(&store, with(vec![ItemStatus::New])).await;
     new.sort();
     assert_eq!(new, ["Saved", "Scheduled", "Untouched"], "never opened");
+    assert_eq!(
+        titles(&store, with(vec![ItemStatus::Read])).await,
+        ["Seen"],
+        "opened at least once"
+    );
     let mut either = titles(&store, with(vec![ItemStatus::Saved, ItemStatus::Scheduled])).await;
     either.sort();
     assert_eq!(either, ["Saved", "Scheduled"]);
@@ -675,4 +680,77 @@ async fn kind_filter_mixes_categories_and_news() {
     let mut mixed = titles(&store, of(vec![Kind::Events, Kind::News])).await;
     mixed.sort();
     assert_eq!(mixed, ["Meetup", "Story"]);
+}
+
+#[tokio::test]
+async fn technology_filter_matches_whole_words_in_any_listed_technology() {
+    let store = Store::in_memory().await.unwrap();
+    for (n, (title, tags)) in [
+        ("Rust backend role", vec![]),
+        ("Go developer", vec![]),
+        ("Google Cloud summit", vec![]),
+        ("Platform engineer", vec!["kubernetes"]),
+        ("Pottery class", vec![]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut o = opp(&format!("https://t.example/{n}"), title, Category::Job);
+        o.tags = tags.into_iter().map(str::to_owned).collect();
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let with = |techs: &[&str], text: Option<&str>| FeedQuery {
+        technologies: techs.iter().map(|t| (*t).to_owned()).collect(),
+        text: text.map(str::to_owned),
+        sort: SortOrder::Newest,
+        ..FeedQuery::default()
+    };
+    let mut got = titles(&store, with(&["go", "RUST", "Kubernetes"], None)).await;
+    got.sort();
+    assert_eq!(
+        got,
+        ["Go developer", "Platform engineer", "Rust backend role"],
+        "any of them, by whole word: go is not Google"
+    );
+    assert_eq!(
+        titles(&store, with(&["rust", "go"], Some("backend"))).await,
+        ["Rust backend role"],
+        "and the search text still applies"
+    );
+    assert_eq!(
+        store
+            .count_matching(&with(&["kubernetes"], None), now())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        titles(&store, with(&["  "], None)).await.len(),
+        5,
+        "blank is no filter"
+    );
+}
+
+#[tokio::test]
+async fn worldwide_keeps_items_open_to_anyone() {
+    let store = Store::in_memory().await.unwrap();
+    let mut anywhere = opp("https://w.example/1", "Remote anywhere", Category::Job);
+    anywhere.work_from = vec!["Worldwide".into()];
+    let mut latam = opp("https://w.example/2", "Remote LATAM", Category::Job);
+    latam.work_from = vec!["LATAM".into()];
+    let mut online = opp("https://w.example/3", "Online summit", Category::Event);
+    online.location = Some("Anywhere".into());
+    let local = opp("https://w.example/4", "Cusco meetup", Category::Event);
+    for o in [anywhere, latam, online, local] {
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let q = FeedQuery {
+        worldwide: true,
+        sort: SortOrder::Newest,
+        ..FeedQuery::default()
+    };
+    let mut got = titles(&store, q.clone()).await;
+    got.sort();
+    assert_eq!(got, ["Online summit", "Remote anywhere"]);
+    assert_eq!(store.count_matching(&q, now()).await.unwrap(), 2);
 }

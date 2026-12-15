@@ -510,7 +510,7 @@ mod tests {
         p.on_key(key(KeyCode::Char(' ')), &mut q, &ctx);
         assert_eq!(q.source_names, ["remotive"]);
         open_group(&mut p, Group::Status);
-        p.row = 2;
+        p.row = 3;
         p.on_key(key(KeyCode::Char(' ')), &mut q, &ctx);
         assert_eq!(q.statuses, [ItemStatus::Saved]);
         p.on_key(key(KeyCode::Char('c')), &mut q, &ctx);
