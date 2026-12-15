@@ -1037,6 +1037,14 @@ async fn overview(app: &Sentri, config_path: String) -> Msg {
         .await
         .unwrap_or_default();
     let source_health = app.store().source_states().await.unwrap_or_default();
+    // Stored profile only: never fetched from GitHub here.
+    let technologies = app
+        .match_profile()
+        .await
+        .ok()
+        .flatten()
+        .map(|p| p.techs.into_iter().map(|t| t.name).collect())
+        .unwrap_or_default();
     tracing::debug!(target: "sentri::perf", ms = started.elapsed().as_millis(), "overview loaded");
     Msg::Overview(Box::new(Overview {
         config: (*app.config()).clone(),
@@ -1050,6 +1058,7 @@ async fn overview(app: &Sentri, config_path: String) -> Msg {
         profile: app.config().profile.clone(),
         config_path,
         database_path: app.config().database_path().display().to_string(),
+        technologies,
     }))
 }
 

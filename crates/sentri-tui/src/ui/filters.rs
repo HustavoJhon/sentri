@@ -89,11 +89,14 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, p: &FilterPanel, the
         format!("{} results", state.total)
     };
     let first = if let Some(input) = &p.custom {
+        let prompt = prompt(p.typing);
         let line = Line::from(vec![
-            Span::styled(" from to › ", theme.accent()),
+            Span::styled(prompt, theme.accent()),
             Span::raw(input.value()),
         ]);
-        let x = footer.x + 11 + u16::try_from(input.cursor()).unwrap_or(u16::MAX);
+        let x = footer.x
+            + u16::try_from(prompt.chars().count()).unwrap_or(0)
+            + u16::try_from(input.cursor()).unwrap_or(u16::MAX);
         frame.set_cursor_position(Position::new(
             x.min(footer.right().saturating_sub(1)),
             footer.y,
@@ -114,4 +117,12 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, p: &FilterPanel, the
         Span::styled(" esc ", theme.key()),
     ]);
     frame.render_widget(Paragraph::new(vec![first, keys]), footer);
+}
+
+/// Label of the panel's input line.
+const fn prompt(typing: crate::state::filters::Typing) -> &'static str {
+    match typing {
+        crate::state::filters::Typing::Dates => " from to › ",
+        crate::state::filters::Typing::Technology => " technology › ",
+    }
 }

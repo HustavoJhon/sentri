@@ -552,6 +552,8 @@ pub struct Overview {
     pub profile: Profile,
     pub config_path: String,
     pub database_path: String,
+    /// Technology names of your GitHub profile, strongest first.
+    pub technologies: Vec<String>,
 }
 
 /// Data shown in Details besides the feed item itself.
@@ -1243,6 +1245,7 @@ impl State {
                 .filter(|s| s.enabled)
                 .map(|s| s.name.clone())
                 .collect(),
+            stack: self.overview.technologies.clone(),
         }
     }
 
