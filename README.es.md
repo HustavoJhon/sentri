@@ -521,7 +521,9 @@ después.
   2. Mantén los cambios pequeños y con tests.
   3. Ejecuta `./scripts/check.sh` antes de abrir el pull request.
 
-Este repositorio todavía no tiene una licencia publicada.
+SENTRI tiene doble licencia: [MIT](LICENSE-MIT) o [Apache-2.0](LICENSE-APACHE),
+a tu elección. Salvo que indiques lo contrario, toda contribución que envíes
+queda bajo esas mismas licencias, sin condiciones adicionales.
 
 ---
 

@@ -503,7 +503,9 @@ SENTRI is in active development and feedback shapes what comes next.
   2. Keep changes small and include tests.
   3. Run `./scripts/check.sh` before opening the pull request.
 
-This repository does not have a published license yet.
+SENTRI is dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE),
+at your option. Unless you state otherwise, any contribution you submit is
+licensed the same way, without additional terms.
 
 ---
 
