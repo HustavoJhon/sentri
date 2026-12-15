@@ -950,6 +950,8 @@ pub struct Layout<'p> {
     pub selected: bool,
     pub now: DateTime<Utc>,
     pub prefs: &'p CardPrefs,
+    /// Search terms to mark in the title (see `highlight::terms`).
+    pub highlight: &'p [String],
 }
 
 /// Small chips for the Detailed card's second extra row.
@@ -1028,7 +1030,10 @@ pub fn lines<'a>(theme: &Theme, r: &'a Ranked, at: Layout<'_>) -> Vec<Line<'a>> 
     if tone == Tone::Dismissed {
         title_style = title_style.add_modifier(Modifier::CROSSED_OUT);
     }
-    let mut title = vec![Span::styled(o.title.as_str(), title_style)];
+    let mark = title_style
+        .fg(theme.p.orange)
+        .add_modifier(Modifier::UNDERLINED);
+    let mut title = super::highlight::spans(o.title.as_str(), at.highlight, title_style, mark);
     if o.category.is_job()
         && o.content != ContentKind::News
         && let Some(company) = o.author.display()
@@ -1141,6 +1146,7 @@ mod tests {
             selected: false,
             now: Utc::now(),
             prefs: &PREFS,
+            highlight: &[],
         }
     }
 

@@ -16,6 +16,7 @@ mod feed;
 mod filters;
 mod github;
 mod github_oss;
+mod highlight;
 mod history;
 pub mod image;
 mod onboarding;

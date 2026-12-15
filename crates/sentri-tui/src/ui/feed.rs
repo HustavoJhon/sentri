@@ -134,6 +134,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme, t
     let now = Utc::now();
     // Inside the rounded border and its one-column padding.
     let width = area.width.saturating_sub(4);
+    let marks = super::highlight::terms(&state.query);
     let items: Vec<ListItem> = state
         .items
         .iter()
@@ -148,6 +149,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme, t
                     selected: i == state.selected,
                     now,
                     prefs: &state.cards,
+                    highlight: &marks,
                 },
             ))
         })
