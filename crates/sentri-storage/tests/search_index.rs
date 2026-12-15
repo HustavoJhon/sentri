@@ -182,4 +182,46 @@ async fn large_dataset_search_matches_a_plain_scan() {
         "{:?}",
         started.elapsed()
     );
+
+    // Technologies (any of them) combined with the same filters, and the
+    // grouped sorts over everything.
+    let techs = FeedQuery {
+        text: None,
+        technologies: vec!["rust".into(), "docker".into()],
+        ..query.clone()
+    };
+    let expected = all
+        .iter()
+        .filter(|o| {
+            ["rust", "docker"]
+                .iter()
+                .any(|w| o.title.contains(w) || o.tags.iter().any(|t| t == w))
+        })
+        .filter(|o| matches!(o.category, Category::Job | Category::Hackathon))
+        .filter(|o| o.modality == Modality::Online)
+        .count();
+    let started = std::time::Instant::now();
+    assert_eq!(
+        store.count_matching(&techs, common::now()).await.unwrap(),
+        expected
+    );
+    for sort in [SortOrder::Category, SortOrder::Source] {
+        let everything = FeedQuery {
+            view: FeedView::All,
+            sort,
+            limit: Some(500),
+            ..FeedQuery::default()
+        };
+        let listed = store.list(&everything, common::now()).await.unwrap();
+        assert_eq!(listed.len(), 500);
+        if sort == SortOrder::Category {
+            assert!(
+                listed
+                    .windows(2)
+                    .all(|w| w[0].opportunity.category.as_str()
+                        <= w[1].opportunity.category.as_str())
+            );
+        }
+    }
+    assert!(started.elapsed() < std::time::Duration::from_secs(2));
 }
