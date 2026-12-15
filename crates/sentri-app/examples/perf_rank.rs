@@ -56,6 +56,29 @@ async fn main() {
         )
         .len()
     });
+    // The GitHub profile as stored, or a synthetic one of 40 technologies.
+    let stack = app
+        .match_profile()
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(synthetic_stack);
+    println!("profile technologies: {}", stack.techs.len());
+    time("rank (profile + GitHub stack)", rounds, || {
+        let scorer = sentri_core::scoring::Scorer {
+            profile: &profile,
+            discovery: &config.discovery,
+            weights: &config.scoring,
+            affinity: &affinity,
+            stack: Some(&stack),
+            now,
+        };
+        let mut ranker = sentri_app::ranking::Ranker::new(&query, &scorer);
+        for item in items.clone() {
+            ranker.push(item);
+        }
+        ranker.finish().len()
+    });
     time("rank (empty profile)", rounds, || {
         rank(
             items.clone(),
@@ -87,6 +110,75 @@ async fn main() {
             .map(|_| profile.location_terms().len())
             .sum::<usize>()
     });
+}
+
+fn synthetic_stack() -> sentri_core::github::TechProfile {
+    use sentri_core::github::{ProfileTech, Tier};
+    let names = [
+        "Rust",
+        "TypeScript",
+        "Python",
+        "Go",
+        "PostgreSQL",
+        "Docker",
+        "React",
+        "Svelte",
+        "Kubernetes",
+        "Redis",
+        "SQLite",
+        "Tokio",
+        "Axum",
+        "Django",
+        "FastAPI",
+        "Vue",
+        "Terraform",
+        "GraphQL",
+        "Kafka",
+        "MongoDB",
+        "Elixir",
+        "Phoenix",
+        "Java",
+        "Spring",
+        "Kotlin",
+        "Swift",
+        "Flutter",
+        "Dart",
+        "Node.js",
+        "Deno",
+        "Bun",
+        "Nginx",
+        "Linux",
+        "AWS",
+        "GCP",
+        "Azure",
+        "Tailwind",
+        "Vite",
+        "Prisma",
+        "Supabase",
+    ];
+    let tiers = [
+        Tier::Predominant,
+        Tier::Recurrent,
+        Tier::Detected,
+        Tier::Mentioned,
+    ];
+    sentri_core::github::TechProfile {
+        techs: names
+            .iter()
+            .zip(tiers.iter().cycle())
+            .map(|(name, tier)| ProfileTech {
+                id: name.to_lowercase(),
+                name: (*name).to_owned(),
+                kind: None,
+                tier: *tier,
+                active: true,
+                repos: 2,
+                projects: vec!["a".into(), "b".into()],
+                terms: vec![name.to_lowercase()],
+            })
+            .collect(),
+        ..Default::default()
+    }
 }
 
 /// Runs a future to completion on the current runtime.
