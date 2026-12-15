@@ -1,0 +1,121 @@
+# Changelog
+
+All notable changes to SENTRI are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/). Until 1.0.0, a minor version may
+change the configuration, the database schema (always through migrations
+that keep your data) or command-line options.
+
+Versions before 0.9.0 were never tagged or published: they are reconstructed
+from the milestones merged into `main`, so the history reads in steps.
+Tags start at `v0.9.0`.
+
+## [Unreleased]
+
+## [0.9.0] - 2026-12-15
+
+### Added
+
+- Recommended view: the feed ranked against the technologies of your GitHub
+  projects, with an explained match line in the details.
+- Tiered technology profile (core, recurring, occasional) inferred from
+  repository languages, manifests and descriptions, with exclusions for
+  repositories and technologies (`sentri github exclude`).
+- Feed filters by technology (whole words, any of several), worldwide reach
+  and read items; sorts by technology match, category and source.
+- Searched words are highlighted in card titles.
+- Feed filters are remembered between sessions (`ui.remember_filters`).
+- `sentri feed` options: `--search`, `--technology`, `--global`,
+  `--modality global`, `--status read|upcoming`, `--from`/`--to` dates and
+  source names in `--source`; invalid values list the valid ones.
+- `sentri update` reinstalls SENTRI the way it was installed (`--check`
+  prints the commands, `--no-pull` rebuilds a checkout as it is).
+- License: MIT OR Apache-2.0.
+
+### Changed
+
+- The worldwide filter is narrowed in SQL before places are read
+  (336 ms → about 100 ms on 50 000 items).
+
+## [0.8.0] - 2026-12-13
+
+### Added
+
+- Google Calendar: OAuth with PKCE and the token in the system keyring,
+  incremental sync, conflict resolution field by field, and events proposed
+  from an opportunity's dates. Nothing is written to Google without
+  confirmation.
+- `sentri calendar`, `sentri schedule`, `sentri sync` and
+  `sentri calendar-doctor`.
+
+## [0.7.0] - 2026-12-13
+
+### Added
+
+- GitHub section: My Projects (activity, detected stack, insights), Open
+  Source (starred projects, releases, tracking) and Contributions (scored
+  issues to contribute to).
+- `sentri github` commands; the token lives in the system keyring, never in
+  files or the database.
+
+## [0.6.0] - 2026-12-11
+
+### Added
+
+- Full-text search through an SQLite FTS5 index, with fields, phrases and
+  prefixes, ignoring case and accents.
+- Search as you type, a filter panel (`f`), result counter and sorts by next
+  date, interest match and closeness to home.
+- Filters by kind, status, date range, city and source in the TUI and CLI.
+
+## [0.5.0] - 2026-12-07
+
+### Added
+
+- `install.sh`: user-level installer with system checks, PATH setup, update
+  and uninstall that keeps your data.
+- `sentri doctor` checks the installation and explains how to update or
+  remove it.
+- Release packaging script and draft-release workflow.
+
+### Changed
+
+- Measured performance and memory optimizations.
+
+## [0.4.0] - 2026-11-29
+
+### Added
+
+- Global job discovery: Remotive remote jobs, Get on Board salaries
+  normalized to USD, and job platforms registered as pending authorization.
+- Country and region filters and candidate locations on cards; ranking by
+  city, country, region and remote reach without hiding the rest of the world.
+
+## [0.3.0] - 2026-11-25
+
+### Added
+
+- Onboarding wizard with per-step saves, location and discovery scope.
+- The Observer: original 3D startup animation driven by real startup
+  progress, with a brief style option.
+- Ranking by chosen topics and local, national and international scope.
+
+## [0.2.0] - 2026-11-21
+
+### Added
+
+- Dashboard widgets, card presentation settings and an expanded image viewer.
+- Structured descriptions (paragraphs, lists) converted from HTML.
+- `sentri terminal` explains how images are drawn.
+
+## [0.1.0] - 2026-11-18
+
+### Added
+
+- Rust workspace with SQLite storage and migrations, configuration and
+  quality gate.
+- Sources: RSS/Atom, GitHub, Peruvian tech ecosystem directories, events and
+  news, with deduplication across sources.
+- Likes, saves, dismissals, history, `sentri add` and `sentri edit`.
+- Gruvbox terminal interface with feed, details, shortcuts and command
+  palette; background daemon.

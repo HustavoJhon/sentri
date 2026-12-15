@@ -38,7 +38,7 @@ trap 'rm -rf "$stage"' EXIT
 name="sentri-$target"
 mkdir "$stage/$name"
 cp "$bin" "$stage/$name/sentri"
-cp README.md README.es.md "$stage/$name/"
+cp README.md README.es.md CHANGELOG.md LICENSE-MIT LICENSE-APACHE "$stage/$name/"
 # Reproducible ordering, owner and timestamps where GNU tar allows it.
 if tar --version 2>/dev/null | grep -q GNU; then
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' \
