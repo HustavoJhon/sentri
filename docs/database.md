@@ -85,7 +85,7 @@ Ninguna guarda tokens. Detalle en [github.md](github.md).
 | `calendar_entries` | Una entrada del calendario: tipo, título, notas, lugar, inicio/fin en UTC, `all_day`, zona IANA, origen (`local`/`google`), estado de sincronización, origen de la fecha (`confirmed`/`user`), `hidden` (borrada aquí, se conserva en Google) y, si está en Google, calendario, id, `etag`, `updated`, enlace, estado, serie recurrente, si es editable y la última versión vista en Google (JSON). Únicos: `(opportunity_id, kind)` y el id de Google. |
 | `google_calendars` | Por calendario: `syncToken`, ventana de la primera sincronización, último intento y éxito, error, fallos seguidos y reintento. |
 | `calendar_conflicts` | La versión de Google de una entrada en conflicto (JSON, `etag`, fecha), hasta que la resuelves. Se borra con la entrada. |
-| `app_meta` | Claves de la instalación (p. ej. el id que hace idempotente la publicación). |
+| `app_meta` | Claves de la instalación (p. ej. el id que hace idempotente la publicación) y `feed_filters`: los filtros y el orden del feed en JSON (`ui.remember_filters`). Solo se escribe cuando cambian. |
 
 Ninguna guarda tokens: el refresh token está en el keyring y el de acceso
 solo en memoria. Un fallo de sincronización nunca borra entradas locales.

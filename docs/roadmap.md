@@ -41,6 +41,25 @@ Plan y arquitectura en [ADR-0010](adr/0010-search-github-intelligence-google-cal
 | E3 | Open Source y Contributions: repos con estrella, actividad, releases, seguimiento, issues para contribuir puntuados, token en el llavero | ✅ |
 | E4 | Google Calendar: OAuth (PKCE + Secret Service), consulta, creación, sincronización incremental | ✅ |
 | E5 | GitHub Intelligence y matching: perfil por niveles, exclusiones, matching explicable con tu stack, vista Recommended | ✅ |
+| E6 | Search & Filters II: filtro por tecnologías, global, leídas, órdenes por tecnología/categoría/fuente, resaltado, filtros recordados, CLI completa | ✅ |
+
+E6 hecho ([tui.md](tui.md#búsqueda-y-filtros), [performance.md](performance.md)):
+
+- Filtro de tecnologías (cualquiera de ellas, palabra completa, por FTS5),
+  «global» (abierta a cualquier país), estado «leído», también combinados
+  con Recommended.
+- Órdenes por coincidencia con tu stack, por categoría y por fuente; el de
+  tecnología solo se ofrece con un perfil de GitHub analizado.
+- Grupo *Tech* en el panel (tu perfil, comunes y «Other…»), «Global» en
+  *Modality*, etiquetas en la cabecera, términos subrayados en los títulos.
+- Filtros y orden recordados entre sesiones (`ui.remember_filters`), sin
+  migración nueva (`app_meta`); el texto de búsqueda no se recuerda.
+- CLI: `--search`, `--technology`, `--global`, `--from/--to` como días,
+  `--source` con nombres, `--status read|upcoming`, mensajes con los
+  valores válidos. `--from <fuente>` sigue funcionando.
+
+Pendiente de E6: varios conjuntos de filtros guardados con nombre; buscar
+por subcadena dentro de palabras (hoy, por prefijo).
 
 E5 hecho ([ADR-0013](adr/0013-github-opportunity-matching.md),
 [github.md](github.md#matching-de-oportunidades)):
@@ -91,8 +110,8 @@ E1 hecho:
 - TUI: búsqueda en la barra de estado mientras escribes, panel `f`, `X`
   limpia todo, «3/500 of 1234», selección conservada al recargar.
 
-Pendiente de E1: los filtros no se guardan entre sesiones (cada arranque
-empieza sin filtros).
+Pendiente de E1: los filtros no se guardaban entre sesiones (resuelto en
+E6).
 
 E3 hecho ([ADR-0011](adr/0011-open-source-and-contributions.md)):
 
