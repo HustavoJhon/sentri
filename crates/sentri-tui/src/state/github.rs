@@ -68,6 +68,23 @@ pub enum Request {
     /// An Open Source tab opened for the first time this session: sync
     /// what is due.
     OssAutoSync,
+    /// Leave a repository or technology out of the analysis (`x`), or
+    /// bring it back.
+    Exclude {
+        kind: sentri_app::ExclusionKind,
+        key: String,
+        exclude: bool,
+    },
+}
+
+/// One row of the Stack tab: a technology of your profile or one you
+/// excluded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StackRow {
+    pub id: String,
+    pub name: String,
+    /// `None` when excluded.
+    pub tech: Option<sentri_core::github::ProfileTech>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -81,6 +98,8 @@ pub struct GitHubState {
     /// Selected repository (in the filtered list) and insight.
     pub selected: usize,
     pub insight: usize,
+    /// Selected row of the Stack tab.
+    pub stack_selected: usize,
     pub detail_scroll: u16,
     pub sort: RepoSort,
     /// Only repositories in this state (`f` cycles).
@@ -117,6 +136,62 @@ impl GitHubState {
         self.visible().get(self.selected).copied()
     }
 
+    /// The Stack tab: your profile by tier, then what you excluded.
+    pub fn stack_rows(&self) -> Vec<StackRow> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        let mut rows: Vec<StackRow> = view
+            .profile
+            .techs
+            .iter()
+            .map(|t| StackRow {
+                id: t.id.clone(),
+                name: t.name.clone(),
+                tech: Some(t.clone()),
+            })
+            .collect();
+        rows.extend(view.exclusions.techs.iter().map(|id| {
+            StackRow {
+                id: id.clone(),
+                name: sentri_core::github::tech::lookup(id)
+                    .map_or_else(|| id.clone(), |t| t.name.to_owned()),
+                tech: None,
+            }
+        }));
+        rows
+    }
+
+    /// `x`: excludes the selected repository or technology, or includes it
+    /// again.
+    fn toggle_exclusion(&self) -> Vec<Request> {
+        let Some(view) = &self.view else {
+            return Vec::new();
+        };
+        let (kind, key, excluded) = match self.tab {
+            Tab::Repos => {
+                let Some(p) = self.selected_project() else {
+                    return Vec::new();
+                };
+                let name = p.repo.full_name.clone();
+                let excluded = view.exclusions.excludes_repo(&name);
+                (sentri_app::ExclusionKind::Repo, name, excluded)
+            }
+            Tab::Stack => {
+                let Some(row) = self.stack_rows().into_iter().nth(self.stack_selected) else {
+                    return Vec::new();
+                };
+                (sentri_app::ExclusionKind::Tech, row.id, row.tech.is_none())
+            }
+            _ => return Vec::new(),
+        };
+        vec![Request::Exclude {
+            kind,
+            key,
+            exclude: !excluded,
+        }]
+    }
+
     pub fn selected_insight(&self) -> Option<&sentri_core::github::Recommendation> {
         self.view.as_ref()?.recommendations.get(self.insight)
     }
@@ -130,22 +205,26 @@ impl GitHubState {
             .unwrap_or(0);
         let insights = self.view.as_ref().map_or(0, |v| v.recommendations.len());
         self.insight = self.insight.min(insights.saturating_sub(1));
+        self.stack_selected = self
+            .stack_selected
+            .min(self.stack_rows().len().saturating_sub(1));
     }
 
     fn rows(&self) -> usize {
         match self.tab {
             Tab::Repos => self.visible().len(),
             Tab::Insights => self.view.as_ref().map_or(0, |v| v.recommendations.len()),
+            Tab::Stack => self.stack_rows().len(),
             _ => 0,
         }
     }
 
     fn move_by(&mut self, delta: isize) {
         let last = self.rows().saturating_sub(1);
-        let slot = if self.tab == Tab::Insights {
-            &mut self.insight
-        } else {
-            &mut self.selected
+        let slot = match self.tab {
+            Tab::Insights => &mut self.insight,
+            Tab::Stack => &mut self.stack_selected,
+            _ => &mut self.selected,
         };
         *slot = slot.saturating_add_signed(delta).min(last);
         self.detail_scroll = 0;
@@ -180,6 +259,39 @@ impl GitHubState {
         Vec::new()
     }
 
+    /// Moves through the current list or scrolls the detail; `false` when
+    /// the key is not a move.
+    fn navigate(&mut self, code: KeyCode) -> bool {
+        match code {
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.move_by(1);
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.move_by(-1);
+            }
+            KeyCode::PageDown => {
+                self.move_by(10);
+            }
+            KeyCode::PageUp => {
+                self.move_by(-10);
+            }
+            KeyCode::Char('g') | KeyCode::Home => {
+                self.move_by(isize::MIN / 2);
+            }
+            KeyCode::Char('G') | KeyCode::End => {
+                self.move_by(isize::MAX / 2);
+            }
+            KeyCode::Char('J') => {
+                self.detail_scroll = self.detail_scroll.saturating_add(3);
+            }
+            KeyCode::Char('K') => {
+                self.detail_scroll = self.detail_scroll.saturating_sub(3);
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Keys of the section. `None` lets the global handler see the key
     /// (section switching, palette, help, quit…).
     pub fn on_key(&mut self, key: KeyEvent, action: Option<KeyAction>) -> Option<Vec<Request>> {
@@ -198,39 +310,10 @@ impl GitHubState {
             return Some(requests.into_iter().map(Request::Oss).collect());
         }
         let none = Some(Vec::new());
+        if self.navigate(key.code) {
+            return none;
+        }
         match key.code {
-            KeyCode::Char('j') | KeyCode::Down => {
-                self.move_by(1);
-                return none;
-            }
-            KeyCode::Char('k') | KeyCode::Up => {
-                self.move_by(-1);
-                return none;
-            }
-            KeyCode::PageDown => {
-                self.move_by(10);
-                return none;
-            }
-            KeyCode::PageUp => {
-                self.move_by(-10);
-                return none;
-            }
-            KeyCode::Char('g') | KeyCode::Home => {
-                self.move_by(isize::MIN / 2);
-                return none;
-            }
-            KeyCode::Char('G') | KeyCode::End => {
-                self.move_by(isize::MAX / 2);
-                return none;
-            }
-            KeyCode::Char('J') => {
-                self.detail_scroll = self.detail_scroll.saturating_add(3);
-                return none;
-            }
-            KeyCode::Char('K') => {
-                self.detail_scroll = self.detail_scroll.saturating_sub(3);
-                return none;
-            }
             KeyCode::Esc if !self.text.is_empty() || self.state.is_some() => {
                 self.text.clear();
                 self.state = None;
@@ -238,6 +321,9 @@ impl GitHubState {
                 return none;
             }
             KeyCode::Enter if self.tab == Tab::Insights => return Some(self.follow_insight()),
+            KeyCode::Char('x') if matches!(self.tab, Tab::Repos | Tab::Stack) => {
+                return Some(self.toggle_exclusion());
+            }
             _ => {}
         }
         match action? {
@@ -491,5 +577,63 @@ mod tests {
         assert_eq!(s.selected_project().unwrap().repo.name, "gamma");
         s.on_key(key(KeyCode::Char('g')), None);
         assert_eq!(s.selected, 0);
+    }
+
+    #[test]
+    fn x_excludes_the_selected_repository_or_technology_and_includes_it_back() {
+        use sentri_core::github::{Exclusions, Repo, TechProfile};
+        let now = chrono::Utc::now();
+        let project = Project {
+            repo: Repo {
+                id: 1,
+                name: "sentri".into(),
+                full_name: "me/sentri".into(),
+                language: Some("Rust".into()),
+                ..Repo::default()
+            },
+            ..Project::default()
+        };
+        let profile =
+            TechProfile::build(std::slice::from_ref(&project), &Exclusions::default(), now);
+        let mut s = GitHubState::default();
+        s.loaded(ProjectsView {
+            projects: vec![project],
+            profile,
+            now,
+            ..ProjectsView::default()
+        });
+        let x = KeyEvent::from(KeyCode::Char('x'));
+        assert_eq!(
+            s.on_key(x, None),
+            Some(vec![Request::Exclude {
+                kind: sentri_app::ExclusionKind::Repo,
+                key: "me/sentri".into(),
+                exclude: true,
+            }])
+        );
+        s.tab = Tab::Stack;
+        assert_eq!(s.stack_rows()[0].id, "rust");
+        assert_eq!(
+            s.on_key(x, None),
+            Some(vec![Request::Exclude {
+                kind: sentri_app::ExclusionKind::Tech,
+                key: "rust".into(),
+                exclude: true,
+            }])
+        );
+        // Once excluded, the row stays listed and x brings it back.
+        let mut view = (**s.view.as_ref().unwrap()).clone();
+        view.profile = TechProfile::default();
+        view.exclusions.techs.insert("rust".into());
+        s.loaded(view);
+        assert_eq!(s.stack_rows()[0].tech, None);
+        assert_eq!(
+            s.on_key(x, None),
+            Some(vec![Request::Exclude {
+                kind: sentri_app::ExclusionKind::Tech,
+                key: "rust".into(),
+                exclude: false,
+            }])
+        );
     }
 }

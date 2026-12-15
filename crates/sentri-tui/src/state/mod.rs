@@ -512,6 +512,8 @@ pub enum Effect {
     CheckGitHub(String),
     /// Read My Projects from the database (no network).
     LoadGitHub,
+    /// Exclude (or include again) a repository or technology, then reload.
+    SetGitHubExclusion(sentri_app::ExclusionKind, String, bool),
     /// Sync My Projects if it is enabled and the data is old.
     AutoSyncGitHub,
     /// Sync My Projects now (asked with `r`).
@@ -678,6 +680,8 @@ pub enum Msg {
     GitHub(Box<sentri_app::ProjectsView>),
     /// A My Projects sync started in the background.
     GitHubSyncing,
+    /// An exclusion changed (the message to show) or failed.
+    GitHubExcluded(Result<String, String>),
     /// A My Projects sync ended: a summary or the error.
     GitHubSynced(Result<String, String>),
     /// Open Source and Contributions as stored.
@@ -930,6 +934,9 @@ impl State {
                 effects
             }
             github::Request::OssAutoSync => vec![Effect::AutoSyncOpenSource],
+            github::Request::Exclude { kind, key, exclude } => {
+                vec![Effect::SetGitHubExclusion(kind, key, exclude)]
+            }
             github::Request::Oss(request) => self.oss_request(request),
         }
     }
@@ -1012,6 +1019,18 @@ impl State {
     fn on_github_msg(&mut self, msg: Msg) -> Result<Vec<Effect>, Msg> {
         match msg {
             Msg::GitHub(view) => self.github.loaded(*view),
+            Msg::GitHubExcluded(result) => {
+                match result {
+                    Ok(text) => self.info(text, Level::Success),
+                    Err(error) => self.info(error, Level::Error),
+                }
+                // Stack, insights, Open Source scores and the feed change.
+                return Ok(vec![
+                    Effect::LoadGitHub,
+                    Effect::LoadOpenSource,
+                    Effect::Load,
+                ]);
+            }
             Msg::GitHubSyncing => self.github.syncing = true,
             Msg::GitHubSynced(result) => {
                 self.github.syncing = false;
@@ -2339,6 +2358,7 @@ impl State {
             | Msg::OnboardingRestarted(..)
             | Msg::GitHubChecked(..)
             | Msg::GitHub(_)
+            | Msg::GitHubExcluded(_)
             | Msg::GitHubSyncing
             | Msg::GitHubSynced(_)
             | Msg::OpenSource(_)

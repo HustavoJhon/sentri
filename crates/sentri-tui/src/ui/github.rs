@@ -13,7 +13,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{List, ListItem, ListState, Paragraph, Wrap};
 use sentri_app::ProjectsView;
 use sentri_core::github::{
-    Activity, Confidence, Project, Recommendation, StackProfile, activity, tech::TechKind,
+    Activity, Confidence, Project, Recommendation, Tier, activity, tech::TechKind,
 };
 
 use super::charts::bar;
@@ -62,7 +62,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
     }
     match gh.tab {
         Tab::Repos => repos(frame, body, state, view, theme),
-        Tab::Stack => stack(frame, body, &view.stack, theme),
+        Tab::Stack => stack(frame, body, &state.github, view, theme),
         Tab::Insights => insights(frame, body, gh, view, theme),
         Tab::OpenSource | Tab::Contributions => {}
     }
@@ -189,7 +189,8 @@ fn markers(p: &Project, now: DateTime<Utc>, theme: &Theme) -> Vec<Span<'static>>
     out
 }
 
-fn repo_item<'a>(p: &'a Project, now: DateTime<Utc>, width: usize, theme: &Theme) -> ListItem<'a> {
+fn repo_item<'a>(p: &'a Project, view: &ProjectsView, width: usize, theme: &Theme) -> ListItem<'a> {
+    let now = view.now;
     let state = Activity::of(&p.repo, now);
     let mut first = vec![
         activity_glyph(state, theme),
@@ -199,6 +200,9 @@ fn repo_item<'a>(p: &'a Project, now: DateTime<Utc>, width: usize, theme: &Theme
         ),
     ];
     first.extend(markers(p, now, theme));
+    if view.exclusions.excludes_repo(&p.repo.full_name) {
+        first.push(Span::styled("  excluded", theme.warn()));
+    }
     let mut facts = Vec::new();
     if let Some(lang) = &p.repo.language {
         facts.push(lang.clone());
@@ -269,7 +273,7 @@ fn repos(frame: &mut Frame, area: Rect, state: &State, view: &ProjectsView, them
         let width = usize::from(inner.width);
         let items: Vec<ListItem> = visible
             .iter()
-            .map(|p| repo_item(p, view.now, width, theme))
+            .map(|p| repo_item(p, view, width, theme))
             .collect();
         let mut list_state = ListState::default().with_selected(Some(gh.selected));
         frame.render_stateful_widget(
@@ -485,6 +489,12 @@ fn repo_detail(
         p.repo.html_url.clone(),
         Style::new().fg(theme.p.blue),
     ));
+    if view.exclusions.excludes_repo(&p.repo.full_name) {
+        lines.push(Line::styled(
+            "Excluded from the analysis and recommendations (x includes it again).",
+            theme.warn(),
+        ));
+    }
     lines.push(Line::raw(""));
     lines.extend(activity_lines(p, view, theme));
     lines.push(counts_line(p, theme));
@@ -541,28 +551,8 @@ fn repo_detail(
     lines
 }
 
-fn tech_list(
-    title: &str,
-    ids: &[String],
-    stack: &StackProfile,
-    theme: &Theme,
-) -> Vec<Line<'static>> {
-    let mut lines = vec![Line::styled(title.to_owned(), theme.title())];
-    if ids.is_empty() {
-        lines.push(Line::styled("  none", theme.muted()));
-    }
-    for id in ids.iter().take(8) {
-        if let Some(t) = stack.tech(id) {
-            lines.push(Line::from(vec![
-                Span::raw(format!("  {}", t.name)),
-                Span::styled(format!("  {} repos", t.detected_in.len()), theme.dim()),
-            ]));
-        }
-    }
-    lines
-}
-
-fn stack(frame: &mut Frame, area: Rect, stack: &StackProfile, theme: &Theme) {
+fn stack(frame: &mut Frame, area: Rect, gh: &GitHubState, view: &ProjectsView, theme: &Theme) {
+    let stack = &view.stack;
     let [left, right] =
         Layout::horizontal([Constraint::Percentage(50), Constraint::Percentage(50)]).areas(area);
     let block = panel(theme, "Languages", true);
@@ -607,57 +597,133 @@ fn stack(frame: &mut Frame, area: Rect, stack: &StackProfile, theme: &Theme) {
     }
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 
-    let block = panel(theme, "Technologies", true);
-    let inner = block.inner(right);
-    frame.render_widget(block, right);
+    technologies(frame, right, gh, view, theme);
+}
+
+/// Your profile by tier (what the feed matches), then what you excluded;
+/// the selected row tells where it comes from.
+fn technologies(
+    frame: &mut Frame,
+    area: Rect,
+    gh: &GitHubState,
+    view: &ProjectsView,
+    theme: &Theme,
+) {
+    let rows = gh.stack_rows();
+    let block = panel(theme, "Technologies · x excludes or includes", true);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if rows.is_empty() {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                "No technologies yet: r syncs and analyzes your repositories.",
+                theme.muted(),
+            ))
+            .wrap(Wrap { trim: true }),
+            inner,
+        );
+        return;
+    }
+    let detail_height = 7.min(inner.height / 2);
+    let [list_area, detail_area] =
+        Layout::vertical([Constraint::Min(0), Constraint::Length(detail_height)]).areas(inner);
+    let items: Vec<ListItem> = rows.iter().map(|row| stack_item(row, theme)).collect();
+    let mut list_state = ListState::default().with_selected(Some(gh.stack_selected));
+    frame.render_stateful_widget(
+        List::new(items)
+            .highlight_style(theme.selected())
+            .highlight_symbol("▌"),
+        list_area,
+        &mut list_state,
+    );
     let mut lines = Vec::new();
-    lines.extend(tech_list(
-        "Recurrent (detected in 2+ repos)",
-        &stack.recurrent,
-        stack,
-        theme,
-    ));
-    lines.extend(tech_list(
-        "New (only in repos from the last 6 months)",
-        &stack.emerging,
-        stack,
-        theme,
-    ));
-    lines.extend(tech_list(
-        "Fading (no push for a year where used)",
-        &stack.fading,
-        stack,
-        theme,
-    ));
-    for group in [
-        "Frameworks & libraries",
-        "Databases",
-        "Infrastructure",
-        "Tools",
-    ] {
-        let techs = stack.group(group);
-        if techs.is_empty() {
-            continue;
+    if let Some(row) = rows.get(gh.stack_selected) {
+        match (&row.tech, view.stack.tech(&row.id)) {
+            (None, _) => lines.push(Line::styled(
+                "Left out of the analysis and recommendations; x includes it again.",
+                theme.muted(),
+            )),
+            (Some(t), use_) => {
+                let from = match use_ {
+                    Some(u) if !u.detected_in.is_empty() => {
+                        format!("Detected in {}", short_names(&u.detected_in))
+                    }
+                    Some(u) => format!(
+                        "Only suggested (topic, description or client library) in {}",
+                        short_names(&u.inferred_in)
+                    ),
+                    None if t.kind.is_none() => {
+                        format!("Topic of {}", t.projects.join(", "))
+                    }
+                    None => format!("Language of {}", t.projects.join(", ")),
+                };
+                lines.push(Line::raw(from));
+            }
         }
-        let shown: Vec<String> = techs
-            .iter()
-            .take(10)
-            .map(|t| {
-                if t.detected_in.is_empty() {
-                    format!("{} (inferred)", t.name)
-                } else {
-                    format!("{} {}", t.name, t.detected_in.len())
-                }
-            })
-            .collect();
-        lines.push(Line::styled(group.to_owned(), theme.title()));
-        lines.push(Line::raw(format!("  {}", shown.join(" · "))));
+    }
+    let new: Vec<&str> = view
+        .stack
+        .emerging
+        .iter()
+        .filter_map(|id| view.stack.tech(id).map(|t| t.name.as_str()))
+        .collect();
+    if !new.is_empty() {
+        lines.push(Line::styled(
+            format!("New: {}", new.join(", ")),
+            theme.dim(),
+        ));
     }
     lines.push(Line::styled(
-        "Counts are repositories, not experience.",
+        "Tiers count repositories, never experience. Repo details show the evidence.",
         theme.dim(),
     ));
-    frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
+    frame.render_widget(
+        Paragraph::new(lines).wrap(Wrap { trim: false }),
+        detail_area,
+    );
+}
+
+fn stack_item(row: &crate::state::github::StackRow, theme: &Theme) -> ListItem<'static> {
+    let Some(t) = &row.tech else {
+        return ListItem::new(Line::from(vec![
+            Span::styled(format!("{:<16}", row.name), theme.dim()),
+            Span::styled("excluded", theme.warn()),
+        ]));
+    };
+    let tier_style = match t.tier {
+        Tier::Predominant => Style::new().fg(theme.p.green),
+        Tier::Recurrent => Style::new().fg(theme.p.aqua),
+        _ => theme.muted(),
+    };
+    let mut spans = vec![
+        Span::raw(format!(
+            "{:<16}",
+            t.name.chars().take(15).collect::<String>()
+        )),
+        Span::styled(format!("{:<15}", t.tier.label()), tier_style),
+        Span::styled(
+            format!("{} repo{}", t.repos, if t.repos == 1 { "" } else { "s" }),
+            theme.dim(),
+        ),
+    ];
+    if t.active {
+        spans.push(Span::styled(" · active", Style::new().fg(theme.p.yellow)));
+    }
+    ListItem::new(Line::from(spans))
+}
+
+fn short_names(repos: &[String]) -> String {
+    let names: Vec<&str> = repos
+        .iter()
+        .take(4)
+        .map(|r| r.rsplit('/').next().unwrap_or(r))
+        .collect();
+    let more = repos.len().saturating_sub(names.len());
+    if more > 0 {
+        format!("{} +{more}", names.join(", "))
+    } else {
+        names.join(", ")
+    }
 }
 
 fn insights(frame: &mut Frame, area: Rect, gh: &GitHubState, view: &ProjectsView, theme: &Theme) {
