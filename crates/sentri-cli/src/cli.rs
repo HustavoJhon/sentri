@@ -70,6 +70,17 @@ pub enum Command {
     /// Check this installation: binary, PATH, configuration, data, and how
     /// to update or uninstall SENTRI the way it was installed.
     Doctor,
+    /// Update SENTRI the way it was installed: from a checkout it pulls new
+    /// commits and rebuilds; otherwise it runs the installer or `cargo
+    /// install` again. Configuration, database and cache are kept.
+    Update {
+        /// Only print the commands that would run.
+        #[arg(long)]
+        check: bool,
+        /// Rebuild the checkout as it is, without `git pull`.
+        #[arg(long)]
+        no_pull: bool,
+    },
     /// Open the setup wizard again the next time the interface starts.
     /// Saved answers are kept and prefilled.
     Onboarding,

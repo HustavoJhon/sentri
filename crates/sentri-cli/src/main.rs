@@ -5,6 +5,7 @@ mod cli;
 mod doctor;
 mod github;
 mod output;
+mod update;
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -39,6 +40,10 @@ async fn main() -> Result<()> {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Some(Command::Update { check, no_pull }) => {
+            init_logging(LogTarget::Stderr);
+            update::run(&config_path, check, !no_pull)
         }
         Some(Command::Onboarding) => {
             init_logging(LogTarget::Stderr);
@@ -230,7 +235,11 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
                 .await?;
         }
         Command::Backup { target } => backup(app, target).await?,
-        Command::Config(_) | Command::Terminal | Command::Onboarding | Command::Doctor => {
+        Command::Config(_)
+        | Command::Terminal
+        | Command::Onboarding
+        | Command::Doctor
+        | Command::Update { .. } => {
             unreachable!("handled before opening the database")
         }
     }

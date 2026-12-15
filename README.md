@@ -127,7 +127,7 @@ it never touches an existing configuration or database.
 | **Published builds** | Linux x86_64/aarch64 (glibc) and macOS, verified against `SHA256SUMS`; no Rust needed. *No version has been published yet*, so for now the installer builds from source. |
 | **From source** | Needs Rust 1.89+ and a C compiler (SQLite is compiled in). The installer runs `cargo build --release --locked`. With Cargo directly: `cargo install --locked --path crates/sentri-cli`. Always pass `--locked`. |
 | **Check** | `sentri doctor`: binary, PATH, other copies, configuration, data, and how to update or remove it. |
-| **Update** | `./install.sh --update` (same method and directory as last time). |
+| **Update** | `sentri update` (same method and directory as last time; `--check` only prints the commands, `--no-pull` rebuilds a checkout as it is). Or `./install.sh --update`. |
 | **Uninstall** | `./install.sh --uninstall`: keeps configuration, database and cache unless you add `--purge`. |
 | **Quiet installs** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; there is no animation in CI or pipes. |
 
@@ -231,6 +231,7 @@ sentri backup ~/backups/sentri.db
 | `sentri onboarding` | Opens the setup wizard again the next time the TUI starts (answers are kept). |
 | `sentri config init/path/check` | Manages and validates the configuration. |
 | `sentri doctor` | Checks the installation: binary, PATH, other copies, configuration and data; prints how to update or uninstall. |
+| `sentri update` | Updates SENTRI the way it was installed; keeps configuration, database and cache. |
 | `sentri backup FILE` | Consistent copy of the database. |
 
 </details>

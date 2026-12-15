@@ -207,8 +207,22 @@ estado de tu configuración. No abre SENTRI por su cuenta.
 
 ## Actualizar
 
-Vuelve a ejecutar el instalador con `--update`: usa el mismo método y el
-mismo directorio que la vez anterior y no toca configuración ni datos.
+```sh
+sentri update             # actualiza con el mismo método de instalación
+sentri update --check     # solo muestra los comandos que ejecutaría
+sentri update --no-pull   # recompila el clon tal como está, sin git pull
+```
+
+`sentri update` lee el registro del instalador y repite la instalación de la
+misma forma: si compilaste desde un clon, hace `git pull --ff-only` y
+`./install.sh --update` en ese clon; si instalaste una versión publicada,
+vuelve a ejecutar el instalador; si usaste `cargo install`, lo repite. Se
+detiene en el primer paso que falle y nunca toca configuración ni datos. Un
+binario ejecutado desde `target/` o sin registro de instalación no se
+reemplaza: el comando explica qué hacer.
+
+También puedes ejecutar el instalador con `--update` tú mismo: usa el mismo
+método y el mismo directorio que la vez anterior.
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh -s -- --update
