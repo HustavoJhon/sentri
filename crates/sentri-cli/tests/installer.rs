@@ -686,6 +686,32 @@ fn building_from_source_without_rust_explains_how_to_get_it() {
 }
 
 #[test]
+fn a_broken_cargo_shim_falls_back_to_rustups_toolchain() {
+    let sb = Sandbox::new();
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // A version manager's shim that refuses to run, first on PATH.
+    write_exec(
+        &sb.tools.join("cargo"),
+        "#!/bin/sh\necho 'No version is set' >&2\nexit 1\n",
+    );
+    write_exec(&sb.tools.join("rustc"), "#!/bin/sh\nexit 1\n");
+    // rustup's toolchain, too old so that nothing gets built.
+    let rustup = sb.home.join(".cargo/bin");
+    write_exec(&rustup.join("cargo"), "#!/bin/sh\necho 'cargo 1.50.0'\n");
+    write_exec(
+        &rustup.join("rustc"),
+        "#!/bin/sh\necho 'rustc 1.50.0 (x 2021-01-01)'\n",
+    );
+    let run = sb.run(&["--method", "source", "--source-dir", repo.to_str().unwrap()]);
+    assert_eq!(run.code(), 6, "{}", run.all());
+    assert!(
+        run.stderr().contains("Rust 1.50.0 is too old"),
+        "{}",
+        run.all()
+    );
+}
+
+#[test]
 fn bad_options_are_usage_errors() {
     let sb = Sandbox::new();
     assert_eq!(sb.run(&["--method", "magic"]).code(), 2);

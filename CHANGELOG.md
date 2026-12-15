@@ -37,6 +37,12 @@ Tags start at `v0.9.0`.
 - The worldwide filter is narrowed in SQL before places are read
   (336 ms → about 100 ms on 50 000 items).
 
+### Fixed
+
+- `install.sh` builds with rustup's `cargo` when the one first on PATH is a
+  version manager's shim that refuses to run (mise, asdf), instead of
+  reporting that Rust is not installed.
+
 ## [0.8.0] - 2026-12-13
 
 ### Added

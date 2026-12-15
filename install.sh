@@ -564,13 +564,20 @@ sha256_of() {
     esac
 }
 
-rust_version=""   # e.g. 1.91.0, empty without cargo
+rust_version=""   # e.g. 1.91.0, empty without a working cargo
 rust_ok=0
+cargo_cmd=cargo   # the cargo that builds; rustup's when the one on PATH fails
+rust_probe() {
+    "$1" --version >/dev/null 2>&1 || return 1
+    rust_version=$("$(dirname "$(command -v "$1")")/rustc" --version 2>/dev/null | cut -d' ' -f2)
+    [ -n "$rust_version" ] || rust_version=$("$1" --version 2>/dev/null | cut -d' ' -f2)
+    cargo_cmd=$1
+}
 detect_rust() {
-    rust_version="" rust_ok=0
-    command -v cargo >/dev/null 2>&1 || return 0
-    rust_version=$(rustc --version 2>/dev/null | cut -d' ' -f2)
-    [ -n "$rust_version" ] || rust_version=$(cargo --version 2>/dev/null | cut -d' ' -f2)
+    rust_version="" rust_ok=0 cargo_cmd=cargo
+    # A version manager's shim (mise, asdf) can shadow a working rustup
+    # toolchain with a `cargo` that refuses to run: fall back to rustup's.
+    rust_probe cargo || rust_probe "${CARGO_HOME:-$HOME/.cargo}/bin/cargo" || return 0
     local major minor
     major=$(printf '%s' "$rust_version" | cut -d. -f1)
     minor=$(printf '%s' "$rust_version" | cut -d. -f2)
@@ -1002,7 +1009,7 @@ build_from_source() {
     local quiet_flag=""
     [ $opt_quiet -eq 1 ] && quiet_flag="--quiet"
     # shellcheck disable=SC2086
-    if ! (cd "$dir" && cargo build --release --locked -p sentri-cli $quiet_flag); then
+    if ! (cd "$dir" && "$cargo_cmd" build --release --locked -p sentri-cli $quiet_flag); then
         die $E_BUILD "cargo build failed" \
             "Read the first 'error' line above." \
             "If dependencies changed, update Rust (rustup update) and retry." \
