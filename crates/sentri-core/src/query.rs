@@ -420,7 +420,10 @@ impl SortOrder {
 }
 
 /// Every filter the feed supports. `None`/empty means "no restriction".
+/// Missing fields deserialize to their defaults, so saved filters survive
+/// new fields.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(default)]
 // Boolean filters are independent toggles exposed directly in the UI.
 #[allow(clippy::struct_excessive_bools)]
 pub struct FeedQuery {

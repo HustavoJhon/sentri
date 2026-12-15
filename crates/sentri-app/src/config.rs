@@ -95,6 +95,8 @@ pub enum ColorMode {
 /// Appearance and interface preferences.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
+// Independent on/off preferences, each its own key in `config.toml`.
+#[allow(clippy::struct_excessive_bools)]
 pub struct UiConfig {
     /// `compact`, `comfortable` or `detailed`.
     pub density: String,
@@ -111,6 +113,9 @@ pub struct UiConfig {
     /// Collect when the interface opens: `auto` (empty database or data older
     /// than `daemon.interval_minutes`), `always` or `never`.
     pub collect_on_start: String,
+    /// Keep the feed filters and sort between sessions (not the search
+    /// text).
+    pub remember_filters: bool,
 }
 
 impl Default for UiConfig {
@@ -125,6 +130,7 @@ impl Default for UiConfig {
             feed_width: 55,
             cache_dir: None,
             collect_on_start: "auto".into(),
+            remember_filters: true,
         }
     }
 }

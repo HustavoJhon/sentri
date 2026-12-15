@@ -163,6 +163,14 @@ pub const SETTINGS: &[Setting] = &[
         true,
     ),
     s(
+        "ui.remember_filters",
+        "Appearance",
+        "Remember filters",
+        SettingKind::Bool,
+        "Keep feed filters and sort between sessions (not the search)",
+        true,
+    ),
+    s(
         "onboarding.startup_animation",
         "Appearance",
         "Startup animation",
@@ -503,6 +511,7 @@ pub fn current(config: &Config, key: &str) -> Option<String> {
         "ui.show_details" => ui.show_details.to_string(),
         "ui.feed_width" => ui.feed_width.to_string(),
         "ui.collect_on_start" => ui.collect_on_start.clone(),
+        "ui.remember_filters" => ui.remember_filters.to_string(),
         "dashboard.layout" => config.dashboard.layout.clone(),
         "dashboard.widgets" => config.dashboard.widgets.join(", "),
         "dashboard.metrics" => config.dashboard.metrics.join(", "),

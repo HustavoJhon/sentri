@@ -126,6 +126,7 @@ show_sidebar = true
 show_details = true
 feed_width = 55           # % of the main area used by the feed
 collect_on_start = "auto" # auto (empty or stale data) | always | never
+remember_filters = true   # keep feed filters and sort between sessions
 
 # Dashboard. Widgets and metrics are drawn in the order listed; leave one out
 # to hide it.
