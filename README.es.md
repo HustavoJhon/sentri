@@ -133,7 +133,7 @@ nueva y nunca toca una configuración ni una base de datos existentes.
 | **Binarios publicados** | Linux x86_64/aarch64 (glibc) y macOS, verificados con `SHA256SUMS`; no hace falta Rust. *Aún no hay ninguna versión publicada*, así que por ahora el instalador compila desde el código. |
 | **Desde el código** | Requiere Rust 1.89+ y un compilador de C (SQLite va dentro del binario). El instalador ejecuta `cargo build --release --locked`. Con Cargo directamente: `cargo install --locked --path crates/sentri-cli`. Usa siempre `--locked`. |
 | **Diagnóstico** | `sentri doctor`: binario, PATH, otras copias, configuración, datos y cómo actualizar o desinstalar. |
-| **Actualizar** | `./install.sh --update` (mismo método y directorio que la última vez). |
+| **Actualizar** | `sentri update` (mismo método y directorio que la última vez; `--check` solo muestra los comandos, `--no-pull` recompila el clon tal como está). O `./install.sh --update`. |
 | **Desinstalar** | `./install.sh --uninstall`: conserva configuración, base de datos y caché salvo que añadas `--purge`. |
 | **Sin animación** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; en CI o tuberías no hay animación. |
 
@@ -240,6 +240,7 @@ sentri backup ~/backups/sentri.db
 | `sentri onboarding` | Vuelve a abrir el asistente en el próximo arranque de la TUI (conserva tus respuestas). |
 | `sentri config init/path/check` | Gestiona y valida la configuración. |
 | `sentri doctor` | Revisa la instalación: binario, PATH, otras copias, configuración y datos; indica cómo actualizar o desinstalar. |
+| `sentri update` | Actualiza SENTRI con el mismo método con que se instaló; conserva configuración, base de datos y caché. |
 | `sentri backup FILE` | Copia consistente de la base de datos. |
 
 </details>
