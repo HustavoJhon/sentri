@@ -407,6 +407,8 @@ directly; external content is validated, truncated and never executed. See
 
 ## Security and privacy
 
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 - **Anti-SSRF** on every request: only `http`/`https`, only public IPs, DNS
   rebinding filtered, redirects revalidated, system proxies ignored.
 - **Limits** on time, size, redirects and `Content-Type`, enforced while
@@ -498,7 +500,7 @@ SENTRI is in active development and feedback shapes what comes next.
   permitted access and never scrapes restricted platforms (see
   [docs/sources.md](docs/sources.md) and
   [ADR 0004](docs/adr/0004-no-scraping-of-restricted-platforms.md)).
-- **Contribute code:**
+- **Contribute code** (details in [CONTRIBUTING.md](CONTRIBUTING.md)):
   1. Open an issue first to agree on the change.
   2. Keep changes small and include tests.
   3. Run `./scripts/check.sh` before opening the pull request.

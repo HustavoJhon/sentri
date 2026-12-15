@@ -419,6 +419,8 @@ ejecuta. Ver [docs/architecture.md](docs/architecture.md) y las
 
 ## Seguridad y privacidad
 
+Para reportar una vulnerabilidad, consulta [SECURITY.md](SECURITY.md).
+
 - **Anti-SSRF** en cada petición: solo `http`/`https`, solo IPs públicas, DNS
   rebinding filtrado, redirecciones revalidadas y proxies del sistema
   ignorados.
@@ -516,7 +518,7 @@ después.
   y permitidos y nunca hace scraping de plataformas restringidas (ver
   [docs/sources.md](docs/sources.md) y
   [ADR 0004](docs/adr/0004-no-scraping-of-restricted-platforms.md)).
-- **Contribuir código:**
+- **Contribuir código** (detalles en [CONTRIBUTING.md](CONTRIBUTING.md)):
   1. Abre primero un issue para acordar el cambio.
   2. Mantén los cambios pequeños y con tests.
   3. Ejecuta `./scripts/check.sh` antes de abrir el pull request.
