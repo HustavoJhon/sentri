@@ -18,6 +18,9 @@ pub async fn run(app: &Sentri, command: GithubCommand) -> Result<()> {
         GithubCommand::Auth(command) => auth(app, command).await?,
         GithubCommand::Repos { sort, query } => repos(app, sort.into(), &query.join(" ")).await?,
         GithubCommand::Stack => stack(app).await?,
+        GithubCommand::Exclude { kind, name } => exclude(app, kind.into(), &name, true).await?,
+        GithubCommand::Include { kind, name } => exclude(app, kind.into(), &name, false).await?,
+        GithubCommand::Exclusions => exclusions(app).await?,
         GithubCommand::Insights => insights(app).await?,
         GithubCommand::OpenSource { sort, query } => {
             open_source(app, sort.into(), &query.join(" ")).await?;
@@ -421,7 +424,58 @@ async fn stack(app: &Sentri) -> Result<()> {
             t.inferred_in.len()
         );
     }
+    println!();
+    println!("What the feed matches (tier · repositories · some of them):");
+    for t in &view.profile.techs {
+        println!(
+            "  {:<22} {:<15} {:>2}  {}{}",
+            t.name,
+            t.tier.label(),
+            t.repos,
+            t.projects.join(", "),
+            if t.active { "  (active)" } else { "" }
+        );
+    }
+    if !view.exclusions.is_empty() {
+        println!("Excluded: see `sentri github exclusions`.");
+    }
     println!("Counts are repositories, not experience.");
+    Ok(())
+}
+
+async fn exclude(
+    app: &Sentri,
+    kind: sentri_app::ExclusionKind,
+    name: &str,
+    excluded: bool,
+) -> Result<()> {
+    if kind == sentri_app::ExclusionKind::Repo && !name.contains('/') {
+        bail!("name the repository as owner/name");
+    }
+    let changed = app.set_github_exclusion(kind, name, excluded).await?;
+    let what = match (changed, excluded) {
+        (false, true) => "was already excluded",
+        (false, false) => "was not excluded",
+        (true, true) => "is now left out of the analysis and recommendations",
+        (true, false) => "counts again",
+    };
+    println!("{name} {what}.");
+    Ok(())
+}
+
+async fn exclusions(app: &Sentri) -> Result<()> {
+    let ex = app.github_exclusions().await?;
+    if ex.is_empty() {
+        println!("Nothing excluded.");
+        return Ok(());
+    }
+    for repo in &ex.repos {
+        println!("repo  {repo}");
+    }
+    for tech in &ex.techs {
+        println!("tech  {tech}");
+    }
+    println!("`sentri github include repo|tech NAME` counts one again.");
     Ok(())
 }
 

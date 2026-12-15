@@ -217,10 +217,41 @@ pub enum GithubCommand {
         sort: RepoSortArg,
         query: Vec<String>,
     },
-    /// Technology profile from the analyzed repositories (no network).
+    /// Technology profile from the analyzed repositories, with the tiers the
+    /// feed matches (no network).
     Stack,
+    /// Leave one of your repositories (`owner/name`) or a wrongly detected
+    /// technology out of the analysis and recommendations.
+    Exclude {
+        #[arg(value_enum)]
+        kind: ExcludeKindArg,
+        name: String,
+    },
+    /// Count an excluded repository or technology again.
+    Include {
+        #[arg(value_enum)]
+        kind: ExcludeKindArg,
+        name: String,
+    },
+    /// What is excluded from the analysis.
+    Exclusions,
     /// Rule-based recommendations with their evidence (no network).
     Insights,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ExcludeKindArg {
+    Repo,
+    Tech,
+}
+
+impl From<ExcludeKindArg> for sentri_app::ExclusionKind {
+    fn from(k: ExcludeKindArg) -> Self {
+        match k {
+            ExcludeKindArg::Repo => Self::Repo,
+            ExcludeKindArg::Tech => Self::Tech,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand)]
