@@ -9,8 +9,9 @@ use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 /// The installer, fetched from the default branch.
-const INSTALLER_URL: &str = "https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh";
-const REPO_URL: &str = "https://github.com/HustavoJhon/sentri";
+pub const INSTALLER_URL: &str =
+    "https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh";
+pub const REPO_URL: &str = "https://github.com/HustavoJhon/sentri";
 
 /// What `install.sh` recorded (`key=value` lines).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
