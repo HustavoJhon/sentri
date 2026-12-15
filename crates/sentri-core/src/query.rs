@@ -361,17 +361,26 @@ pub enum SortOrder {
     Interests,
     /// Closest to home first (city, country, region, open to you).
     Location,
+    /// Best match with the technologies of your GitHub projects first.
+    Technology,
+    /// Grouped by category (A–Z), newest first in each.
+    Category,
+    /// Grouped by source name (A–Z), newest first in each.
+    Source,
 }
 
 impl SortOrder {
     /// Order the sort cycles through.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 9] = [
         Self::Relevance,
         Self::Newest,
         Self::Soonest,
         Self::Deadline,
         Self::Interests,
+        Self::Technology,
         Self::Location,
+        Self::Category,
+        Self::Source,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -382,13 +391,19 @@ impl SortOrder {
             Self::Soonest => "soonest",
             Self::Interests => "interests",
             Self::Location => "location",
+            Self::Technology => "technology",
+            Self::Category => "category",
+            Self::Source => "source",
         }
     }
 
     /// Whether the order comes from the scorer (computed in Rust over every
     /// candidate) rather than from a stored column.
     pub const fn by_score(self) -> bool {
-        matches!(self, Self::Relevance | Self::Interests | Self::Location)
+        matches!(
+            self,
+            Self::Relevance | Self::Interests | Self::Location | Self::Technology
+        )
     }
 
     #[must_use]

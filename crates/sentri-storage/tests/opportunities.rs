@@ -754,3 +754,35 @@ async fn worldwide_keeps_items_open_to_anyone() {
     assert_eq!(got, ["Online summit", "Remote anywhere"]);
     assert_eq!(store.count_matching(&q, now()).await.unwrap(), 2);
 }
+
+#[tokio::test]
+async fn category_and_source_orders_group_newest_first_with_stable_ties() {
+    let store = Store::in_memory().await.unwrap();
+    for (n, (title, category, source, age)) in [
+        ("Old job", Category::Job, "b-feed", 3),
+        ("New job", Category::Job, "a-feed", 1),
+        ("Course", Category::Course, "B-feed", 2),
+        ("Event", Category::Event, "a-feed", 0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut o = opp(&format!("https://s.example/{n}"), title, category);
+        o.source_name = source.into();
+        o.discovered_at = now() - Duration::days(age);
+        store.upsert_opportunity(&o).await.unwrap();
+    }
+    let sorted = |sort| FeedQuery {
+        sort,
+        ..FeedQuery::default()
+    };
+    assert_eq!(
+        titles(&store, sorted(SortOrder::Category)).await,
+        ["Course", "Event", "New job", "Old job"]
+    );
+    assert_eq!(
+        titles(&store, sorted(SortOrder::Source)).await,
+        ["Event", "New job", "Course", "Old job"],
+        "source names ignore case; newest first within one"
+    );
+}

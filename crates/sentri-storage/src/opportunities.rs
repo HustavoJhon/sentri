@@ -781,9 +781,17 @@ fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) 
         (FeedView::News, _) => {
             " ORDER BY COALESCE(o.published_at, o.discovered_at) DESC, o.id DESC"
         }
+        (_, SortOrder::Category) => " ORDER BY o.category ASC, o.discovered_at DESC, o.id DESC",
+        (_, SortOrder::Source) => {
+            " ORDER BY o.source_name COLLATE NOCASE ASC, o.discovered_at DESC, o.id DESC"
+        }
         (
             _,
-            SortOrder::Newest | SortOrder::Relevance | SortOrder::Interests | SortOrder::Location,
+            SortOrder::Newest
+            | SortOrder::Relevance
+            | SortOrder::Interests
+            | SortOrder::Location
+            | SortOrder::Technology,
         ) => " ORDER BY o.discovered_at DESC, o.id DESC",
     };
     qb.push(order);
