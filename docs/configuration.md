@@ -177,6 +177,7 @@ repetidos.
 | `token_env` | Opcional. **Nombre** de una variable de entorno con un token de solo lectura (p. ej. `SENTRI_GITHUB_TOKEN`); nunca el token. Si la variable existe, tiene prioridad sobre el llavero. |
 | `include_private` | `false` por defecto. `true` lista también tus repos privados; necesita un token (llavero o variable). |
 | `auto_sync` | `true` por defecto: sincroniza My Projects al abrir la sección si los datos tienen más de 6 h, las estrellas cada 12 h y la búsqueda de issues cada 6 h al abrir esas pestañas. |
+| `auto_sync_hours` | `6` por defecto (1–168): horas antes de la sincronización automática de My Projects. Open Source y Contributions usan este valor si es mayor que su mínimo (12 h y 6 h); nunca sincronizan más seguido que eso, para no gastar la cuota. |
 
 El token se guarda preferentemente en el llavero del sistema:
 `sentri github auth set` (entrada oculta), `sentri github auth status`,

@@ -660,8 +660,9 @@ fn execute_github(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
                 let _ = tx.send(msg);
             }
             Effect::AutoSyncGitHub => {
+                let hours = app.config().github.auto_sync_hours;
                 let due = app
-                    .github_sync_due(chrono::Duration::hours(sentri_app::github::AUTO_SYNC_HOURS))
+                    .github_sync_due(chrono::Duration::hours(i64::from(hours)))
                     .await
                     .unwrap_or(false);
                 if due {

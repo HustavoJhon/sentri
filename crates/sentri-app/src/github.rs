@@ -25,8 +25,9 @@ use sentri_storage::{ExclusionKind, GitHubSync, HttpValidators};
 use crate::secrets::{Token, TokenSource};
 use crate::{AppError, GitHubSignals, Sentri};
 
-/// Opening the section syncs when the last sync is older than this.
-pub const AUTO_SYNC_HOURS: i64 = 6;
+/// Opening the section syncs when the last sync is older than this, by
+/// default (`github.auto_sync_hours`).
+pub const AUTO_SYNC_HOURS: u32 = 6;
 /// Startup refreshes the listing (for ranking signals) at most this often.
 pub const LIST_REFRESH_HOURS: i64 = 24;
 /// An unchanged repository is analyzed again after this many days.

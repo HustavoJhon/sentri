@@ -339,6 +339,14 @@ impl Sentri {
         })
     }
 
+    /// Hours between automatic syncs of `scope`: its own minimum, or more if
+    /// `github.auto_sync_hours` asks for it.
+    fn refresh_hours(&self, scope: OssScope) -> i64 {
+        scope
+            .refresh_hours()
+            .max(i64::from(self.config().github.auto_sync_hours))
+    }
+
     /// Whether an automatic sync of `scope` should run now.
     pub async fn open_source_due(&self, scope: OssScope) -> Result<bool, AppError> {
         let Some(account) = self.github_account() else {
@@ -356,7 +364,7 @@ impl Sentri {
             && sync.exhausted_until(now).is_none()
             && sync
                 .synced_at
-                .is_none_or(|t| now - t > Duration::hours(scope.refresh_hours())))
+                .is_none_or(|t| now - t > Duration::hours(self.refresh_hours(scope))))
     }
 
     /// Syncs `scope` with the configured client.

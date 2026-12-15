@@ -283,8 +283,13 @@ pub struct GitHubConfig {
     /// `token_env`; read-only "Metadata" and "Contents" are enough).
     pub include_private: bool,
     /// Sync My Projects when the section opens and the data is older than
-    /// six hours. `r` in the section always syncs.
+    /// `auto_sync_hours`. `r` in the section always syncs.
     pub auto_sync: bool,
+    /// Hours before an automatic sync (1–168). Open Source and
+    /// Contributions keep their own minimums (12 h and 6 h) to spare the
+    /// quota: a larger value slows them down too, a smaller one does not
+    /// speed them up.
+    pub auto_sync_hours: u32,
 }
 
 impl Default for GitHubConfig {
@@ -294,6 +299,7 @@ impl Default for GitHubConfig {
             token_env: None,
             include_private: false,
             auto_sync: true,
+            auto_sync_hours: crate::github::AUTO_SYNC_HOURS,
         }
     }
 }
@@ -601,6 +607,11 @@ impl Config {
                     .into(),
             ));
         }
+        if !(1..=168).contains(&self.github.auto_sync_hours) {
+            return Err(ConfigError::Invalid(
+                "github.auto_sync_hours must be between 1 and 168".into(),
+            ));
+        }
         // `include_private` needs a token at run time (keyring or
         // `token_env`); without one only public repositories are listed.
         Ok(())
@@ -880,6 +891,16 @@ mod tests {
         let ok = parse("[github]\nusername = \"me\"\ntoken_env = \"SENTRI_GITHUB_TOKEN\"\ninclude_private = true").unwrap();
         assert!(ok.github.include_private);
         assert!(ok.github.auto_sync, "on by default");
+        assert_eq!(ok.github.auto_sync_hours, 6);
+        assert_eq!(
+            parse("[github]\nauto_sync_hours = 24")
+                .unwrap()
+                .github
+                .auto_sync_hours,
+            24
+        );
+        assert!(parse("[github]\nauto_sync_hours = 0").is_err());
+        assert!(parse("[github]\nauto_sync_hours = 500").is_err());
         assert!(
             parse("[github]\ntoken_env = \"ghp_abc-123\"").is_err(),
             "looks like a token"

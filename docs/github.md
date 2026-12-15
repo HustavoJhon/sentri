@@ -39,6 +39,7 @@ username = "tu-usuario"
 | `token_env` | Alternativa al llavero: nombre de una variable de entorno con el token. Si la variable existe y no está vacía, **tiene prioridad** sobre el llavero. Si pegas un token en esta clave por error, `sentri config check` lo rechaza sin repetirlo. |
 | `include_private` | Lista también tus repositorios privados. Necesita un token (llavero o variable); sin token encontrado se listan solo los públicos y la cabecera lo avisa. |
 | `auto_sync` | Sincroniza al abrir la sección si los datos tienen más de 6 h (una vez por sesión). |
+| `auto_sync_hours` | Horas de ese intervalo (6 por defecto, 1–168). Open Source y Contributions lo usan solo si es mayor que su mínimo. |
 
 ### Token (opcional)
 
