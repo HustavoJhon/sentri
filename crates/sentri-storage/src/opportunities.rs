@@ -626,12 +626,7 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
     if q.with_travel {
         qb.push(" AND (o.travel_covered = 1 OR o.accommodation_covered = 1)");
     }
-    if q.worldwide {
-        // Candidates: something says where; `FeedQuery::geo_matches` reads it.
-        qb.push(
-            " AND (o.work_from IS NOT NULL OR o.location IS NOT NULL OR o.country IS NOT NULL)",
-        );
-    }
+    push_worldwide(qb, q);
     if q.open_to_country {
         // Candidates; `FeedQuery::geo_matches` decides the unknown ones.
         qb.push(" AND (o.eligibility = 'open' OR (o.eligibility = 'unknown' AND o.work_from IS NOT NULL))");
@@ -654,6 +649,28 @@ fn push_filters(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>
             .push_bind(to_db(now))
             .push(")");
     }
+}
+
+/// Candidates for "open to anyone" (see the comment inside).
+fn push_worldwide(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery) {
+    if !q.worldwide {
+        return;
+    }
+    // Candidates: the place or where candidates may work from names one of
+    // the "anywhere" words (LIKE ignores ASCII case); `FeedQuery::geo_matches`
+    // confirms them as whole words.
+    qb.push(" AND (");
+    let mut any = qb.separated(" OR ");
+    for term in sentri_core::geo::WORLDWIDE {
+        let pattern = like_pattern(term);
+        any.push("COALESCE(o.work_from, '') LIKE ")
+            .push_bind_unseparated(pattern.clone())
+            .push_unseparated(" ESCAPE '\\'");
+        any.push("COALESCE(o.location, '') LIKE ")
+            .push_bind_unseparated(pattern)
+            .push_unseparated(" ESCAPE '\\'");
+    }
+    qb.push(")");
 }
 
 /// Filters added by the filter panel: kind, status, source and date.

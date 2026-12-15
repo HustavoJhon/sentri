@@ -145,7 +145,7 @@ const OCEANIA: &[&str] = &[
 ];
 
 /// Words that mean "from anywhere".
-const WORLDWIDE: &[&str] = &[
+pub const WORLDWIDE: &[&str] = &[
     "worldwide",
     "anywhere",
     "global",
