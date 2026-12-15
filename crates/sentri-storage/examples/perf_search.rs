@@ -60,21 +60,8 @@ async fn like_scan(pool: &sqlx::SqlitePool, words: &[&str]) -> i64 {
     q.fetch_one(pool).await.unwrap()
 }
 
-#[tokio::main]
-async fn main() {
-    let mut args = std::env::args().skip(1);
-    let path = args.next().expect("usage: perf_search <db> [runs]");
-    let runs: usize = args.next().map_or(15, |r| r.parse().expect("runs"));
-    let store = Store::open(std::path::Path::new(&path)).await.unwrap();
-    let pool = sqlx::SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
-        .await
-        .unwrap();
-    let now = Utc::now();
-    let total = store.count().await.unwrap();
-    println!("{path}: {total} items, median of {runs} runs\n");
-    println!("{:<44} {:>8} {:>10}", "query", "matches", "list ms");
-
-    let cases: Vec<(&str, FeedQuery)> = vec![
+fn cases() -> Vec<(&'static str, FeedQuery)> {
+    vec![
         ("no search (newest 500)", query(None)),
         ("rust", query(Some("rust"))),
         ("ru (prefix while typing)", query(Some("ru"))),
@@ -87,6 +74,42 @@ async fn main() {
                 kinds: vec![Kind::Events, Kind::Hackathons],
                 date: Some(DateFilter::Next30Days),
                 ..query(Some("rust"))
+            },
+        ),
+        (
+            "technologies rust or go or python",
+            FeedQuery {
+                technologies: vec!["rust".into(), "go".into(), "python".into()],
+                ..query(None)
+            },
+        ),
+        (
+            "tech rust + search cloud + read",
+            FeedQuery {
+                technologies: vec!["rust".into()],
+                statuses: vec![ItemStatus::Read],
+                ..query(Some("cloud"))
+            },
+        ),
+        (
+            "global (open to anyone)",
+            FeedQuery {
+                worldwide: true,
+                ..query(None)
+            },
+        ),
+        (
+            "sort by category",
+            FeedQuery {
+                sort: SortOrder::Category,
+                ..query(None)
+            },
+        ),
+        (
+            "sort by source",
+            FeedQuery {
+                sort: SortOrder::Source,
+                ..query(None)
             },
         ),
         (
@@ -104,7 +127,24 @@ async fn main() {
                 ..query(None)
             },
         ),
-    ];
+    ]
+}
+
+#[tokio::main]
+async fn main() {
+    let mut args = std::env::args().skip(1);
+    let path = args.next().expect("usage: perf_search <db> [runs]");
+    let runs: usize = args.next().map_or(15, |r| r.parse().expect("runs"));
+    let store = Store::open(std::path::Path::new(&path)).await.unwrap();
+    let pool = sqlx::SqlitePool::connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+    let now = Utc::now();
+    let total = store.count().await.unwrap();
+    println!("{path}: {total} items, median of {runs} runs\n");
+    println!("{:<44} {:>8} {:>10}", "query", "matches", "list ms");
+
+    let cases = cases();
     for (name, q) in &cases {
         let matches = store.count_matching(q, now).await.unwrap();
         let mut times = Vec::new();
