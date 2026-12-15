@@ -14,7 +14,7 @@ use sentri_storage::{
 
 use crate::links::{self, AddLinkError, AddOutcome, LinkOverrides};
 use crate::ranking::Ranker;
-use crate::{Config, Ranked, rank};
+use crate::{Config, Ranked};
 
 /// Errors surfaced by use cases.
 #[derive(Debug, thiserror::Error)]
@@ -158,8 +158,13 @@ impl Sentri {
         let config = self.config();
         let mut storage_query = query.clone();
         // Relevance is computed here, so storage must return every candidate.
-        if query.sort.by_score() {
+        // Recommended filters by the score too, whatever the order.
+        if query.sort.by_score() || query.view.personal_only() {
             storage_query.limit = None;
+        }
+        if query.view.personal_only() {
+            // Recommending what already closed helps nobody.
+            storage_query.only_upcoming = true;
         }
         if storage_query.home_country.is_none() {
             storage_query.home_country = config.profile.home_code().map(str::to_owned);
@@ -168,7 +173,8 @@ impl Sentri {
             // "Today" is the user's day, not UTC's.
             storage_query.utc_offset = chrono::Local::now().offset().local_minus_utc();
         }
-        let profile = self.personal_profile(&config);
+        let stack = self.feed_stack().await;
+        let profile = self.personal_profile(&config, stack.is_some());
         let mut ranker = Ranker::new(
             query,
             &Scorer {
@@ -176,6 +182,7 @@ impl Sentri {
                 discovery: &config.discovery,
                 weights: &config.scoring,
                 affinity: &affinity,
+                stack: stack.as_ref(),
                 now,
             },
         );
@@ -186,7 +193,10 @@ impl Sentri {
         let mut total = ranker.matched();
         let items = ranker.finish();
         // Storage stopped at the limit: count the rest without reading it.
-        if storage_query.limit.is_some_and(|l| total >= l as usize) && query.min_score.is_none() {
+        if storage_query.limit.is_some_and(|l| total >= l as usize)
+            && query.min_score.is_none()
+            && !query.view.personal_only()
+        {
             let unlimited = FeedQuery {
                 limit: None,
                 ..storage_query
@@ -196,13 +206,24 @@ impl Sentri {
         Ok(FeedPage { items, total })
     }
 
-    /// The configured profile plus what public GitHub repositories add
-    /// (cached languages and topics; never fetched here).
-    fn personal_profile(&self, config: &Config) -> sentri_core::Profile {
+    /// The technology profile of your projects, when there is one. Read
+    /// from SQLite; a failure only leaves it out of the ranking.
+    async fn feed_stack(&self) -> Option<sentri_core::github::TechProfile> {
+        self.match_profile().await.unwrap_or_else(|error| {
+            tracing::debug!(%error, "ranking without the GitHub profile");
+            None
+        })
+    }
+
+    /// The configured profile. Until your projects were analyzed (no
+    /// technology profile), what the public listing says (cached languages
+    /// and topics; never fetched here) counts as one more interest.
+    fn personal_profile(&self, config: &Config, has_stack: bool) -> sentri_core::Profile {
         let mut profile = config.profile.clone();
-        if let Some(interest) = self
-            .cached_github_signals()
-            .and_then(|signals| signals.interest())
+        if !has_stack
+            && let Some(interest) = self
+                .cached_github_signals()
+                .and_then(|signals| signals.interest())
         {
             profile.interests.push(interest);
         }
@@ -222,7 +243,17 @@ impl Sentri {
                 ..FeedQuery::view(*view)
             })
             .collect();
-        let counts = self.store.count_each(&queries, Utc::now()).await?;
+        let mut counts = self.store.count_each(&queries, Utc::now()).await?;
+        // SQL cannot tell what matches you: those views count by scoring.
+        for (count, query) in counts.iter_mut().zip(&queries) {
+            if query.view.personal_only() {
+                let one = FeedQuery {
+                    limit: Some(1),
+                    ..query.clone()
+                };
+                *count = self.feed_page(&one).await?.total;
+            }
+        }
         Ok(views.iter().copied().zip(counts).collect())
     }
 
@@ -231,16 +262,19 @@ impl Sentri {
         let item = self.store.get(id).await?;
         let affinity = self.affinity().await?;
         let config = self.config();
-        let mut ranked = rank(
-            vec![item],
-            &FeedQuery::default(),
-            &config.profile,
-            &config.discovery,
-            &config.scoring,
-            &affinity,
-            Utc::now(),
-        );
-        Ok(ranked.remove(0))
+        // The same profile as the feed, so the explanation matches the order.
+        let stack = self.feed_stack().await;
+        let profile = self.personal_profile(&config, stack.is_some());
+        let scorer = Scorer {
+            profile: &profile,
+            discovery: &config.discovery,
+            weights: &config.scoring,
+            affinity: &affinity,
+            stack: stack.as_ref(),
+            now: Utc::now(),
+        };
+        let relevance = scorer.score(&item.opportunity);
+        Ok(Ranked { item, relevance })
     }
 
     async fn affinity(&self) -> Result<Affinity, AppError> {

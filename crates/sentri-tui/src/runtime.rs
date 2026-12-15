@@ -427,7 +427,10 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         }
         Effect::Collect => execute_collect(app, tx),
         Effect::LoadProfile => load_profile(app, tx),
-        github @ (Effect::LoadGitHub | Effect::AutoSyncGitHub | Effect::SyncGitHub) => {
+        github @ (Effect::LoadGitHub
+        | Effect::AutoSyncGitHub
+        | Effect::SyncGitHub
+        | Effect::SetGitHubExclusion(..)) => {
             execute_github(app, &github, tx);
         }
         oss @ (Effect::LoadOpenSource
@@ -657,8 +660,9 @@ fn execute_github(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
                 let _ = tx.send(msg);
             }
             Effect::AutoSyncGitHub => {
+                let hours = app.config().github.auto_sync_hours;
                 let due = app
-                    .github_sync_due(chrono::Duration::hours(sentri_app::github::AUTO_SYNC_HOURS))
+                    .github_sync_due(chrono::Duration::hours(i64::from(hours)))
                     .await
                     .unwrap_or(false);
                 if due {
@@ -667,6 +671,24 @@ fn execute_github(app: Sentri, effect: &Effect, tx: UnboundedSender<Msg>) {
                 }
             }
             Effect::SyncGitHub => sync_github(&app, &tx).await,
+            Effect::SetGitHubExclusion(kind, key, exclude) => {
+                let what = match kind {
+                    sentri_app::ExclusionKind::Repo => "repository",
+                    sentri_app::ExclusionKind::Tech => "technology",
+                };
+                let result = app
+                    .set_github_exclusion(kind, &key, exclude)
+                    .await
+                    .map(|_| {
+                        if exclude {
+                            format!("Excluded {what} {key} from the analysis and recommendations")
+                        } else {
+                            format!("{key} counts again in the analysis")
+                        }
+                    })
+                    .map_err(|e| format!("Could not change the exclusion: {e}"));
+                let _ = tx.send(Msg::GitHubExcluded(result));
+            }
             _ => {}
         }
     });

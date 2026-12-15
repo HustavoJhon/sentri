@@ -28,6 +28,9 @@ defecto) en modo WAL.
   como locales, y las de oportunidades con fecha confirmada) y crea
   `google_calendars`, `calendar_conflicts` y `app_meta`. Un test migra una
   base en versión 10 con entradas y comprueba que se conservan.
+- 0012 crea `github_exclusions` y `github_match_profile`; no toca las
+  existentes (un test migra una base en versión 11 con repositorios y
+  seguimientos, y comprueba que se conservan).
 
 ## Modelo
 
@@ -65,6 +68,13 @@ Tablas que llegarán con sus fases (en migraciones nuevas): `applications`
 | `github_issues` | Caché de issues encontrados: issue saneado en JSON, lenguaje de la búsqueda, primera y última vez visto. Los no marcados se borran a los 30 días sin verse. |
 | `github_issue_marks` | Tus decisiones por issue: `saved` / `dismissed` y nota. Nunca se borran por una sincronización. |
 | `github_sync_resources` | Por cuenta y recurso (`stars`, `activity`, `issues`): última sincronización, error, *back-off* y la cuota propia del recurso (búsqueda). La cuota *core* sigue en `github_sync`. |
+
+### GitHub matching (0012)
+
+| Tabla | Contenido |
+|---|---|
+| `github_exclusions` | Por cuenta: repositorios (`owner/name`) y tecnologías (id normalizado) que excluiste del análisis. Solo cambian por tu acción. |
+| `github_match_profile` | Por cuenta: el perfil por niveles en JSON y cuándo se calculó. Es derivado: se recalcula tras sincronizar o cambiar una exclusión. |
 
 Ninguna guarda tokens. Detalle en [github.md](github.md).
 

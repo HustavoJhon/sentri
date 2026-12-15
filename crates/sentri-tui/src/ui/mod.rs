@@ -581,6 +581,7 @@ mod tests {
                     points: 42,
                     text: "Matches interest 'AI'".into(),
                 }],
+                ..Relevance::default()
             },
         }
     }
@@ -652,10 +653,16 @@ mod tests {
             ..Project::default()
         };
         let stack = sentri_core::github::StackProfile::build(std::slice::from_ref(&project), now);
+        let profile = sentri_core::github::TechProfile::build(
+            std::slice::from_ref(&project),
+            &sentri_core::github::Exclusions::default(),
+            now,
+        );
         state.on_msg(Msg::GitHub(Box::new(sentri_app::ProjectsView {
             account: Some("me".into()),
             projects: vec![project],
             stack,
+            profile,
             now,
             ..sentri_app::ProjectsView::default()
         })));
@@ -668,7 +675,9 @@ mod tests {
         state.github.tab = crate::state::github::Tab::Stack;
         let screen = render(140, 40, &mut state);
         assert!(screen.contains("100.0%"), "{screen}");
-        assert!(screen.contains("not experience"));
+        assert!(screen.contains("predominant"), "{screen}");
+        assert!(screen.contains("never experience"));
+        assert!(screen.contains("Language of sentri"));
         for (w, h) in [(40, 10), (20, 5), (80, 24)] {
             render(w, h, &mut state);
         }
@@ -922,7 +931,7 @@ mod tests {
         row.value = "hustavojhon".into();
         assert!(state.settings.is_dirty());
 
-        let screen = render(140, 30, &mut state);
+        let screen = render(140, 32, &mut state);
         assert!(
             screen.contains("Settings       ● │"),
             "sidebar marker\n{screen}"

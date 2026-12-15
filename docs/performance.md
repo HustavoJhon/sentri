@@ -45,7 +45,7 @@ Ninguna es dependencia de SENTRI.
 |-------------|-----|
 | `scripts/bench/bench.py` | Tiempos de CLI (al estilo hyperfine) y de la TUI en un pseudo-terminal: primer frame, cargas, CPU y redibujados en reposo, latencia de teclas, memoria. Solo biblioteca estándar de Python. |
 | `cargo run --release -p sentri-storage --example perf_seed -- <db> <n>` | Base sintética con `n` ítems por el camino real de inserción; muestra el rendimiento de inserción. |
-| `cargo run --release -p sentri-app --example perf_rank -- <config>` | Mide la carga y la puntuación de todos los ítems y partes del scorer. |
+| `cargo run --release -p sentri-app --example perf_rank -- <config>` | Mide la carga y la puntuación de todos los ítems y partes del scorer, también con el perfil de GitHub (el guardado o uno sintético de 40 tecnologías). |
 | `SENTRI_LOG=sentri::perf=debug` | En el log de la TUI (`sentri.log` junto a la base): primer frame, tiempos de carga del feed y del panel. Con `=trace`, además el coste de cada frame. |
 | `perf`, `samply`, `heaptrack`, `hyperfine` | Recomendados si están disponibles; no lo estaban en la máquina de las cifras de abajo (`perf_event_paranoid = 2`, sin root), así que se usaron temporizadores por fase y el arnés. |
 
@@ -100,6 +100,12 @@ uno vacío. Dentro, `geo::located` (comparar nombres de lugar contra todos
 los países) costaba 271 ms, los términos de ubicación del perfil se
 reconstruían por ítem (65 ms por pasada, hasta dos pasadas por ítem) y cada
 palabra clave se pasaba a minúsculas otra vez para cada ítem.
+
+Con el perfil de GitHub (fase E5, 2026-12-14): puntuar 19 600 ítems
+sintéticos pasó de 75 ms a 86 ms con un perfil de 40 tecnologías
+(≈ 0,6 µs por ítem). Los nombres del perfil entran en el mismo autómata de
+búsqueda que los intereses, así que el texto de cada ítem se recorre una
+sola vez.
 
 ### Problemas encontrados
 

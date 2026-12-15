@@ -115,6 +115,20 @@ impl Project {
             .map_or(&[][..], |a| a.technologies.as_slice())
     }
 
+    /// The analysis' technologies plus those the description names (as
+    /// inferred), without repeating one already found in the code.
+    pub fn detections(&self) -> Vec<Detection> {
+        let mut out = self.technologies().to_vec();
+        if let Some(description) = &self.repo.description {
+            for d in super::tech::from_description(description) {
+                if !out.iter().any(|known| known.id == d.id) {
+                    out.push(d);
+                }
+            }
+        }
+        out
+    }
+
     /// Whether the stored analysis describes the current code.
     pub fn analysis_current(&self) -> bool {
         self.analysis

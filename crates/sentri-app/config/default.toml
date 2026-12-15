@@ -105,6 +105,9 @@ interval_minutes = 120
 # include_private = false
 # Sync My Projects when you open it and the data is older than six hours.
 # auto_sync = true
+# Hours between automatic syncs (1-168). Open Source (12 h) and
+# Contributions (6 h) never sync more often than their own minimum.
+# auto_sync_hours = 6
 
 # Calendar preferences. Google Calendar sync is not implemented yet;
 # `sentri calendar-doctor` checks the OAuth setup you can prepare today.

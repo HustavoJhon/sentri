@@ -13,6 +13,7 @@ use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::geo::{self, Reach, Region};
+use crate::github::matching::{TechProfile, Tier};
 use crate::profile::contains_term;
 use crate::{Category, Discovery, Eligibility, InteractionState, Modality, Opportunity, Profile};
 
@@ -60,6 +61,17 @@ pub struct Weights {
     pub preferred_country: i32,
     /// In, or open to, one of `discovery.regions`.
     pub preferred_region: i32,
+    /// Per technology of your projects named by the item, by tier (see
+    /// `sentri_core::github::matching`); the best three add up.
+    pub stack_predominant: i32,
+    pub stack_recurrent: i32,
+    pub stack_detected: i32,
+    pub stack_mentioned: i32,
+    pub stack_topic: i32,
+    /// Extra when one of its repositories had a recent push.
+    pub stack_active: i32,
+    /// Maximum contribution of your stack.
+    pub stack_cap: i32,
 }
 
 impl Default for Weights {
@@ -90,6 +102,13 @@ impl Default for Weights {
             remote_open: 5,
             preferred_country: 6,
             preferred_region: 4,
+            stack_predominant: 12,
+            stack_recurrent: 8,
+            stack_detected: 4,
+            stack_mentioned: 2,
+            stack_topic: 3,
+            stack_active: 2,
+            stack_cap: 24,
         }
     }
 }
@@ -181,9 +200,40 @@ pub struct Reason {
 pub struct Relevance {
     pub score: i32,
     pub reasons: Vec<Reason>,
+    /// What matched, in short (technologies, interests, place, modality),
+    /// for the "Match:" line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matched: Vec<String>,
+    /// Your projects or interests matched (not only place or conditions).
+    #[serde(default)]
+    pub personal: bool,
 }
 
 impl Relevance {
+    /// Maximum names in the "Match:" line.
+    const SHOWN: usize = 5;
+
+    /// `Match: Rust + PostgreSQL + Open Source + Remote`, when the item
+    /// matches your projects or interests.
+    pub fn summary(&self) -> Option<String> {
+        (self.personal && !self.matched.is_empty()).then(|| {
+            let shown: Vec<&str> = self
+                .matched
+                .iter()
+                .take(Self::SHOWN)
+                .map(String::as_str)
+                .collect();
+            format!("Match: {}", shown.join(" + "))
+        })
+    }
+
+    fn tag(&mut self, name: impl Into<String>) {
+        let name = name.into();
+        if !self.matched.iter().any(|m| m.eq_ignore_ascii_case(&name)) {
+            self.matched.push(name);
+        }
+    }
+
     fn add(&mut self, points: i32, text: impl Into<String>) {
         if points != 0 {
             self.score += points;
@@ -202,6 +252,8 @@ pub struct Scorer<'a> {
     pub discovery: &'a Discovery,
     pub weights: &'a Weights,
     pub affinity: &'a Affinity,
+    /// Your stack, from your GitHub projects; `None` without one.
+    pub stack: Option<&'a TechProfile>,
     pub now: DateTime<Utc>,
 }
 
@@ -225,12 +277,22 @@ impl<'a> Scorer<'a> {
             .iter()
             .map(|k| terms.add(k))
             .collect();
+        let stack = self
+            .stack
+            .map(|s| {
+                s.techs
+                    .iter()
+                    .map(|t| t.terms.iter().filter_map(|term| terms.add(term)).collect())
+                    .collect()
+            })
+            .unwrap_or_default();
         let home = self.profile.home_code();
         Prepared {
             scorer: self.clone(),
             terms: terms.build(),
             keywords,
             avoid,
+            stack,
             home_city: self
                 .profile
                 .home_city
@@ -257,6 +319,8 @@ pub struct Prepared<'a> {
     keywords: Vec<Vec<Option<usize>>>,
     /// Term of each avoided keyword.
     avoid: Vec<Option<usize>>,
+    /// Terms of each technology of the stack, in profile order.
+    stack: Vec<Vec<usize>>,
     home_city: Option<String>,
     location_terms: Vec<String>,
     home: Option<&'static str>,
@@ -294,6 +358,7 @@ impl Prepared<'_> {
         let mut r = Relevance::default();
         let haystack = o.haystack();
         let found = self.terms.find(&haystack);
+        self.stack(&found, &mut r);
         self.interests(o, &found, &mut r);
         self.topic(o, &mut r);
         let mut parts = Parts {
@@ -370,12 +435,19 @@ impl Prepared<'_> {
                     w.interest_keyword * mult * n,
                     format!("Matches interest '{}' ({})", interest.name, hits.join(", ")),
                 );
+                r.personal = true;
+                if interest.name.chars().count() <= 24 {
+                    r.tag(interest.name.clone());
+                } else {
+                    hits.iter().take(2).for_each(|h| r.tag(*h));
+                }
             }
             if interest.categories.contains(&o.category) {
                 r.add(
                     w.interest_category * mult,
                     format!("{} is relevant to '{}'", o.category, interest.name),
                 );
+                r.tag(o.category.to_string());
             }
         }
     }
@@ -386,6 +458,60 @@ impl Prepared<'_> {
                 self.scorer.weights.topic,
                 format!("Matches your interest in {topic}"),
             );
+            r.personal = true;
+            r.tag(topic.to_string());
+        }
+    }
+
+    /// Technologies of your projects the item names: the best three, by
+    /// tier, up to `stack_cap`.
+    fn stack(&self, found: &[bool], r: &mut Relevance) {
+        let Some(profile) = self.scorer.stack else {
+            return;
+        };
+        let w = self.scorer.weights;
+        let mut hits: Vec<(i32, &crate::github::matching::ProfileTech)> = profile
+            .techs
+            .iter()
+            .zip(&self.stack)
+            .filter(|(_, terms)| terms.iter().any(|t| found[*t]))
+            .map(|(t, _)| {
+                let base = match t.tier {
+                    Tier::Predominant => w.stack_predominant,
+                    Tier::Recurrent => w.stack_recurrent,
+                    Tier::Detected => w.stack_detected,
+                    Tier::Mentioned => w.stack_mentioned,
+                    Tier::Topic => w.stack_topic,
+                };
+                (base + if t.active { w.stack_active } else { 0 }, t)
+            })
+            .collect();
+        if hits.is_empty() {
+            return;
+        }
+        // Stable: equal points keep the profile order (strongest tier first).
+        hits.sort_by_key(|(points, _)| -points);
+        hits.truncate(3);
+        let points: i32 = hits.iter().map(|(p, _)| p).sum::<i32>().min(w.stack_cap);
+        let named: Vec<String> = hits
+            .iter()
+            .map(|(_, t)| {
+                let active = if t.active { ", active" } else { "" };
+                format!(
+                    "{} ({}{active}: {})",
+                    t.name,
+                    t.tier.label(),
+                    t.projects.join(", ")
+                )
+            })
+            .collect();
+        r.add(
+            points,
+            format!("Matches your projects: {}", named.join("; ")),
+        );
+        r.personal = true;
+        for (_, t) in &hits {
+            r.tag(t.name.clone());
         }
     }
 
@@ -416,8 +542,14 @@ impl Prepared<'_> {
             && home_region.is_some_and(|region| here.touches(region) && !here.worldwide);
         if in_city && d.local {
             r.add(w.home_city, "Takes place in your city");
+            if let Some(city) = &self.scorer.profile.home_city {
+                r.tag(city.trim().to_owned());
+            }
         } else if in_country && d.national {
             r.add(w.home_country, "Takes place in your country");
+            if let Some(country) = &self.scorer.profile.country {
+                r.tag(country.trim().to_owned());
+            }
         } else if in_region && d.regional {
             let region = home_region.map_or("your region", Region::label);
             r.add(w.home_region, format!("Takes place in {region}"));
@@ -427,6 +559,7 @@ impl Prepared<'_> {
             && eligibility == Eligibility::Open
         {
             r.add(w.remote_open, "Remote and open to where you live");
+            r.tag("Remote");
         } else if !in_country
             && d.international
             && is_abroad(&place, o.modality)
@@ -447,6 +580,11 @@ impl Prepared<'_> {
                 w.preferred_modality,
                 format!("{} matches your preferred modality", o.modality),
             );
+            r.tag(if o.modality == Modality::Online {
+                "Remote".to_owned()
+            } else {
+                o.modality.to_string()
+            });
         }
     }
 
@@ -706,9 +844,136 @@ mod tests {
             discovery,
             weights: &w,
             affinity,
+            stack: None,
             now: now(),
         }
         .score(o)
+    }
+
+    fn stack_profile() -> TechProfile {
+        let tech = |id: &str, name: &str, tier, active, terms: &[&str]| {
+            crate::github::matching::ProfileTech {
+                id: id.into(),
+                name: name.into(),
+                kind: None,
+                tier,
+                active,
+                repos: 2,
+                projects: vec!["sentri".into(), "api".into()],
+                terms: terms.iter().map(|t| (*t).to_owned()).collect(),
+            }
+        };
+        TechProfile {
+            techs: vec![
+                tech("rust", "Rust", Tier::Predominant, true, &["rust"]),
+                tech(
+                    "postgresql",
+                    "PostgreSQL",
+                    Tier::Recurrent,
+                    false,
+                    &["postgresql", "postgres"],
+                ),
+                tech(
+                    "typescript",
+                    "TypeScript",
+                    Tier::Detected,
+                    false,
+                    &["typescript"],
+                ),
+                tech("docker", "Docker", Tier::Detected, false, &["docker"]),
+            ],
+            repos: 3,
+            built_at: None,
+        }
+    }
+
+    fn score_stack(o: &Opportunity, stack: Option<&TechProfile>) -> Relevance {
+        let p = Profile {
+            interests: Vec::new(),
+            ..profile()
+        };
+        let w = Weights::default();
+        Scorer {
+            profile: &p,
+            discovery: &Discovery::default(),
+            weights: &w,
+            affinity: &Affinity::default(),
+            stack,
+            now: now(),
+        }
+        .score(o)
+    }
+
+    #[test]
+    fn your_stack_raises_matching_items_and_says_why() {
+        let stack = stack_profile();
+        let mut o = opp("Rust backend internship", Category::Job);
+        o.summary = Some("Services in Rust and Postgres. Remote.".into());
+        o.modality = Modality::Online;
+        let with = score_stack(&o, Some(&stack));
+        let without = score_stack(&o, None);
+        // Rust: 12 + 2 (active); PostgreSQL: 8.
+        assert_eq!(with.score - without.score, 22);
+        let reason = with
+            .reasons
+            .iter()
+            .find(|r| r.text.starts_with("Matches your projects"))
+            .unwrap();
+        assert_eq!(
+            reason.text,
+            "Matches your projects: Rust (predominant, active: sentri, api); \
+             PostgreSQL (recurrent: sentri, api)"
+        );
+        assert!(with.personal);
+        assert_eq!(
+            with.summary().as_deref(),
+            Some("Match: Rust + PostgreSQL + Remote")
+        );
+        assert_eq!(
+            without.summary(),
+            None,
+            "place alone is not a personal match"
+        );
+    }
+
+    #[test]
+    fn a_remote_internship_abroad_can_match_and_a_local_item_alone_does_not() {
+        let stack = stack_profile();
+        let mut remote = opp("Rust internship", Category::Internship);
+        remote.location = Some("Berlin, Germany".into());
+        remote.modality = Modality::Online;
+        remote.eligibility = Eligibility::Open;
+        let r = score_stack(&remote, Some(&stack));
+        assert!(r.personal, "your stack, wherever it is");
+        assert_eq!(r.summary().as_deref(), Some("Match: Rust + Remote"));
+
+        let mut local = opp("Pottery meetup", Category::Meetup);
+        local.location = Some("Cusco, Peru".into());
+        let r = score_stack(&local, Some(&stack));
+        assert!(
+            r.reasons
+                .iter()
+                .any(|x| x.text == "Takes place in your city")
+        );
+        assert!(!r.personal, "being close is not a match with you");
+        assert_eq!(r.summary(), None);
+    }
+
+    #[test]
+    fn the_stack_counts_three_technologies_at_most_and_whole_words_only() {
+        let stack = stack_profile();
+        let o = opp(
+            "Rust, Postgres, TypeScript and Docker workshop",
+            Category::Course,
+        );
+        let r = score_stack(&o, Some(&stack));
+        let base = score_stack(&o, None).score;
+        assert_eq!(r.score - base, 24, "14 + 8 + 4 = 26, capped at 24");
+        let o = opp("Trusted rusty containers", Category::Course);
+        assert_eq!(
+            score_stack(&o, Some(&stack)).score,
+            score_stack(&o, None).score
+        );
     }
 
     #[test]
@@ -854,6 +1119,7 @@ mod tests {
             discovery,
             weights: &w,
             affinity: &Affinity::default(),
+            stack: None,
             now: now(),
         }
         .score(o)

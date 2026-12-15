@@ -1120,6 +1120,7 @@ mod tests {
                     points: 55,
                     text: "Rust".into(),
                 }],
+                ..Relevance::default()
             },
         }
     }

@@ -14,17 +14,20 @@
 //! reset time. Only `GET` requests are made.
 
 use chrono::{DateTime, Duration, Utc};
-use sentri_core::github::{Analysis, Project, Recommendation, StackProfile, insights, tech};
+use sentri_core::github::{
+    Analysis, Exclusions, Project, Recommendation, StackProfile, TechProfile, insights, tech,
+};
 use sentri_core::{FeedQuery, FeedView, SortOrder};
 use sentri_sources::github_api::{Answer, PER_PAGE};
 use sentri_sources::{FetchError, GitHubApi, RateLimit, Validators, Visibility};
-use sentri_storage::{GitHubSync, HttpValidators};
+use sentri_storage::{ExclusionKind, GitHubSync, HttpValidators};
 
 use crate::secrets::{Token, TokenSource};
 use crate::{AppError, GitHubSignals, Sentri};
 
-/// Opening the section syncs when the last sync is older than this.
-pub const AUTO_SYNC_HOURS: i64 = 6;
+/// Opening the section syncs when the last sync is older than this, by
+/// default (`github.auto_sync_hours`).
+pub const AUTO_SYNC_HOURS: u32 = 6;
 /// Startup refreshes the listing (for ranking signals) at most this often.
 pub const LIST_REFRESH_HOURS: i64 = 24;
 /// An unchanged repository is analyzed again after this many days.
@@ -131,8 +134,13 @@ pub struct TokenCheck {
 pub struct ProjectsView {
     /// The configured username (`None` when not configured).
     pub account: Option<String>,
+    /// Every repository, excluded ones too (so they can be included again).
     pub projects: Vec<Project>,
+    /// Without excluded repositories and technologies.
     pub stack: StackProfile,
+    /// What the feed matches (tiers), without exclusions.
+    pub profile: TechProfile,
+    pub exclusions: Exclusions,
     pub recommendations: Vec<Recommendation>,
     pub sync: GitHubSync,
     pub token: TokenStatus,
@@ -148,6 +156,18 @@ impl ProjectsView {
             .filter(|p| !p.repo.fork && p.missing_since.is_none() && !p.analysis_current())
             .count()
     }
+}
+
+/// Repositories and stack the analysis uses: without excluded repositories
+/// and technologies.
+pub(crate) fn analysis_input(
+    projects: Vec<Project>,
+    exclusions: &Exclusions,
+    now: DateTime<Utc>,
+) -> (Vec<Project>, StackProfile) {
+    let analyzed = exclusions.projects(projects);
+    let stack = exclusions.stack(StackProfile::build(&analyzed, now));
+    (analyzed, stack)
 }
 
 fn needs_analysis(p: &Project, now: DateTime<Utc>) -> bool {
@@ -317,7 +337,9 @@ impl Sentri {
             .store()
             .github_projects_since(&account, growth_since(now))
             .await?;
-        let stack = StackProfile::build(&projects, now);
+        let exclusions = self.store().github_exclusions(&account).await?;
+        let (analyzed, stack) = analysis_input(projects.clone(), &exclusions, now);
+        let profile = TechProfile::build(&projects, &exclusions, now);
         let ctx = insights::Context {
             now,
             interests: config
@@ -329,12 +351,14 @@ impl Sentri {
                 .collect(),
             local: self.local_matches(&stack, now).await?,
         };
-        let recommendations = insights::recommend(&projects, &stack, &ctx);
+        let recommendations = insights::recommend(&analyzed, &stack, &ctx);
         Ok(ProjectsView {
             sync: self.store().github_sync(&account).await?,
             account: Some(account),
             projects,
             stack,
+            profile,
+            exclusions,
             recommendations,
             token,
             include_private: config.github.include_private,
@@ -437,7 +461,7 @@ impl Sentri {
                     ..GitHubSync::default()
                 };
                 self.store().save_github_sync(&sync).await?;
-                self.write_signals(&account).await;
+                self.refresh_profiles(&account).await;
                 Ok(report)
             }
             Err(error) => {
@@ -659,20 +683,73 @@ impl Sentri {
         })
     }
 
-    /// Ranking signals (languages, topics, recurrent technologies) from the
-    /// stored repositories, written to the cache the feed reads.
-    async fn write_signals(&self, account: &str) {
+    /// Rebuilds what the feed matches from the stored repositories: the
+    /// technology profile (SQLite) and the older signals cache. Failures
+    /// only leave the previous profile in place.
+    pub(crate) async fn refresh_profiles(&self, account: &str) {
+        if let Err(error) = self.rebuild_profiles(account).await {
+            tracing::debug!(%error, "could not rebuild the GitHub profile");
+        }
+    }
+
+    async fn rebuild_profiles(&self, account: &str) -> Result<TechProfile, AppError> {
         let now = Utc::now();
-        let Ok(projects) = self
+        let projects = self
             .store()
-            .github_projects_since(account, growth_since(now))
-            .await
-        else {
-            return;
+            .github_projects_since(account, now.date_naive())
+            .await?;
+        let exclusions = self.store().github_exclusions(account).await?;
+        let profile = TechProfile::build(&projects, &exclusions, now);
+        self.store()
+            .save_match_profile(account, &profile, now)
+            .await?;
+        let (analyzed, stack) = analysis_input(projects, &exclusions, now);
+        self.save_github_signals(account, &GitHubSignals::from_projects(&analyzed, &stack));
+        Ok(profile)
+    }
+
+    /// The technology profile the feed matches: the stored one, or built
+    /// once from stored repositories (databases from before it existed).
+    /// `None` without an account or repositories. Never uses the network.
+    pub async fn match_profile(&self) -> Result<Option<TechProfile>, AppError> {
+        let Some(account) = self.github_account() else {
+            return Ok(None);
         };
-        let stack = StackProfile::build(&projects, now);
-        let signals = GitHubSignals::from_projects(&projects, &stack);
-        self.save_github_signals(account, &signals);
+        if let Some(profile) = self.store().match_profile(&account).await? {
+            return Ok(Some(profile).filter(|p| !p.is_empty()));
+        }
+        if self.store().github_projects(&account).await?.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(self.rebuild_profiles(&account).await?).filter(|p| !p.is_empty()))
+    }
+
+    pub async fn github_exclusions(&self) -> Result<Exclusions, AppError> {
+        let account = self.require_account()?;
+        Ok(self.store().github_exclusions(&account).await?)
+    }
+
+    /// Leaves a repository or technology out of the analysis (or brings it
+    /// back) and rebuilds the profile. Returns whether anything changed.
+    pub async fn set_github_exclusion(
+        &self,
+        kind: ExclusionKind,
+        key: &str,
+        excluded: bool,
+    ) -> Result<bool, AppError> {
+        let account = self.require_account()?;
+        let key = match kind {
+            ExclusionKind::Repo => key.trim().to_owned(),
+            ExclusionKind::Tech => sentri_core::github::matching::tech_key(key),
+        };
+        let changed = self
+            .store()
+            .set_github_exclusion(&account, kind, &key, excluded, Utc::now())
+            .await?;
+        if changed {
+            self.rebuild_profiles(&account).await?;
+        }
+        Ok(changed)
     }
 }
 

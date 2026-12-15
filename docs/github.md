@@ -4,7 +4,9 @@ La sección **GitHub** de la TUI (y `sentri github …` en la CLI) tiene cinco
 pestañas:
 
 - **My Projects** — *Repos · Stack · Insights*: tus repositorios, las
-  tecnologías detectadas, tu perfil técnico y recomendaciones con evidencia.
+  tecnologías detectadas, tu perfil técnico (lo que el feed usa para
+  recomendarte oportunidades, ver [Matching](#matching-de-oportunidades)) y
+  recomendaciones con evidencia.
 - **Open Source**: los proyectos que marcas con estrella o sigues en SENTRI,
   su actividad, sus releases y sugerencias ([más abajo](#open-source)).
 - **Contributions**: issues abiertos a contribuciones (*good first issue*,
@@ -18,7 +20,8 @@ pantalla; dentro de cada pestaña, `/` filtra su lista.
 
 Decisiones y alternativas descartadas:
 [ADR-0010](adr/0010-search-github-intelligence-google-calendar.md) (fase 2) y
-[ADR-0011](adr/0011-open-source-and-contributions.md) (fase 3).
+[ADR-0011](adr/0011-open-source-and-contributions.md) (fase 3) y
+[ADR-0013](adr/0013-github-opportunity-matching.md) (perfil y matching).
 
 ## Configuración
 
@@ -36,6 +39,7 @@ username = "tu-usuario"
 | `token_env` | Alternativa al llavero: nombre de una variable de entorno con el token. Si la variable existe y no está vacía, **tiene prioridad** sobre el llavero. Si pegas un token en esta clave por error, `sentri config check` lo rechaza sin repetirlo. |
 | `include_private` | Lista también tus repositorios privados. Necesita un token (llavero o variable); sin token encontrado se listan solo los públicos y la cabecera lo avisa. |
 | `auto_sync` | Sincroniza al abrir la sección si los datos tienen más de 6 h (una vez por sesión). |
+| `auto_sync_hours` | Horas de ese intervalo (6 por defecto, 1–168). Open Source y Contributions lo usan solo si es mayor que su mínimo. |
 
 ### Token (opcional)
 
@@ -146,9 +150,13 @@ Cada tecnología lleva su **evidencia** y una de dos confianzas:
   característico (`Dockerfile`, `.github/workflows/*.yml`, `vite.config.ts`,
   `prisma/schema.prisma`…), la imagen de un servicio de `docker-compose`, o
   bytes de un lenguaje (≥ 1 % del repositorio, según la API de lenguajes).
-- **Inferred** (señal indirecta): un *topic* del repositorio o un *driver* de
+- **Inferred** (señal indirecta): un *topic* del repositorio, un *driver* de
   base de datos (`psycopg` sugiere PostgreSQL, pero no prueba que el proyecto
-  lo use).
+  lo use) o el **nombre en la descripción** del repositorio («API en Rust con
+  PostgreSQL»). En la descripción solo cuentan palabras completas, y los
+  nombres ambiguos en prosa (`go`, `c`, `r`, `next`, `express`, `rails`,
+  `swift`, `node`…) se ignoran: ahí solo cuentan por fichero, dependencia o
+  lenguaje.
 
 El árbol se recorre hasta 4 niveles, ignorando `node_modules`, `vendor`,
 `target`, `dist` y similares. Si GitHub trunca el árbol, se avisa. La
@@ -173,6 +181,99 @@ Solo repositorios propios (sin forks) analizados:
   otros sí.
 
 Los números son **repositorios, no experiencia**.
+
+### Niveles (lo que usa el matching)
+
+Además, cada tecnología recibe un **nivel** según en cuántos repositorios
+aparece y cómo (`sentri_core::github::matching`):
+
+| Nivel | Regla |
+|---|---|
+| predominant | un lenguaje con al menos el 25 % de tu código, o una tecnología detectada en 3+ repositorios que sean al menos el 40 % de los analizados |
+| recurrent | detectada en 2+ repositorios (un lenguaje: presente en 2+) |
+| in one project | detectada en un solo repositorio: usarla una vez no es dominarla |
+| mentioned | solo una señal indirecta (*topic*, descripción, *driver*) |
+| topic | un *topic* que no es una tecnología conocida, en 2+ repositorios (los genéricos como `api`, `cli` o `hacktoberfest` no cuentan) |
+
+Aparte, una tecnología está **activa** si alguno de sus repositorios tuvo
+push en los últimos 30 días y no está archivado. Un lenguaje cuenta en un
+repositorio desde el 1 % de su código o si es el principal.
+
+El perfil se calcula en local con lo ya guardado, se recalcula tras cada
+sincronización y al cambiar una exclusión, y se guarda en
+`github_match_profile` para que el feed no lo reconstruya en cada consulta.
+
+### Exclusiones
+
+Si un repositorio no te representa (un experimento, un trabajo de clase) o
+una tecnología está mal detectada, exclúyelos: `x` en *Repos* o en *Stack*,
+o `sentri github exclude repo owner/name` / `exclude tech react`.
+
+- Un repositorio excluido sigue en la lista (marcado *excluded*) pero no
+  cuenta para Stack, Insights, el perfil, el matching del feed ni las
+  puntuaciones de Open Source y Contributions.
+- Una tecnología excluida desaparece de todo eso aunque se siga detectando;
+  en *Stack* queda al final, marcada, para incluirla otra vez.
+- Las exclusiones se guardan en `github_exclusions` y sobreviven a cualquier
+  sincronización.
+
+## Matching de oportunidades
+
+El feed puntúa cada oportunidad con las reglas de siempre
+([ADR-0003](adr/0003-rule-based-relevance.md)) más una regla nueva que
+cruza **tu perfil** con el texto de la oportunidad (título, resumen,
+requisitos, lugar y etiquetas): se buscan los nombres de cada tecnología del
+perfil como palabras completas, en local, con la misma búsqueda que los
+intereses.
+
+| Nivel | Puntos |
+|---|---|
+| predominant | 12 |
+| recurrent | 8 |
+| in one project | 4 |
+| topic | 3 |
+| mentioned | 2 |
+| activa | +2 |
+
+Suman las 3 mejores coincidencias, con un máximo de 24 (pesos `stack_*` en
+`[scoring]`, ver [configuration.md](configuration.md#scoring)). El motivo
+dice qué coincidió, con qué nivel y en qué repositorios:
+
+```text
++24 Matches your projects: Rust (predominant, active: sentri, api); PostgreSQL (recurrent: sentri, api)
+```
+
+Y el detalle muestra un resumen de lo que coincidió contigo:
+
+```text
+Match: Rust + PostgreSQL + Open Source + Remote
+```
+
+El resumen junta tecnologías del perfil, intereses, *topics* de
+`[discovery]`, la categoría de un interés, el lugar (tu ciudad o país) y
+«Remote» si el trabajo remoto está abierto para ti. Solo aparece cuando hay
+una coincidencia **personal** (perfil, interés o *topic*): estar cerca o ser
+remoto no basta.
+
+La prioridad geográfica no cambia: tu ciudad, tu país y tu región suman
+como antes, pero **nada se excluye por estar lejos**. Una práctica remota
+en Berlín con Rust puede salir primero.
+
+No hay porcentajes de compatibilidad: la puntuación ordena el feed y cada
+punto tiene su motivo, pero no mide tu capacidad profesional.
+
+Hasta que tus repositorios se analizan por primera vez, el feed usa lo que
+dice tu perfil público (lenguajes y *topics* guardados en caché) como un
+interés más; desde entonces, el perfil por niveles lo reemplaza.
+
+### Recommended
+
+La sección **Recommended** (justo después de *Travel* en la barra lateral;
+`sentri feed --view recommended`) lista las oportunidades **futuras** con al
+menos una coincidencia personal, de más a menos relevante. Tiene las teclas
+de siempre: guardar, descartar, abrir la fuente, ver los motivos en el
+detalle y recargar. Lo descartado no aparece. Discover sigue mostrando
+todo.
 
 ## Recomendaciones (Insights)
 
@@ -208,6 +309,7 @@ externos y versiones reales, fuera de alcance.
 | `S` | Ordenar: actividad, push, estrellas, actualización, creación, nombre |
 | `r` | Sincronizar |
 | `o` | Abrir el repositorio en GitHub |
+| `x` | En Repos y Stack: excluir del análisis o incluir de nuevo |
 | `Enter` | En Insights: seguir la recomendación |
 | `Esc` | Quitar filtros |
 
@@ -360,7 +462,10 @@ marcaste se borran a los 30 días sin volver a verse; tus marcas y notas no.
 sentri github sync [--scope mine|open-source|contributions|all] [--list-only]
 sentri github auth status [--check] | set [--no-verify] | remove
 sentri github repos [--sort activity|pushed|stars|updated|created|name] [consulta…]
-sentri github stack
+sentri github stack                              # incluye los niveles del perfil
+sentri github exclude|include repo <owner/name>
+sentri github exclude|include tech <nombre>
+sentri github exclusions
 sentri github insights
 sentri github open-source [--sort activity|release|starred|stars|name] [consulta…]   # alias: oss
 sentri github issues [--sort score|updated|created|repo] [consulta…]
@@ -386,8 +491,12 @@ Migración 0010: `github_oss_repos` (proyectos de otros y su actividad),
 (caché de búsqueda), `github_issue_marks` (guardado/descartado/nota) y
 `github_sync_resources` (estado por recurso y cuota de búsqueda).
 
+Migración 0012: `github_exclusions` (repositorios y tecnologías excluidos
+por cuenta) y `github_match_profile` (el perfil por niveles en JSON).
+
 Ningún token. Borrar las cachés solo obliga a sincronizar de nuevo; tus
-decisiones están en `github_tracking` y `github_issue_marks`.
+decisiones están en `github_tracking`, `github_issue_marks` y
+`github_exclusions`.
 
 ## Limitaciones
 

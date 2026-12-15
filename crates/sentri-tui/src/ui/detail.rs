@@ -483,6 +483,9 @@ fn recommendation<'a>(theme: &Theme, r: &'a Ranked, width: usize) -> Vec<Line<'a
         heading(theme, "SENTRI recommendation", width),
         Line::from(score),
     ];
+    if let Some(summary) = r.relevance.summary() {
+        out.push(Line::from(Span::styled(summary, theme.accent())));
+    }
     let max = r
         .relevance
         .reasons

@@ -140,7 +140,7 @@ fn texts(p: &Project, field: Option<SearchField>) -> Vec<String> {
     let r = &p.repo;
     let techs = || {
         let mut out: Vec<String> = p
-            .technologies()
+            .detections()
             .iter()
             .flat_map(|d| [d.name.clone(), d.id.clone()])
             .collect();

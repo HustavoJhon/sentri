@@ -89,6 +89,11 @@ Pesos de cada regla (valores por defecto entre paréntesis):
 en `[discovery]`), `international` (4), `home_region` (6), `remote_open`
 (5), `preferred_country` (6), `preferred_region` (4).
 
+Coincidencias con tu perfil de GitHub ([github.md](github.md#matching-de-oportunidades)):
+`stack_predominant` (12), `stack_recurrent` (8), `stack_detected` (4, en un
+solo proyecto), `stack_mentioned` (2), `stack_topic` (3), `stack_active`
+(+2 si tiene push en 30 días), `stack_cap` (24, máximo de las 3 mejores).
+
 La afinidad aprendida suma señales de tus interacciones por categoría,
 etiqueta y "ofrece viaje": like +2, guardado +3, interesante +1,
 postulado/inscrito +3, descartado −3.
@@ -172,6 +177,7 @@ repetidos.
 | `token_env` | Opcional. **Nombre** de una variable de entorno con un token de solo lectura (p. ej. `SENTRI_GITHUB_TOKEN`); nunca el token. Si la variable existe, tiene prioridad sobre el llavero. |
 | `include_private` | `false` por defecto. `true` lista también tus repos privados; necesita un token (llavero o variable). |
 | `auto_sync` | `true` por defecto: sincroniza My Projects al abrir la sección si los datos tienen más de 6 h, las estrellas cada 12 h y la búsqueda de issues cada 6 h al abrir esas pestañas. |
+| `auto_sync_hours` | `6` por defecto (1–168): horas antes de la sincronización automática de My Projects. Open Source y Contributions usan este valor si es mayor que su mínimo (12 h y 6 h); nunca sincronizan más seguido que eso, para no gastar la cuota. |
 
 El token se guarda preferentemente en el llavero del sistema:
 `sentri github auth set` (entrada oculta), `sentri github auth status`,

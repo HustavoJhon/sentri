@@ -156,7 +156,7 @@ fn technologies(own: &[&Project]) -> Vec<TechUse> {
     let mut ordered: Vec<&&Project> = own.iter().collect();
     ordered.sort_by_key(|p| std::cmp::Reverse(p.repo.last_push()));
     for p in ordered {
-        for d in p.technologies() {
+        for d in p.detections() {
             if d.kind == TechKind::Language {
                 continue;
             }
