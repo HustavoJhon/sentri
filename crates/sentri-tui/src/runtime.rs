@@ -84,6 +84,10 @@ async fn event_loop(
         ));
     }
     state.announce_graphics();
+    // One small SQLite read, before the first feed load asks for them.
+    if let Some(saved) = app.saved_feed_filters().await {
+        state.restore_filters(saved);
+    }
     let (done_tx, mut done) = mpsc::unbounded_channel();
     let mut loads = Loads::new(app.clone(), config_path.clone(), done_tx);
     loads.request(&state, &Effect::Load);
@@ -229,10 +233,15 @@ impl Loads {
 
     fn start_feed(&self, state: &State) {
         let query = state.effective_query();
+        let remember = state.filters_to_remember();
         let app = self.app.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
             let _ = tx.send(Finished::Feed(load(&app, &query).await));
+            // Writes only when the filters changed.
+            if let Err(error) = app.save_feed_filters(&remember).await {
+                tracing::debug!(%error, "could not remember the feed filters");
+            }
         });
     }
 

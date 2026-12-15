@@ -833,6 +833,33 @@ impl State {
     }
 
     /// Query for the current section, including filters.
+    /// Filters kept from the last session: applied as they were, keeping
+    /// this session's section, search and page size.
+    pub fn restore_filters(&mut self, saved: FeedQuery) {
+        self.query = FeedQuery {
+            view: self.query.view,
+            text: self.query.text.clone(),
+            limit: self.query.limit,
+            ..saved
+        };
+        if filters::any_active(&self.query) {
+            self.info(
+                "Filters from your last session are on · X clears them".to_owned(),
+                Level::Info,
+            );
+        }
+    }
+
+    /// The filters to remember: the sort the user chose, not one a section
+    /// applied on its own (Call for Speakers sorts by deadline).
+    pub fn filters_to_remember(&self) -> FeedQuery {
+        let mut query = self.query.clone();
+        if let Some(previous) = self.auto_sort {
+            query.sort = previous;
+        }
+        query
+    }
+
     pub fn effective_query(&self) -> FeedQuery {
         let mut query = self.query.clone();
         query.view = match self.current() {
@@ -3005,5 +3032,41 @@ mod tests {
         assert_eq!(s.query.text.as_deref(), Some("tech:\"Rust\""));
         assert_eq!(s.query.kinds, [sentri_core::Kind::Courses]);
         assert_eq!(effects, vec![Effect::LoadFeed], "loaded once");
+    }
+
+    #[test]
+    fn restored_filters_keep_this_sessions_search_and_remember_the_chosen_sort() {
+        let mut s = State::default();
+        s.query.text = Some("rust".into());
+        s.query.limit = Some(500);
+        s.restore_filters(FeedQuery {
+            technologies: vec!["Go".into()],
+            sort: SortOrder::Newest,
+            text: Some("old search".into()),
+            ..FeedQuery::default()
+        });
+        assert_eq!(s.query.technologies, ["Go"]);
+        assert_eq!(s.query.sort, SortOrder::Newest);
+        assert_eq!(s.query.text.as_deref(), Some("rust"));
+        assert_eq!(s.query.limit, Some(500));
+        assert!(
+            s.message
+                .as_ref()
+                .is_some_and(|(m, _)| m.contains("last session"))
+        );
+
+        // Call for Speakers sorts by deadline on its own; that is not kept.
+        let cfs = Section::ALL
+            .iter()
+            .position(|x| *x == Section::Feed(FeedView::CallForSpeakers))
+            .unwrap();
+        s.query.sort = SortOrder::Relevance;
+        s.go_to(cfs);
+        assert_eq!(s.query.sort, SortOrder::Deadline);
+        assert_eq!(s.filters_to_remember().sort, SortOrder::Relevance);
+
+        let mut quiet = State::default();
+        quiet.restore_filters(FeedQuery::default());
+        assert_eq!(quiet.message, None, "nothing to announce");
     }
 }
