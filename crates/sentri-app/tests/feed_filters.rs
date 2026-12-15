@@ -79,3 +79,98 @@ async fn turning_it_off_forgets_and_bad_values_are_ignored() {
         SortOrder::Newest
     );
 }
+
+fn opportunity(slug: &str, title: &str, modality: Modality) -> sentri_core::Opportunity {
+    let url = sentri_core::CanonicalUrl::parse(&format!("https://example.com/{slug}")).unwrap();
+    let mut o = sentri_core::Opportunity::new(
+        sentri_core::SourceKind::Manual,
+        "test",
+        url.as_str(),
+        &url,
+        title,
+        chrono::Utc::now(),
+    );
+    o.category = sentri_core::Category::Job;
+    o.modality = modality;
+    o
+}
+
+#[tokio::test]
+async fn recommended_combines_with_filters_search_and_sorts() {
+    let config = Config::parse(
+        r#"
+[[profile.interests]]
+name = "Rust"
+keywords = ["rust", "tokio"]
+"#,
+        Path::new("test"),
+    )
+    .unwrap();
+    let store = Store::in_memory().await.unwrap();
+    for (slug, title, modality) in [
+        ("a", "Remote Rust engineer", Modality::Online),
+        ("b", "Rust and Go backend, on site", Modality::InPerson),
+        ("c", "Remote Go engineer", Modality::Online),
+        ("d", "Remote tokio internship", Modality::Online),
+    ] {
+        store
+            .upsert_opportunity(&opportunity(slug, title, modality))
+            .await
+            .unwrap();
+    }
+    let app = Sentri::with_store(config, store, true).unwrap();
+    let page = |q: FeedQuery| {
+        let app = app.clone();
+        async move {
+            let page = app.feed_page(&q).await.unwrap();
+            let titles: Vec<String> = page
+                .items
+                .into_iter()
+                .map(|r| r.item.opportunity.title)
+                .collect();
+            (titles, page.total)
+        }
+    };
+    let recommended = |q: FeedQuery| FeedQuery {
+        view: FeedView::Recommended,
+        limit: Some(50),
+        ..q
+    };
+
+    let (all, total) = page(recommended(FeedQuery::default())).await;
+    assert_eq!(total, 3, "Go alone matches nothing of yours: {all:?}");
+
+    let (got, total) = page(recommended(FeedQuery {
+        modalities: vec![Modality::Online],
+        technologies: vec!["rust".into()],
+        ..FeedQuery::default()
+    }))
+    .await;
+    assert_eq!((got, total), (vec!["Remote Rust engineer".to_owned()], 1));
+
+    let (got, _) = page(recommended(FeedQuery {
+        text: Some("intern".into()),
+        ..FeedQuery::default()
+    }))
+    .await;
+    assert_eq!(
+        got,
+        ["Remote tokio internship"],
+        "search inside Recommended"
+    );
+
+    let (got, _) = page(recommended(FeedQuery {
+        technologies: vec!["go".into()],
+        sort: SortOrder::Newest,
+        ..FeedQuery::default()
+    }))
+    .await;
+    assert_eq!(got, ["Rust and Go backend, on site"], "both must hold");
+
+    let (none, total) = page(recommended(FeedQuery {
+        technologies: vec!["cobol".into()],
+        ..FeedQuery::default()
+    }))
+    .await;
+    assert!(none.is_empty() && total == 0);
+}
