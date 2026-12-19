@@ -57,6 +57,17 @@ fn fake_binary(version: &str) -> String {
     )
 }
 
+/// A POSIX shell: `/bin/sh`, or the first `sh` on PATH where there is no
+/// `/bin` (Termux keeps it in `$PREFIX/bin`).
+fn posix_sh() -> PathBuf {
+    let bin_sh = PathBuf::from("/bin/sh");
+    if bin_sh.is_file() {
+        bin_sh
+    } else {
+        which("sh").expect("a POSIX sh on PATH")
+    }
+}
+
 fn installer() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../install.sh")
 }
@@ -166,7 +177,7 @@ impl Sandbox {
     fn command(&self, args: &[&str]) -> Command {
         let mut path = vec![self.tools.clone()];
         path.extend(self.path_extra.iter().cloned());
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = Command::new(posix_sh());
         cmd.arg(installer())
             .args(args)
             .env_clear()
@@ -466,6 +477,17 @@ fn a_new_bash_session_is_checked_for_the_path() {
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
     let run = sb.run(&[]);
     run.ok();
+    if which("setsid").is_none() {
+        // macOS has no setsid: with a terminal around, a shell cannot be
+        // started safely, so the installer asks for a new terminal instead.
+        let out = run.stdout();
+        assert!(
+            out.contains("Open a new terminal and run: sentri --version")
+                || out.contains("a new bash session finds ~/.local/bin"),
+            "{out}"
+        );
+        return;
+    }
     assert!(
         run.stdout()
             .contains("a new bash session finds ~/.local/bin"),
