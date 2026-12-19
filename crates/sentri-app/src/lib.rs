@@ -3,6 +3,7 @@
 //! Interfaces (TUI, CLI, daemon, future API) call into this crate instead of
 //! talking to storage or connectors directly.
 
+pub mod browser;
 pub mod calendar;
 pub mod collect;
 pub mod config;
