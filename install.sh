@@ -6,7 +6,9 @@
 #   ./install.sh --help
 #
 # Installs the `sentri` binary for the current user (no root), puts its
-# directory on PATH for bash, zsh or fish, and checks that it runs. It never
+# directory on PATH for bash, zsh or fish, and checks that it runs. Works on
+# Linux, macOS and Android inside Termux (`pkg install curl`, then the same
+# command); Windows has its own installer, install.ps1. It never
 # touches SENTRI's configuration, database or cache unless asked to with an
 # explicit --purge-* flag during --uninstall.
 #
@@ -58,7 +60,8 @@ Install
                      this system, otherwise build from source. Run from a
                      clone with Rust installed, auto builds that clone.
   --tag <vX.Y.Z>     Published release to install (default: the latest).
-  --bin-dir <dir>    Where to put `sentri` (default: ~/.local/bin).
+  --bin-dir <dir>    Where to put `sentri` (default: ~/.local/bin; in
+                     Termux $PREFIX/bin, which is already on PATH).
   --source-dir <dir> Build this checkout instead of cloning the repository.
   --update           Reinstall with the method and directory used last time.
   --no-modify-path   Never edit shell startup files; print what to add.
@@ -461,11 +464,17 @@ target=""     # release target triple, empty when none is published
 libc=""       # gnu | musl (Linux)
 
 detect_platform() {
-    local s m
+    local s m o
     s=${SENTRI_INSTALL_UNAME_S:-$(uname -s 2>/dev/null)}
     m=${SENTRI_INSTALL_UNAME_M:-$(uname -m 2>/dev/null)}
+    # Termux reports a Linux kernel; only `uname -o` tells Android apart.
+    if [ -n "${SENTRI_INSTALL_UNAME_S:-}" ]; then
+        o=${SENTRI_INSTALL_UNAME_O:-}
+    else
+        o=$(uname -o 2>/dev/null)
+    fi
     case "$s" in
-        Linux) os=linux ;;
+        Linux) if [ "$o" = Android ]; then os=android; else os=linux; fi ;;
         Darwin) os=macos ;;
         "") os=unknown ;;
         *) os=$(printf '%s' "$s" | tr 'A-Z' 'a-z') ;;
@@ -494,7 +503,20 @@ detect_platform() {
         linux/aarch64/gnu) target=aarch64-unknown-linux-gnu ;;
         macos/x86_64/) target=x86_64-apple-darwin ;;
         macos/aarch64/) target=aarch64-apple-darwin ;;
+        # Linked against Android's own libc (bionic), as Termux expects.
+        android/aarch64/) target=aarch64-linux-android ;;
+        android/x86_64/) target=x86_64-linux-android ;;
     esac
+}
+
+# Where `sentri` goes when nothing says otherwise. In Termux $PREFIX/bin is
+# on PATH from the start, so no shell file needs to change.
+default_bin_dir() {
+    if [ "$os" = android ] && [ -n "${PREFIX:-}" ] && [ -d "$PREFIX/bin" ] && [ -w "$PREFIX/bin" ]; then
+        printf '%s' "$PREFIX/bin"
+    else
+        printf '%s' "$HOME/.local/bin"
+    fi
 }
 
 distro_id=""
@@ -506,10 +528,12 @@ detect_distro() {
     fi
 }
 
-# How to install a system package on this machine: `pkg_hint <arch> <debian> <fedora> <brew>`.
+# How to install a system package on this machine:
+# `pkg_hint <arch> <debian> <fedora> <brew> [termux]` (termux defaults to debian).
 pkg_hint() {
     case "$os" in
         macos) printf 'brew install %s' "$4" ;;
+        android) printf 'pkg install %s' "${5:-$2}" ;;
         linux)
             case " $distro_id " in
                 *" arch "*) printf 'sudo pacman -S --needed %s' "$1" ;;
@@ -596,6 +620,25 @@ detect_cc() {
             return 0
         fi
     done
+}
+
+# Termux packages SENTRI relies on at run time (not only to install).
+check_termux() {
+    local certs="${PREFIX:-/data/data/com.termux/files/usr}/etc/tls/cert.pem"
+    if [ -n "${SSL_CERT_FILE:-}" ] && [ -f "$SSL_CERT_FILE" ]; then
+        row ok "certs" "$(tilde "$SSL_CERT_FILE") (SSL_CERT_FILE)"
+    elif [ -f "$certs" ]; then
+        row ok "certs" "$(tilde "$certs")"
+    else
+        row warn "certs" "no CA bundle; HTTPS will rely on Android's store"
+        note "Install it: pkg install ca-certificates"
+    fi
+    if command -v termux-open-url >/dev/null 2>&1; then
+        row ok "browser" "termux-open-url"
+    else
+        row warn "browser" "no termux-open-url: links are shown instead of opened"
+        note "Install it: pkg install termux-tools"
+    fi
 }
 
 # ------------------------------------------------------------ locations
@@ -974,7 +1017,7 @@ build_from_source() {
     if [ $rust_ok -eq 0 ]; then
         if [ -z "$rust_version" ]; then
             die $E_BUILD "Building from source needs Rust, which is not installed" \
-                "Install it from https://rustup.rs (or: $(pkg_hint rustup rustup rust rustup))," \
+                "Install it from https://rustup.rs (or: $(pkg_hint rustup rustup rust rustup rust))," \
                 "then run this installer again."
         fi
         die $E_BUILD "Rust $rust_version is too old; SENTRI needs 1.$MIN_RUST_MINOR or newer" \
@@ -982,7 +1025,7 @@ build_from_source() {
     fi
     if [ -z "$c_compiler" ]; then
         die $E_BUILD "Building from source needs a C compiler (SQLite is compiled in)" \
-            "Install one: $(pkg_hint base-devel build-essential gcc 'xcode-select --install')"
+            "Install one: $(pkg_hint base-devel build-essential gcc 'xcode-select --install' clang)"
     fi
     if dir=$(checkout_dir); then
         [ -f "$dir/crates/sentri-cli/Cargo.toml" ] ||
@@ -1056,11 +1099,13 @@ run_install() {
 
     local platform="$os $arch"
     [ -n "$libc" ] && platform="$platform ($libc)"
+    [ "$os" = android ] && platform="$platform (Termux)"
     if [ -n "$target" ]; then
         row ok "system" "$platform"
     else
         row warn "system" "$platform: no published build, only building from source"
     fi
+    [ "$os" = android ] && check_termux
     case "$user_shell" in
         bash | zsh | fish) row ok "shell" "$user_shell" ;;
         *) row warn "shell" "$user_shell (PATH will be explained, not configured)" ;;
@@ -1087,7 +1132,7 @@ run_install() {
     if [ -z "$bin_dir" ] && [ -n "$prev_bin" ]; then
         bin_dir=$(dirname "$prev_bin")
     fi
-    [ -n "$bin_dir" ] || bin_dir="$HOME/.local/bin"
+    [ -n "$bin_dir" ] || bin_dir=$(default_bin_dir)
     case "$bin_dir" in
         /*) ;;
         *) bin_dir="$(pwd)/$bin_dir" ;;
@@ -1262,7 +1307,7 @@ run_uninstall() {
     local bin path_files
     bin=$(receipt_get bin 2>/dev/null) || bin=""
     path_files=$(receipt_get path_files 2>/dev/null) || path_files=""
-    [ -n "$bin" ] || bin="${opt_bin_dir:-$HOME/.local/bin}/sentri"
+    [ -n "$bin" ] || bin="${opt_bin_dir:-$(default_bin_dir)}/sentri"
     local method
     method=$(receipt_get method 2>/dev/null) || method=""
     if [ -n "$method" ]; then

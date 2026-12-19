@@ -262,6 +262,68 @@ fn picks_the_published_build_for_each_os_and_architecture() {
     }
 }
 
+/// Termux: a Linux kernel, but Android's libc. Its `$PREFIX/bin` is on PATH
+/// already, so no shell file is touched.
+#[test]
+fn termux_installs_the_android_build_into_prefix_bin() {
+    for (m, target) in [
+        ("aarch64", "aarch64-linux-android"),
+        ("x86_64", "x86_64-linux-android"),
+    ] {
+        let mut sb = Sandbox::new();
+        let prefix = sb.home.join("../usr");
+        fs::create_dir_all(prefix.join("bin")).unwrap();
+        sb.path_extra.push(prefix.join("bin"));
+        sb.publish(target, &fake_binary("1.2.3"));
+        let prefix_s = prefix.to_str().unwrap();
+        let envs = [
+            ("SENTRI_INSTALL_UNAME_M", m),
+            ("SENTRI_INSTALL_UNAME_O", "Android"),
+            ("PREFIX", prefix_s),
+        ];
+        let run = sb.run_with(&["--method", "release"], &envs);
+        run.ok();
+        let out = run.stdout();
+        assert!(out.contains(target), "{out}");
+        assert!(out.contains("(Termux)"), "{out}");
+        assert!(prefix.join("bin/sentri").is_file());
+        assert!(!sb.installed().exists(), "not in ~/.local/bin");
+        assert!(out.contains("already on PATH"), "{out}");
+        assert_eq!(sb.read(".bashrc"), "");
+        // Missing Termux packages are named, not fatal.
+        assert!(out.contains("pkg install ca-certificates"), "{out}");
+        assert!(out.contains("pkg install termux-tools"), "{out}");
+
+        // Updating reuses $PREFIX/bin; uninstalling finds it there.
+        sb.run_with(&["--update"], &envs).ok();
+        assert!(prefix.join("bin/sentri").is_file());
+        sb.run_with(&["--uninstall"], &envs).ok();
+        assert!(!prefix.join("bin/sentri").exists());
+    }
+}
+
+#[test]
+fn termux_hints_use_pkg() {
+    let sb = Sandbox::new();
+    let prefix = sb.home.join("../usr");
+    fs::create_dir_all(prefix.join("etc/tls")).unwrap();
+    fs::write(prefix.join("etc/tls/cert.pem"), "certs").unwrap();
+    // A Termux without a published build and without Rust.
+    let run = sb.run_with(
+        &["--method", "source"],
+        &[
+            ("SENTRI_INSTALL_UNAME_M", "armv7l"),
+            ("SENTRI_INSTALL_UNAME_O", "Android"),
+            ("PREFIX", prefix.to_str().unwrap()),
+        ],
+    );
+    assert_ne!(run.code(), 0);
+    let all = run.all();
+    assert!(all.contains("pkg install rust"), "{all}");
+    assert!(!all.contains("pkg install ca-certificates"), "{all}");
+    assert!(!all.contains("sudo"), "{all}");
+}
+
 #[test]
 fn unsupported_platforms_get_no_download_and_a_clear_error() {
     for (s, m, libc) in [
