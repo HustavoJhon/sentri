@@ -57,12 +57,31 @@ pub fn valid(name: &str) -> bool {
     !rest.is_empty() && rest.len() <= 2 && part_ok(area) && rest.iter().all(|p| part_ok(p))
 }
 
-/// The system time zone: `TZ`, then the `/etc/localtime` link target.
+/// The system time zone: `TZ`, then the `/etc/localtime` link target
+/// (Linux, macOS), then Android's `persist.sys.timezone` property (Termux).
+/// `None` on Windows, whose zone names are not IANA ones: SENTRI then asks.
 pub fn detect() -> Option<String> {
     detect_from(
         std::env::var("TZ").ok().as_deref(),
         Path::new("/etc/localtime"),
     )
+    .or_else(android_property)
+}
+
+/// `getprop persist.sys.timezone`, the zone Android's settings chose.
+fn android_property() -> Option<String> {
+    if !cfg!(target_os = "android") {
+        return None;
+    }
+    let out = std::process::Command::new("getprop")
+        .arg("persist.sys.timezone")
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let zone = String::from_utf8(out.stdout).ok()?;
+    let zone = zone.trim();
+    valid(zone).then(|| zone.to_owned())
 }
 
 fn detect_from(tz: Option<&str>, localtime: &Path) -> Option<String> {
