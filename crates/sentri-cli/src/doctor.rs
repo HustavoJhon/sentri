@@ -618,15 +618,23 @@ mod tests {
         assert!(text.contains("-Purge"), "{text}");
     }
 
+    /// A PATH value in this system's syntax (`:` or `;`).
+    fn path_of(dirs: &[&str]) -> String {
+        std::env::join_paths(dirs).unwrap().into_string().unwrap()
+    }
+
     #[test]
     fn reports_a_binary_missing_from_path() {
-        let (text, problems) = report(&facts("/home/u/.cargo/bin/sentri", "/usr/bin:/bin"));
+        let (text, problems) = report(&facts(
+            "/home/u/.cargo/bin/sentri",
+            &path_of(&["/usr/bin", "/bin"]),
+        ));
         assert_eq!(problems, 1);
         assert!(text.contains("/home/u/.cargo/bin is not on PATH"));
         assert!(text.contains("cargo uninstall sentri-cli"));
         let (text, problems) = report(&facts(
             "/home/u/.cargo/bin/sentri",
-            "/usr/bin:/home/u/.cargo/bin",
+            &path_of(&["/usr/bin", "/home/u/.cargo/bin"]),
         ));
         assert_eq!(problems, 0, "{text}");
         assert!(text.contains("is on PATH"));
@@ -634,10 +642,11 @@ mod tests {
 
     #[test]
     fn finds_every_sentri_on_path_in_order() {
+        let name = format!("sentri{}", std::env::consts::EXE_SUFFIX);
         let a = tempfile::tempdir().unwrap();
         let b = tempfile::tempdir().unwrap();
         for d in [&a, &b] {
-            let p = d.path().join("sentri");
+            let p = d.path().join(&name);
             std::fs::write(&p, "#!/bin/sh\n").unwrap();
             #[cfg(unix)]
             {
@@ -645,12 +654,13 @@ mod tests {
                 std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
             }
         }
-        // Not executable: ignored.
+        // Not executable: ignored (Unix has no other way to tell).
         let c = tempfile::tempdir().unwrap();
-        std::fs::write(c.path().join("sentri"), "").unwrap();
+        #[cfg(unix)]
+        std::fs::write(c.path().join(&name), "").unwrap();
         let path = std::env::join_paths([c.path(), b.path(), a.path(), b.path()]).unwrap();
         let found = sentri_on_path(&path);
-        let canon = |d: &tempfile::TempDir| std::fs::canonicalize(d.path().join("sentri")).unwrap();
+        let canon = |d: &tempfile::TempDir| std::fs::canonicalize(d.path().join(&name)).unwrap();
         assert_eq!(found, [canon(&b), canon(&a)]);
         assert!(dir_on_path(a.path(), &path));
         assert!(!dir_on_path(Path::new("/nowhere"), &path));
