@@ -55,7 +55,7 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo build --locked -p sentri-cli
       - name: CLI smoke test
         shell: bash
@@ -125,6 +125,8 @@ jobs:
           set -eu
           SHELL=$(command -v ${{ matrix.shell }})
           export HOME="$RUNNER_TEMP/home" SHELL
+          # The runner's XDG_* point into its real home; use the throwaway one.
+          unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
           mkdir -p "$HOME"
           sh install.sh --method release --no-animation
           "$HOME/.local/bin/sentri" --version
