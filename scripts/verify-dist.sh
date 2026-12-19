@@ -13,7 +13,7 @@
 # machine, `sentri --version` prints the expected version. Every line of
 # SHA256SUMS must name an archive that exists. Exits non-zero on any problem.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+repo=$(cd "$(dirname "$0")/.." && pwd)
 
 version="" dir="" expected=()
 while [ $# -gt 0 ]; do
@@ -27,12 +27,16 @@ while [ $# -gt 0 ]; do
     shift
 done
 [ -n "$dir" ] || { echo "usage: $0 [--version X.Y.Z] [--expect <target>]... <dir>" >&2; exit 2; }
-[ -n "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+dir=$(cd "$dir" && pwd)
+[ -n "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$repo/Cargo.toml" | head -n1)
 host=$(rustc -vV 2>/dev/null | sed -n 's/^host: //p' || true)
 
 problems=0
 fail() { echo "  x $*" >&2; problems=$((problems + 1)); }
 pass() { echo "  ok $*"; }
+
+# A path for native Windows programs such as 7z (Git Bash), as is elsewhere.
+native() { if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
 
 sha256() {
     if command -v sha256sum >/dev/null; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -78,7 +82,7 @@ for archive in "${archives[@]}"; do
         if command -v unzip >/dev/null; then
             unzip -q "$archive" -d "$out" || { fail "cannot unzip"; continue; }
         else
-            (cd "$out" && 7z x -bso0 -bsp0 "$archive") || { fail "cannot unzip"; continue; }
+            7z x -bso0 -bsp0 "-o$(native "$out")" "$(native "$archive")" || { fail "cannot unzip"; continue; }
         fi
     else
         tar -xzf "$archive" -C "$out" || { fail "cannot untar"; continue; }
