@@ -109,30 +109,52 @@ deciding **which opportunity deserves your time**.
 
 ## Installation
 
+Linux, macOS and Android (Termux):
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
 
-Or from a clone: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`.
+Windows 10/11 (PowerShell):
 
-The installer works for your user only (no `sudo`) and walks through six
-visible steps: system check, install, PATH, verification and first launch.
-It puts `sentri` in `~/.local/bin`. If that directory is not on your PATH yet,
-it adds it for **bash, zsh or fish**, keeping a backup of the file and never
-adding the same line twice. It tells you when a new terminal is needed, and
-it never touches an existing configuration or database.
+```powershell
+irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
+```
+
+Or from a clone: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`
+(`.\install.ps1 -Method source` on Windows).
+
+| System | Architectures | Status |
+|---|---|---|
+| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | x86_64 used daily; both tested in CI |
+| macOS | Apple silicon, Intel | tested in CI |
+| Windows 10/11 | x86_64 | tested in CI (CLI and installer); the TUI is not yet tested on a real machine |
+| Android (Termux) | aarch64, x86_64 | x86_64 tested in a real Termux container; aarch64 builds but is experimental |
+
+What each level means, where data lives on each system and the known
+limits (for example, Termux has no keyring): [docs/platforms.md](docs/platforms.md).
+
+The installer works for your user only (no `sudo` or administrator) and walks
+through six visible steps: system check, install, PATH, verification and
+first launch. It puts `sentri` in `~/.local/bin` (`$PREFIX/bin` in Termux,
+`%LOCALAPPDATA%\Programs\sentri\bin` on Windows). If that directory is not on
+your PATH yet, it adds it for **bash, zsh or fish**, keeping a backup of the
+file and never adding the same line twice; on Windows it asks before changing
+your user PATH. It tells you when a new terminal is needed, and it never
+touches an existing configuration or database.
 
 | | |
 |---|---|
-| **Published builds** | Linux x86_64/aarch64 (glibc) and macOS, verified against `SHA256SUMS`; no Rust needed. *No version has been published yet*, so for now the installer builds from source. |
+| **Published builds** | Linux, macOS, Windows and Termux, verified against `SHA256SUMS`; no Rust needed. *No version has been published yet*, so for now the installer builds from source. |
 | **From source** | Needs Rust 1.89+ and a C compiler (SQLite is compiled in). The installer runs `cargo build --release --locked`. With Cargo directly: `cargo install --locked --path crates/sentri-cli`. Always pass `--locked`. |
 | **Check** | `sentri doctor`: binary, PATH, other copies, configuration, data, and how to update or remove it. |
-| **Update** | `sentri update` (same method and directory as last time; `--check` only prints the commands, `--no-pull` rebuilds a checkout as it is). Or `./install.sh --update`. |
-| **Uninstall** | `./install.sh --uninstall`: keeps configuration, database and cache unless you add `--purge`. |
+| **Update** | `sentri update` (same method and directory as last time; `--check` only prints the commands, `--no-pull` rebuilds a checkout as it is). Or `./install.sh --update` / `install.ps1 -Update`. |
+| **Uninstall** | `./install.sh --uninstall` / `install.ps1 -Uninstall`: keeps configuration, database and cache unless you add `--purge` / `-Purge`. |
 | **Quiet installs** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; there is no animation in CI or pipes. |
 
-Everything else, including supported systems, offline installs, exit codes
-and troubleshooting, is in [docs/installation.md](docs/installation.md).
+Everything else, including Windows and Termux details, offline installs,
+exit codes and troubleshooting, is in [docs/installation.md](docs/installation.md).
+Building from source on each system: [docs/building.md](docs/building.md).
 
 To run without installing:
 
@@ -461,12 +483,17 @@ Details and next steps: [docs/roadmap.md](docs/roadmap.md).
 ./scripts/check.sh   # fmt + clippy (-D warnings) + tests
 ```
 
-The same script runs in GitHub Actions for `main` and `dev`. Technical
+The same script runs in GitHub Actions for `main` and `dev`, together with
+builds, tests and smoke tests on Linux arm64, macOS, Windows and Android, and
+the installers on bash, zsh, fish, PowerShell 5.1 and 7. Technical
 documentation lives in [`docs/`](docs/) and is currently written in Spanish:
 
 | Document | Content |
 |---|---|
-| [Installation](docs/installation.md) | Installer, PATH, update, removal and troubleshooting |
+| [Installation](docs/installation.md) | Installers, PATH, update, removal and troubleshooting |
+| [Platforms](docs/platforms.md) | Support matrix, paths, credentials and limits per system |
+| [Building](docs/building.md) | Building from source and cross-compiling |
+| [Releases](docs/releasing.md) | Versioning, artifacts and the release workflow |
 | [Architecture](docs/architecture.md) | Layers, crates and data flow |
 | [Configuration](docs/configuration.md) | Profile, interests, scoring, sources, dashboard, cards and images |
 | [Sources](docs/sources.md) | Feasibility, policies and implementation order |
