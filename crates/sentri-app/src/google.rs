@@ -108,10 +108,7 @@ pub struct Diagnosis {
 
 /// Default location of the OAuth client file.
 pub fn default_credentials_path() -> PathBuf {
-    directories::ProjectDirs::from("", "", "sentri").map_or_else(
-        || PathBuf::from("google-oauth.json"),
-        |d| d.config_dir().join("google-oauth.json"),
-    )
+    crate::paths::config_dir().join("google-oauth.json")
 }
 
 fn check(ok: bool, label: &str, detail: impl Into<String>) -> Check {
