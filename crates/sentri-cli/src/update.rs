@@ -83,7 +83,12 @@ pub fn plan(method: &Method, pull: bool, shell: Shell) -> Result<Vec<Step>, Stri
         }
         Method::Installer(_) => Ok(vec![match shell {
             Shell::Posix => Step::new("sh", &["-c", &shell.remote_installer("--update")]),
-            Shell::PowerShell => powershell(&["-Command", &shell.remote_installer("-Update")]),
+            // The installer leaves its result in $LASTEXITCODE when it is
+            // not run from a file; pass it on as this process's exit code.
+            Shell::PowerShell => powershell(&[
+                "-Command",
+                &format!("{}; exit $LASTEXITCODE", shell.remote_installer("-Update")),
+            ]),
         }]),
         Method::Cargo => Ok(vec![Step::new(
             "cargo",
@@ -235,7 +240,11 @@ mod tests {
             steps[0].args[..4],
             ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
         );
-        assert!(steps[0].args[4].ends_with("-Update"), "{:?}", steps[0]);
+        assert!(
+            steps[0].args[4].ends_with(" -Update; exit $LASTEXITCODE"),
+            "{:?}",
+            steps[0]
+        );
 
         let dir = tempfile::tempdir().unwrap();
         // A checkout without install.ps1 cannot be updated on Windows.
