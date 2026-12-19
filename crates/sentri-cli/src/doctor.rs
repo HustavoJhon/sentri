@@ -11,9 +11,49 @@ use std::path::{Path, PathBuf};
 /// The installer, fetched from the default branch.
 pub const INSTALLER_URL: &str =
     "https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh";
+/// The Windows installer, fetched from the default branch.
+pub const INSTALLER_PS1_URL: &str =
+    "https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1";
 pub const REPO_URL: &str = "https://github.com/HustavoJhon/sentri";
 
-/// What `install.sh` recorded (`key=value` lines).
+/// Which installer and command syntax applies: `install.sh` in a POSIX
+/// shell (Linux, macOS, Termux) or `install.ps1` in `PowerShell` (Windows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shell {
+    Posix,
+    PowerShell,
+}
+
+impl Shell {
+    pub const fn current() -> Self {
+        if cfg!(windows) {
+            Self::PowerShell
+        } else {
+            Self::Posix
+        }
+    }
+
+    pub const fn installer(self) -> &'static str {
+        match self {
+            Self::Posix => "install.sh",
+            Self::PowerShell => "install.ps1",
+        }
+    }
+
+    /// Runs the published installer with `args` (e.g. `--update`).
+    pub fn remote_installer(self, flag: &str) -> String {
+        match self {
+            Self::Posix if flag.is_empty() => format!("curl -fsSL {INSTALLER_URL} | sh"),
+            Self::Posix => format!("curl -fsSL {INSTALLER_URL} | sh -s -- {flag}"),
+            Self::PowerShell if flag.is_empty() => format!("irm {INSTALLER_PS1_URL} | iex"),
+            Self::PowerShell => {
+                format!("& ([scriptblock]::Create((irm {INSTALLER_PS1_URL}))) {flag}")
+            }
+        }
+    }
+}
+
+/// What the installer recorded (`key=value` lines).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Receipt {
     /// `release` or `source`.
@@ -61,7 +101,7 @@ impl Receipt {
 /// How the running binary got where it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Method {
-    /// `install.sh`, with what it recorded.
+    /// `install.sh` or `install.ps1`, with what it recorded.
     Installer(Receipt),
     /// `cargo install` (lives in `~/.cargo/bin` or `$CARGO_HOME/bin`).
     Cargo,
@@ -86,6 +126,7 @@ pub struct Facts {
     pub database_bytes: Option<u64>,
     pub cache_dir: PathBuf,
     pub cache_exists: bool,
+    pub shell: Shell,
 }
 
 impl Facts {
@@ -99,7 +140,7 @@ impl Facts {
             .map(|t| Receipt::parse(&t));
         let cargo_bin = std::env::var_os("CARGO_HOME")
             .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cargo")))
+            .or_else(|| std::env::home_dir().map(|h| h.join(".cargo")))
             .map(|c| c.join("bin"));
         let config_exists = config_path.is_file();
         let (config_error, database, cache_dir) = match sentri_app::Config::load(config_path) {
@@ -129,6 +170,7 @@ impl Facts {
             cache_exists: cache_dir.is_dir(),
             cache_dir,
             exe,
+            shell: Shell::current(),
         }
     }
 
@@ -169,7 +211,7 @@ pub fn dir_on_path(dir: &Path, path_var: &OsStr) -> bool {
 pub fn sentri_on_path(path_var: &OsStr) -> Vec<PathBuf> {
     let mut found: Vec<PathBuf> = Vec::new();
     for dir in std::env::split_paths(path_var) {
-        let candidate = dir.join("sentri");
+        let candidate = dir.join(format!("sentri{}", std::env::consts::EXE_SUFFIX));
         if is_executable(&candidate) {
             let real = std::fs::canonicalize(&candidate).unwrap_or(candidate);
             if !found.contains(&real) {
@@ -192,32 +234,67 @@ fn is_executable(p: &Path) -> bool {
 }
 
 /// Commands that update SENTRI the way it was installed.
-pub fn update_commands(method: &Method) -> Vec<String> {
-    match method {
-        Method::Installer(r) if r.method == "source" && Path::new(&r.source).is_dir() => vec![
-            format!("cd {} && git pull", shell_quote(&r.source)),
-            "./install.sh --update".to_owned(),
-        ],
-        Method::Installer(_) => vec![format!("curl -fsSL {INSTALLER_URL} | sh -s -- --update")],
-        Method::Cargo => vec![format!(
+pub fn update_commands(method: &Method, shell: Shell) -> Vec<String> {
+    match (method, shell) {
+        (Method::Installer(r), Shell::Posix)
+            if r.method == "source" && Path::new(&r.source).is_dir() =>
+        {
+            vec![
+                format!("cd {} && git pull", shell_quote(&r.source)),
+                "./install.sh --update".to_owned(),
+            ]
+        }
+        (Method::Installer(r), Shell::PowerShell)
+            if r.method == "source" && Path::new(&r.source).is_dir() =>
+        {
+            vec![
+                format!("cd {}; git pull", ps_quote(&r.source)),
+                r".\install.ps1 -Update".to_owned(),
+            ]
+        }
+        (Method::Installer(_), Shell::Posix) => vec![shell.remote_installer("--update")],
+        (Method::Installer(_), Shell::PowerShell) => vec![shell.remote_installer("-Update")],
+        (Method::Cargo, _) => vec![format!(
             "cargo install --locked --force --git {REPO_URL} sentri-cli"
         )],
-        Method::Build => vec!["git pull && cargo build --release --locked".to_owned()],
-        Method::Unknown => vec![format!("curl -fsSL {INSTALLER_URL} | sh")],
+        (Method::Build, Shell::Posix) => {
+            vec!["git pull && cargo build --release --locked".to_owned()]
+        }
+        (Method::Build, Shell::PowerShell) => {
+            vec!["git pull; cargo build --release --locked".to_owned()]
+        }
+        (Method::Unknown, _) => vec![shell.remote_installer("")],
     }
 }
 
 /// Commands that remove the binary (never personal data).
-pub fn uninstall_commands(method: &Method) -> Vec<String> {
-    match method {
-        Method::Installer(r) if r.method == "source" && Path::new(&r.source).is_dir() => {
+pub fn uninstall_commands(method: &Method, shell: Shell) -> Vec<String> {
+    match (method, shell) {
+        (Method::Installer(r), Shell::Posix)
+            if r.method == "source" && Path::new(&r.source).is_dir() =>
+        {
             vec![format!("{}/install.sh --uninstall", shell_quote(&r.source))]
         }
-        Method::Installer(_) => vec![format!("curl -fsSL {INSTALLER_URL} | sh -s -- --uninstall")],
-        Method::Cargo => vec!["cargo uninstall sentri-cli".to_owned()],
-        Method::Build => vec!["cargo clean   # in the checkout".to_owned()],
-        Method::Unknown => vec!["delete the binary shown above".to_owned()],
+        (Method::Installer(r), Shell::PowerShell)
+            if r.method == "source" && Path::new(&r.source).is_dir() =>
+        {
+            let script = Path::new(&r.source).join("install.ps1");
+            vec![format!(
+                "& {} -Uninstall",
+                ps_quote(&script.display().to_string())
+            )]
+        }
+        (Method::Installer(_), Shell::Posix) => vec![shell.remote_installer("--uninstall")],
+        (Method::Installer(_), Shell::PowerShell) => vec![shell.remote_installer("-Uninstall")],
+        (Method::Cargo, _) => vec!["cargo uninstall sentri-cli".to_owned()],
+        (Method::Build, _) => vec!["cargo clean   # in the checkout".to_owned()],
+        (Method::Unknown, _) => vec!["delete the binary shown above".to_owned()],
     }
+}
+
+/// A `PowerShell` single-quoted string.
+fn ps_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "''"))
 }
 
 fn shell_quote(s: &str) -> String {
@@ -253,7 +330,7 @@ pub fn report(facts: &Facts) -> (String, usize) {
     let mut problems = report_binary(&mut out, facts, &method);
     let _ = writeln!(out);
     problems += report_data(&mut out, facts);
-    report_commands(&mut out, &method);
+    report_commands(&mut out, &method, facts.shell);
     if problems > 0 {
         let _ = writeln!(
             out,
@@ -270,7 +347,7 @@ fn report_binary(out: &mut String, facts: &Facts, method: &Method) -> usize {
     line(out, "ok", "binary", &facts.exe.display().to_string());
     let how = match method {
         Method::Installer(r) => {
-            let mut s = format!("install.sh ({}", r.method);
+            let mut s = format!("{} ({}", facts.shell.installer(), r.method);
             if !r.source.is_empty() {
                 let _ = write!(s, " from {}", r.source);
             }
@@ -314,15 +391,17 @@ fn report_binary(out: &mut String, facts: &Facts, method: &Method) -> usize {
                 dir.display()
             ),
         );
-        line(
-            out,
-            "",
-            "",
-            &format!(
+        let fix = match facts.shell {
+            Shell::Posix => format!(
                 "fix: run the installer again, or add `export PATH=\"{}:$PATH\"` to your shell's startup file",
                 dir.display()
             ),
-        );
+            Shell::PowerShell => format!(
+                "fix: run the installer again with -AddToPath, or add {} to your user PATH",
+                dir.display()
+            ),
+        };
+        line(out, "", "", &fix);
     }
     match on_path.first() {
         Some(first) if *first != facts.exe => {
@@ -405,22 +484,26 @@ fn report_data(out: &mut String, facts: &Facts) -> usize {
     problems
 }
 
-fn report_commands(out: &mut String, method: &Method) {
+fn report_commands(out: &mut String, method: &Method, shell: Shell) {
     let _ = writeln!(out, "\n  Update:");
-    for c in update_commands(method) {
+    for c in update_commands(method, shell) {
         let _ = writeln!(out, "    {c}");
     }
     let _ = writeln!(
         out,
         "  Uninstall (keeps configuration, database and cache):"
     );
-    for c in uninstall_commands(method) {
+    for c in uninstall_commands(method, shell) {
         let _ = writeln!(out, "    {c}");
     }
     if matches!(method, Method::Installer(_)) {
+        let flag = match shell {
+            Shell::Posix => "--purge",
+            Shell::PowerShell => "-Purge",
+        };
         let _ = writeln!(
             out,
-            "    add --purge to also delete configuration, database and cache"
+            "    add {flag} to also delete configuration, database and cache"
         );
     }
 }
@@ -443,6 +526,7 @@ mod tests {
             database_bytes: None,
             cache_dir: PathBuf::from("/home/u/.cache/sentri/images"),
             cache_exists: false,
+            shell: Shell::Posix,
         }
     }
 
@@ -484,10 +568,11 @@ mod tests {
     #[test]
     fn update_and_uninstall_follow_the_install_method() {
         let release = Method::Installer(Receipt::parse(RECEIPT));
-        assert!(update_commands(&release)[0].ends_with("| sh -s -- --update"));
-        assert!(uninstall_commands(&release)[0].ends_with("| sh -s -- --uninstall"));
+        let posix = Shell::Posix;
+        assert!(update_commands(&release, posix)[0].ends_with("| sh -s -- --update"));
+        assert!(uninstall_commands(&release, posix)[0].ends_with("| sh -s -- --uninstall"));
         assert_eq!(
-            uninstall_commands(&Method::Cargo),
+            uninstall_commands(&Method::Cargo, posix),
             ["cargo uninstall sentri-cli"]
         );
         let dir = tempfile::tempdir().unwrap();
@@ -496,8 +581,41 @@ mod tests {
             source: dir.path().display().to_string(),
             ..Receipt::default()
         });
-        assert_eq!(update_commands(&source)[1], "./install.sh --update");
-        assert!(uninstall_commands(&source)[0].ends_with("/install.sh --uninstall"));
+        assert_eq!(update_commands(&source, posix)[1], "./install.sh --update");
+        assert!(uninstall_commands(&source, posix)[0].ends_with("/install.sh --uninstall"));
+    }
+
+    #[test]
+    fn windows_gets_powershell_commands() {
+        let ps = Shell::PowerShell;
+        let release = Method::Installer(Receipt::parse(RECEIPT));
+        assert_eq!(
+            update_commands(&release, ps),
+            [format!(
+                "& ([scriptblock]::Create((irm {INSTALLER_PS1_URL}))) -Update"
+            )]
+        );
+        assert!(uninstall_commands(&release, ps)[0].ends_with(" -Uninstall"));
+        assert_eq!(
+            update_commands(&Method::Unknown, ps),
+            [format!("irm {INSTALLER_PS1_URL} | iex")]
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let source = Method::Installer(Receipt {
+            method: "source".into(),
+            source: dir.path().display().to_string(),
+            ..Receipt::default()
+        });
+        assert_eq!(update_commands(&source, ps)[1], r".\install.ps1 -Update");
+        assert!(uninstall_commands(&source, ps)[0].starts_with("& '"));
+        assert_eq!(ps_quote(r"C:\it's"), r"'C:\it''s'");
+
+        let mut f = facts("/home/u/.local/bin/sentri", "/usr/bin");
+        f.shell = ps;
+        f.receipt = Some(Receipt::parse(RECEIPT));
+        let (text, _) = report(&f);
+        assert!(text.contains("install.ps1 (release"), "{text}");
+        assert!(text.contains("-Purge"), "{text}");
     }
 
     #[test]

@@ -11,7 +11,7 @@ use std::process::Command;
 
 use anyhow::{Result, bail};
 
-use crate::doctor::{Facts, INSTALLER_URL, Method, REPO_URL};
+use crate::doctor::{Facts, Method, REPO_URL, Shell};
 
 /// One command of the plan.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,14 +56,15 @@ impl fmt::Display for Step {
 
 /// The commands that update this installation, or why it cannot be done
 /// automatically. `pull`: fetch new commits before rebuilding a checkout.
-pub fn plan(method: &Method, pull: bool) -> Result<Vec<Step>, String> {
+pub fn plan(method: &Method, pull: bool, shell: Shell) -> Result<Vec<Step>, String> {
     match method {
         Method::Installer(r) if r.method == "source" => {
             let dir = Path::new(&r.source);
-            if !dir.join("install.sh").is_file() {
+            let installer = shell.installer();
+            if !dir.join(installer).is_file() {
                 return Err(format!(
-                    "SENTRI was built from {}, which no longer holds install.sh. \
-                     Clone the repository again and run ./install.sh there.",
+                    "SENTRI was built from {}, which no longer holds {installer}. \
+                     Clone the repository again and run the installer there.",
                     r.source
                 ));
             }
@@ -71,16 +72,19 @@ pub fn plan(method: &Method, pull: bool) -> Result<Vec<Step>, String> {
             if pull {
                 steps.push(Step::new("git", &["pull", "--ff-only"]).within(dir));
             }
-            steps.push(Step::new("./install.sh", &["--update"]).within(dir));
+            steps.push(
+                match shell {
+                    Shell::Posix => Step::new("./install.sh", &["--update"]),
+                    Shell::PowerShell => powershell(&["-File", "install.ps1", "-Update"]),
+                }
+                .within(dir),
+            );
             Ok(steps)
         }
-        Method::Installer(_) => Ok(vec![Step::new(
-            "sh",
-            &[
-                "-c",
-                &format!("curl -fsSL {INSTALLER_URL} | sh -s -- --update"),
-            ],
-        )]),
+        Method::Installer(_) => Ok(vec![match shell {
+            Shell::Posix => Step::new("sh", &["-c", &shell.remote_installer("--update")]),
+            Shell::PowerShell => powershell(&["-Command", &shell.remote_installer("-Update")]),
+        }]),
         Method::Cargo => Ok(vec![Step::new(
             "cargo",
             &[
@@ -94,21 +98,30 @@ pub fn plan(method: &Method, pull: bool) -> Result<Vec<Step>, String> {
         )]),
         Method::Build => Err(
             "this binary runs from a build directory; update the checkout with \
-             `git pull && cargo build --release --locked`"
+             `git pull` and `cargo build --release --locked`"
                 .to_owned(),
         ),
         Method::Unknown => Err(format!(
             "no installation record for this binary, so it is unclear how to replace it. \
-             Install with `curl -fsSL {INSTALLER_URL} | sh` (then `sentri update` works), \
-             or replace it the way you installed it."
+             Install with `{}` (then `sentri update` works), \
+             or replace it the way you installed it.",
+            shell.remote_installer("")
         )),
     }
+}
+
+/// Windows `PowerShell` 5.1 (always present), without profile scripts and
+/// allowed to run the downloaded installer for this one process.
+fn powershell(args: &[&str]) -> Step {
+    let mut all = vec!["-NoProfile", "-ExecutionPolicy", "Bypass"];
+    all.extend_from_slice(args);
+    Step::new("powershell", &all)
 }
 
 /// `sentri update [--check] [--no-pull]`.
 pub fn run(config_path: &Path, check: bool, pull: bool) -> Result<()> {
     let facts = Facts::gather(config_path);
-    let steps = match plan(&facts.method(), pull) {
+    let steps = match plan(&facts.method(), pull, facts.shell) {
         Ok(steps) => steps,
         Err(why) => bail!("cannot update automatically: {why}"),
     };
@@ -155,7 +168,7 @@ mod tests {
     fn a_checkout_is_pulled_and_reinstalled_in_place() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("install.sh"), "").unwrap();
-        let steps = plan(&source_install(dir.path()), true).unwrap();
+        let steps = plan(&source_install(dir.path()), true, Shell::Posix).unwrap();
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[0].program, "git");
         assert_eq!(steps[0].args, ["pull", "--ff-only"]);
@@ -163,7 +176,7 @@ mod tests {
         assert_eq!(steps[1].args, ["--update"]);
         assert!(steps.iter().all(|s| s.dir.as_deref() == Some(dir.path())));
         // Without pulling: only the rebuild.
-        let steps = plan(&source_install(dir.path()), false).unwrap();
+        let steps = plan(&source_install(dir.path()), false, Shell::Posix).unwrap();
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].program, "./install.sh");
     }
@@ -171,7 +184,12 @@ mod tests {
     #[test]
     fn a_missing_checkout_is_explained_instead_of_guessed() {
         let dir = tempfile::tempdir().unwrap();
-        let err = plan(&source_install(&dir.path().join("gone")), true).unwrap_err();
+        let err = plan(
+            &source_install(&dir.path().join("gone")),
+            true,
+            Shell::Posix,
+        )
+        .unwrap_err();
         assert!(err.contains("no longer holds install.sh"), "{err}");
     }
 
@@ -181,10 +199,10 @@ mod tests {
             method: "release".into(),
             ..Receipt::default()
         });
-        let steps = plan(&release, true).unwrap();
+        let steps = plan(&release, true, Shell::Posix).unwrap();
         assert_eq!(steps[0].program, "sh");
         assert!(steps[0].args[1].ends_with("| sh -s -- --update"));
-        let steps = plan(&Method::Cargo, true).unwrap();
+        let steps = plan(&Method::Cargo, true, Shell::Posix).unwrap();
         assert_eq!(
             steps[0].to_string(),
             format!("cargo install --locked --force --git {REPO_URL} sentri-cli")
@@ -194,15 +212,41 @@ mod tests {
     #[test]
     fn build_directories_and_unknown_binaries_are_not_replaced() {
         assert!(
-            plan(&Method::Build, true)
+            plan(&Method::Build, true, Shell::Posix)
                 .unwrap_err()
                 .contains("cargo build")
         );
         assert!(
-            plan(&Method::Unknown, true)
+            plan(&Method::Unknown, true, Shell::Posix)
                 .unwrap_err()
                 .contains("no installation record")
         );
+    }
+
+    #[test]
+    fn windows_updates_through_the_powershell_installer() {
+        let release = Method::Installer(Receipt {
+            method: "release".into(),
+            ..Receipt::default()
+        });
+        let steps = plan(&release, true, Shell::PowerShell).unwrap();
+        assert_eq!(steps[0].program, "powershell");
+        assert_eq!(
+            steps[0].args[..4],
+            ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"]
+        );
+        assert!(steps[0].args[4].ends_with("-Update"), "{:?}", steps[0]);
+
+        let dir = tempfile::tempdir().unwrap();
+        // A checkout without install.ps1 cannot be updated on Windows.
+        std::fs::write(dir.path().join("install.sh"), "").unwrap();
+        let err = plan(&source_install(dir.path()), true, Shell::PowerShell).unwrap_err();
+        assert!(err.contains("install.ps1"), "{err}");
+        std::fs::write(dir.path().join("install.ps1"), "").unwrap();
+        let steps = plan(&source_install(dir.path()), false, Shell::PowerShell).unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].args[3..], ["-File", "install.ps1", "-Update"]);
+        assert_eq!(steps[0].dir.as_deref(), Some(dir.path()));
     }
 
     #[test]
