@@ -46,10 +46,16 @@ username = "tu-usuario"
 Sin token todo funciona con datos públicos: 60 peticiones/hora y 10
 búsquedas/minuto. Con token: 5000/hora y 30 búsquedas/minuto.
 
-**Dónde se guarda.** En el almacén de secretos del sistema (Secret Service de
-Linux: GNOME Keyring, KWallet), mediante el crate `secret-service` sobre
-D-Bus, en una entrada `application=sentri, service=github-token,
-account=<usuario>`:
+**Dónde se guarda.** En el almacén de secretos del sistema:
+
+- Linux: Secret Service (GNOME Keyring, KWallet), mediante el crate
+  `secret-service` sobre D-Bus, en una entrada
+  `application=sentri, service=github-token, account=<usuario>`.
+- macOS: el llavero de inicio de sesión (Keychain), servicio
+  `sentri:github-token`.
+- Windows: el Administrador de credenciales, credencial genérica
+  `sentri:github-token`, solo en este equipo.
+- Android (Termux) no tiene almacén: usa `token_env`.
 
 ```sh
 sentri github auth set        # pide el token sin eco (o lo lee de stdin)

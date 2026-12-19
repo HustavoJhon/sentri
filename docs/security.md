@@ -34,7 +34,9 @@ y limita longitudes. Las URLs de imagen solo se aceptan con `https://`.
 - Nunca en el repositorio ni en `config.toml`: la configuración solo guarda el
   **nombre** de la variable de entorno (`token_env`).
 - El token de GitHub puede guardarse en el almacén de secretos del sistema
-  (Secret Service: GNOME Keyring, KWallet) con `sentri github auth set`. Se
+  (Linux: Secret Service, es decir GNOME Keyring o KWallet; macOS: Keychain;
+  Windows: Administrador de credenciales) con `sentri github auth set`. En
+  Android (Termux) no hay almacén: solo `token_env`. Se
   lee sin eco o por stdin, nunca como argumento; no hay respaldo en texto
   plano si el llavero no está disponible.
 - El refresh token de Google Calendar vive en el mismo almacén de secretos
