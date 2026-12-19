@@ -1,12 +1,23 @@
 # Instalación
 
-`install.sh` instala SENTRI para tu usuario, sin `sudo`, y deja listo el
-comando `sentri`. Es un script POSIX `sh` sin dependencias propias: funciona
-en bash, zsh, fish o cualquier otro shell interactivo.
+SENTRI tiene dos instaladores oficiales, ambos para tu usuario y sin
+permisos de administrador:
+
+| Sistema | Instalador |
+|---|---|
+| Linux, macOS, Android (Termux) | `install.sh`: script POSIX `sh` sin dependencias propias; funciona en bash, zsh, fish o cualquier otro shell. |
+| Windows 10/11 | `install.ps1`: PowerShell 5.1 (incluido en Windows) o 7. |
+
+Los dos verifican el SHA-256 de lo que descargan, son idempotentes, detectan
+una instalación anterior, actualizan sin perder datos y nunca borran tu
+configuración ni tu base de datos salvo que lo pidas. Qué está probado en
+cada sistema: [plataformas](platforms.md).
 
 - [Instalación rápida](#instalación-rápida)
 - [Cómo decide qué instalar](#cómo-decide-qué-instalar)
 - [Sistemas compatibles y requisitos](#sistemas-compatibles-y-requisitos)
+- [Windows](#windows)
+- [Android (Termux)](#android-termux)
 - [PATH](#path)
 - [Primer inicio](#primer-inicio)
 - [Actualizar](#actualizar)
@@ -19,7 +30,22 @@ en bash, zsh, fish o cualquier otro shell interactivo.
 
 ## Instalación rápida
 
+Linux y macOS:
+
 ```sh
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
+```
+
+Android, dentro de Termux:
+
+```sh
+pkg install curl
 curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
 
@@ -66,7 +92,7 @@ resolverlo y si llegó a cambiar algo.
 |---|---|
 | `--method auto\|release\|source` | `auto` (por defecto): ver [cómo decide](#cómo-decide-qué-instalar). |
 | `--tag v0.2.0` | Versión publicada concreta (por defecto, la última). |
-| `--bin-dir <dir>` | Dónde dejar `sentri` (por defecto `~/.local/bin`). |
+| `--bin-dir <dir>` | Dónde dejar `sentri` (por defecto `~/.local/bin`; en Termux `$PREFIX/bin`). |
 | `--source-dir <dir>` | Compilar este clon en vez de clonar el repositorio. |
 | `--update` | Reinstalar con el método y el directorio de la vez anterior. |
 | `--no-modify-path` | No tocar ningún archivo del shell; solo explica qué añadir. |
@@ -88,8 +114,8 @@ descargarla sin cambiar nada.
 
 Sobre los binarios publicados:
 
-- Solo se descargan archivos de una versión existente (`sentri-<target>.tar.gz`
-  y `SHA256SUMS`). Si no hay versión, el instalador lo dice y no inventa nada.
+- Solo se descargan archivos de una versión existente (`sentri-<target>.tar.gz`,
+  `.zip` en Windows, y `SHA256SUMS`). Si no hay versión, el instalador lo dice y no inventa nada.
 - La suma SHA-256 debe coincidir con `SHA256SUMS`. Si no coincide, o el archivo
   no figura en la lista, **no se instala nada** y `auto` tampoco recurre a
   compilar: un archivo alterado es un error, no un motivo para buscar otra vía.
@@ -112,15 +138,15 @@ que muchas distribuciones no ponen en el PATH (ver [PATH](#path)).
 
 | Sistema | Binario publicado | Desde el código |
 |---|---|---|
-| Linux x86_64 (glibc): Arch, Omarchy, Debian, Ubuntu, Fedora… | sí (`x86_64-unknown-linux-gnu`) | sí |
-| Linux aarch64 (glibc) | sí (`aarch64-unknown-linux-gnu`) | sí |
-| macOS Apple silicon / Intel | sí (`aarch64-apple-darwin` / `x86_64-apple-darwin`) | sí |
+| Linux x86_64 / aarch64 (glibc ≥ 2.35): Arch, Omarchy, Debian, Ubuntu, Fedora… | sí (`x86_64-` / `aarch64-unknown-linux-gnu`) | sí |
+| macOS Apple silicon / Intel | sí (`aarch64-` / `x86_64-apple-darwin`) | sí |
+| Windows 10/11 x86_64 (y ARM64 emulado) | sí (`x86_64-pc-windows-msvc`, con `install.ps1`) | sí (Rust MSVC y Build Tools de Visual Studio) |
+| Android con Termux, aarch64 / x86_64 | sí (`aarch64-` / `x86_64-linux-android`) | sí (`pkg install rust`) |
 | Linux con musl (Alpine), otras arquitecturas, BSD | no | sí, si Rust compila allí |
-| Windows | no | no probado (usa WSL) |
 
-SENTRI se desarrolla y prueba en Arch Linux (Omarchy). En macOS, el
-instalador usa el binario nativo de Apple silicon aunque el shell corra bajo
-Rosetta.
+Nivel de prueba y limitaciones de cada uno: [plataformas](platforms.md).
+SENTRI se desarrolla en Arch Linux (Omarchy). En macOS, el instalador usa el
+binario nativo de Apple silicon aunque el shell corra bajo Rosetta.
 
 Requisitos:
 
@@ -131,11 +157,96 @@ Requisitos:
 | Compilar | Rust ≥ 1.89 ([rustup](https://rustup.rs)), un compilador de C (SQLite va dentro del binario) y `git` si no ejecutas desde un clon. |
 
 Si falta algo, el instalador indica cómo instalarlo según tu distribución
-(`pacman`, `apt`, `dnf`, `zypper`, `apk` o `brew`).
+(`pacman`, `apt`, `dnf`, `zypper`, `apk`, `brew` o, en Termux, `pkg`).
+
+## Windows
+
+```powershell
+irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
+```
+
+Para leerlo antes, o para pasarle opciones:
+
+```powershell
+irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 -OutFile install.ps1
+notepad install.ps1
+powershell -ExecutionPolicy Bypass -File .\install.ps1 -AddToPath
+# o, sin guardar el archivo:
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1))) -AddToPath
+```
+
+Las mismas seis etapas que `install.sh`. Diferencias:
+
+- Instala `sentri.exe` en `%LOCALAPPDATA%\Programs\sentri\bin`, sin
+  permisos de administrador.
+- **El PATH solo cambia con tu autorización**: pregunta
+  `Add … to your user PATH? [Y/n]`; con `-AddToPath` no pregunta, con
+  `-NoModifyPath` nunca lo toca. Escribe en el PATH *de usuario* respetando
+  las entradas con `%VARIABLES%`, y avisa a Windows para que las terminales
+  nuevas lo vean sin cerrar sesión. En la ventana actual también queda
+  disponible.
+- Descarga `sentri-x86_64-pc-windows-msvc.zip` y `SHA256SUMS`, comprueba el
+  SHA-256 con `Get-FileHash` y muestra el progreso real de la descarga.
+- Un `sentri.exe` en uso no se puede sobrescribir: el instalador lo renombra
+  a `sentri.old.exe` (Windows sí lo permite) y lo borra la próxima vez.
+- Con `irm | iex` nunca cierra tu ventana de PowerShell: deja el resultado en
+  `$LASTEXITCODE`.
+- Desde un clon con Rust (`-Method source`) compila con
+  `cargo build --release --locked`; necesita el toolchain MSVC de Rust y las
+  Build Tools de Visual Studio (carga de trabajo C++).
+
+| Opción | Efecto |
+|---|---|
+| `-Method auto\|release\|source` | Como en `install.sh`. |
+| `-Tag v1.0.0` | Versión concreta (por defecto, la última). |
+| `-InstallDir <dir>` | Otra carpeta para `sentri.exe`. |
+| `-SourceDir <dir>` | Compilar este clon. |
+| `-Update` | Reinstalar con el método y la carpeta de la vez anterior. |
+| `-AddToPath` / `-NoModifyPath` | Añadir al PATH sin preguntar / no tocarlo nunca. |
+| `-NoAnimation`, `-NoColor`, `-Quiet` | Igual que en `install.sh`. |
+| `-Uninstall [-PurgeConfig] [-PurgeData] [-PurgeCache] [-Purge]` | Ver [desinstalar](#desinstalar). |
+| `-Help` | Ayuda. |
+
+La animación de Observer Ward aparece en Windows Terminal y en PowerShell 7
+(terminales con secuencias VT), con al menos 72 columnas, fuera de CI y sin
+`NO_COLOR`/`SENTRI_NO_ANIMATION`. Sin UTF-8 en la consola usa símbolos
+ASCII. Los códigos de salida son los mismos que los de `install.sh`.
+
+## Android (Termux)
+
+```sh
+pkg upgrade
+pkg install curl
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
+```
+
+`install.sh` reconoce Termux (`uname -o` = `Android`) y entonces:
+
+- descarga el binario para Android (`aarch64-linux-android` o
+  `x86_64-linux-android`), nunca el de Linux con glibc, que no arrancaría;
+- lo deja en `$PREFIX/bin`, que ya está en el PATH: **no modifica ningún
+  archivo del shell**;
+- comprueba los paquetes que SENTRI usa al ejecutarse: `ca-certificates`
+  (HTTPS) y `termux-tools` (`termux-open-url` para abrir enlaces), y dice con
+  `pkg install …` cómo añadirlos si faltan;
+- sus mensajes de ayuda usan `pkg`, nunca `sudo`.
+
+Para compilar en el teléfono en lugar de descargar:
+
+```sh
+pkg upgrade
+pkg install rust git
+git clone https://github.com/HustavoJhon/sentri.git && cd sentri
+./install.sh
+```
+
+Limitaciones (sin llavero, Google Calendar no disponible, GitHub con
+`token_env`): [plataformas](platforms.md#android-termux).
 
 ## PATH
 
-SENTRI se instala en `~/.local/bin/sentri`. Que exista el archivo no basta:
+En Linux y macOS SENTRI se instala en `~/.local/bin/sentri` (en Termux,
+`$PREFIX/bin`; en Windows, ver [arriba](#windows)). Que exista el archivo no basta:
 el directorio tiene que estar en el `PATH` para que `sentri` funcione en
 cualquier terminal. El instalador:
 
@@ -230,9 +341,19 @@ curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh 
 git pull && ./install.sh --update
 ```
 
+En Windows, `sentri update` ejecuta `install.ps1 -Update`. A mano:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1))) -Update
+```
+
 Si instalaste con `cargo install`:
 `cargo install --locked --force --git https://github.com/HustavoJhon/sentri sentri-cli`.
 `sentri doctor` muestra el comando correcto para tu caso.
+
+Actualizar nunca toca la configuración, la base de datos, la caché ni las
+credenciales; las migraciones de la base de datos conservan tus datos. Las
+rutas de Linux son las mismas que en todas las versiones anteriores.
 
 ## Desinstalar
 
@@ -254,7 +375,22 @@ personales se conservan** salvo que lo pidas expresamente:
 | `--purge` | Las tres | | |
 
 Se respetan `XDG_CONFIG_HOME`, `XDG_DATA_HOME` y `XDG_CACHE_HOME`. Una base de
-datos movida con `database = ...` en `config.toml` nunca se borra.
+datos movida con `database = ...` en `config.toml` nunca se borra. En Termux
+las rutas son las de Linux.
+
+En Windows:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1))) -Uninstall
+```
+
+Borra `sentri.exe`, la entrada del PATH **solo si la añadió el instalador** y
+su registro. Con `-PurgeConfig` (`%APPDATA%\sentri`), `-PurgeData`
+(`%LOCALAPPDATA%\sentri\data`), `-PurgeCache` (`%LOCALAPPDATA%\sentri\cache`)
+o `-Purge` borra también tus datos. Las credenciales quedan en el
+Administrador de credenciales (`sentri:*`) hasta que las quites con
+`sentri github auth remove` / `sentri calendar auth disconnect` o desde el
+panel de Windows.
 
 Si instalaste con `cargo install`, el instalador no la toca y te indica
 `cargo uninstall sentri-cli`.
@@ -327,7 +463,12 @@ anterior y sale con código 130.
   SENTRI_INSTALL_RELEASES_URL="file://$PWD/releases" ./install.sh --method release
   ```
 
-  La verificación SHA-256 se hace igual.
+  La verificación SHA-256 se hace igual. En Windows:
+
+  ```powershell
+  $env:SENTRI_INSTALL_RELEASES_URL = ([Uri](Resolve-Path .\releases).Path).AbsoluteUri
+  .\install.ps1 -Method release
+  ```
 
 ## Solución de problemas
 
@@ -343,6 +484,14 @@ anterior y sale con código 130.
 | `Checksum mismatch` | El archivo descargado no es el publicado. No se instaló nada; repite más tarde y, si persiste, abre un issue. |
 | `No published build for …` | Tu plataforma no tiene binario: `./install.sh --method source`. |
 | `… is not writable` | Elige un directorio tuyo: `--bin-dir ~/bin`. El instalador nunca usa `sudo`. |
+| Termux: `CANNOT LINK EXECUTABLE "cargo": library "libssl.so.4" not found` | Paquetes a medio actualizar: `pkg upgrade` y repite. |
+| Termux: `sentri: not found` tras copiar un binario de Linux | Ese binario usa glibc. Instala con `install.sh`, que elige el de Android. |
+| Termux: `invalid peer certificate` | Faltan autoridades: `pkg install ca-certificates`. |
+| Termux: `the system keyring is not available` | Android no tiene llavero para Termux: usa `token_env` para GitHub; Google Calendar no está disponible. |
+| Windows: `running scripts is disabled on this system` | Usa `irm … \| iex` o `powershell -ExecutionPolicy Bypass -File .\install.ps1`: solo afecta a ese proceso. |
+| Windows: `sentri` no se reconoce tras instalar | Si no autorizaste el PATH, vuelve a ejecutar el instalador con `-AddToPath`. Si lo autorizaste, abre una terminal nueva. |
+| Windows: `Cannot remove … sentri.exe` al desinstalar | SENTRI está abierto: ciérralo y repite. |
+| Windows: `Could not reach …` con proxy o TLS antiguo | El instalador activa TLS 1.2; revisa el proxy (`$env:HTTPS_PROXY`) o descarga el `.zip` y `SHA256SUMS` y usa `SENTRI_INSTALL_RELEASES_URL` (ver [sin conexión](#sin-conexión)). |
 
 ### Códigos de salida
 
@@ -360,17 +509,17 @@ anterior y sale con código 130.
 
 ## Publicar una versión (mantenedores)
 
-1. Sube `version` en `Cargo.toml` y haz commit.
-2. Crea y sube la etiqueta: `git tag v0.2.0 && git push origin v0.2.0`.
-3. `.github/workflows/release.yml` compila y prueba los cuatro targets,
-   empaqueta cada uno con `scripts/package-release.sh` y crea un **borrador**
-   de release con los `.tar.gz` y `SHA256SUMS`.
-4. Revisa el borrador en GitHub y publícalo a mano. Desde ese momento,
-   `install.sh` lo descarga.
+El proceso completo (versionado semántico, etiquetas, ensayo sin publicar,
+borrador y validaciones) está en [releases](releasing.md).
 
-Para empaquetar en local sin publicar nada:
-`scripts/package-release.sh --out dist`.
+Para empaquetar y verificar en local sin publicar nada:
+
+```sh
+scripts/package-release.sh --out dist
+scripts/verify-dist.sh dist
+```
 
 Las pruebas del instalador (`crates/sentri-cli/tests/installer.rs`) ejecutan
 `install.sh` con un HOME, un TMPDIR y un PATH temporales, y releases falsas
-servidas por `file://`. No usan red ni tocan tu HOME.
+servidas por `file://`. No usan red ni tocan tu HOME. `install.ps1` se prueba
+de la misma forma en el CI de Windows (`.github/workflows/ci.yml`).
