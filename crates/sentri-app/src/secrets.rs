@@ -102,6 +102,10 @@ pub enum Service {
 
 impl Service {
     /// The `service` attribute of the keyring item.
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     const fn attribute(self) -> &'static str {
         match self {
             Self::GitHub => "github-token",
@@ -118,6 +122,10 @@ impl Service {
         }
     }
 
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     fn token(self, text: &str) -> Option<Token> {
         match self {
             Self::GitHub => Token::new(text),
@@ -256,6 +264,10 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Item attributes: they identify one of SENTRI's credentials (`service`)
 /// for one account.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    allow(dead_code)
+)]
 const APPLICATION: &str = "sentri";
 
 #[cfg(target_os = "linux")]
