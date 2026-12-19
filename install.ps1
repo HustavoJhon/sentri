@@ -787,12 +787,22 @@ function Invoke-Uninstall {
     $dir = Split-Path -Parent $bin
     if (Test-Path -LiteralPath $bin) {
         if ((Get-VersionLine $bin) -like 'sentri *') {
-            try {
-                Remove-Item -LiteralPath $bin -Force
-                Row ok 'binary' "removed $(Tilde $bin)"
-            } catch {
+            # A program that just ran, or that an antivirus is still scanning,
+            # keeps its file locked for a moment: retry for a few seconds
+            # before blaming a running SENTRI.
+            $removed = $false
+            for ($try = 1; $try -le 20 -and -not $removed; $try++) {
+                try {
+                    Remove-Item -LiteralPath $bin -Force -ErrorAction Stop
+                    $removed = $true
+                } catch {
+                    Start-Sleep -Milliseconds 250
+                }
+            }
+            if (-not $removed) {
                 Fail $E_FAIL "Cannot remove $(Tilde $bin)" 'Close every running SENTRI (it may be in use) and retry.'
             }
+            Row ok 'binary' "removed $(Tilde $bin)"
         } else {
             Row warn 'binary' "$(Tilde $bin) does not look like SENTRI; left in place"
         }
