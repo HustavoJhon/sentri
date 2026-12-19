@@ -62,7 +62,7 @@ if [ -n "$exe" ]; then
         (cd "$stage" && powershell -NoProfile -Command \
             "Compress-Archive -Path '$name' -DestinationPath '$(cygpath -w "$archive" 2>/dev/null || echo "$archive")'")
     fi
-elif tar --version 2>/dev/null | grep -q GNU; then
+elif grep -q GNU < <(tar --version 2>/dev/null); then
     # Reproducible ordering, owner and timestamps where GNU tar allows it.
     archive="$out/$name.tar.gz"
     tar --sort=name --owner=0 --group=0 --numeric-owner --mtime='@0' \

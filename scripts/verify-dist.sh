@@ -44,7 +44,7 @@ archives=("$dir"/sentri-*.tar.gz "$dir"/sentri-*.zip)
 [ ${#archives[@]} -gt 0 ] || { echo "no archives in $dir" >&2; exit 1; }
 
 # Every checksum line names a file that is here.
-while read -r sum file; do
+while read -r _ file; do
     file=${file#\*}
     [ -n "$file" ] || continue
     [ -f "$dir/$file" ] || fail "SHA256SUMS lists $file, which is missing"
@@ -101,10 +101,10 @@ done
 
 if [ ${#expected[@]} -gt 0 ]; then
     for t in "${expected[@]}"; do
-        printf '%s\n' "${found_targets[@]}" | grep -qx -- "$t" || fail "missing archive for $t"
+        grep -qx -- "$t" < <(printf '%s\n' "${found_targets[@]}") || fail "missing archive for $t"
     done
     for t in "${found_targets[@]}"; do
-        printf '%s\n' "${expected[@]}" | grep -qx -- "$t" || fail "unexpected archive for $t"
+        grep -qx -- "$t" < <(printf '%s\n' "${expected[@]}") || fail "unexpected archive for $t"
     done
 fi
 

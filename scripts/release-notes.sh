@@ -15,7 +15,7 @@ case "$tag" in
     *) echo "tag must look like vX.Y.Z, got '$tag'" >&2; exit 2 ;;
 esac
 version=${tag#v}
-if ! printf '%s' "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'; then
+if ! [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
     echo "$tag is not a semantic version (vMAJOR.MINOR.PATCH)" >&2
     exit 2
 fi

@@ -30,7 +30,7 @@ problems=0
 step() { printf '\n> %s\n' "$*"; }
 expect() {
     # expect <what> <needle> <text>
-    if printf '%s' "$3" | grep -qF -- "$2"; then echo "  ok $1"; else echo "  x $1: no '$2' in:"; printf '%s\n' "$3" | sed 's/^/    /'; problems=$((problems + 1)); fi
+    if grep -qF -- "$2" <<<"$3"; then echo "  ok $1"; else echo "  x $1: no '$2' in:"; printf '%s\n' "$3" | sed 's/^/    /'; problems=$((problems + 1)); fi
 }
 s() { "$bin" --config "$(native "$cfg")" "$@" 2>&1 | tr -d '\r'; }
 
@@ -59,7 +59,7 @@ if [ $network -eq 1 ]; then
     step "HTTPS download (TLS roots of this platform)"
     out=$(s add "https://example.com/" --category other)
     expect "fetched over HTTPS" "Example Domain" "$out"
-    if printf '%s' "$out" | grep -q "Could not download"; then
+    if grep -q "Could not download" <<<"$out"; then
         echo "  x the page was not downloaded"
         problems=$((problems + 1))
     fi
