@@ -100,10 +100,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # Ubuntu 22.04: the oldest supported glibc, as in the release build.
         include:
-          - { os: ubuntu-latest, shell: bash }
-          - { os: ubuntu-latest, shell: zsh }
-          - { os: ubuntu-latest, shell: fish }
+          - { os: ubuntu-22.04, shell: bash }
+          - { os: ubuntu-22.04, shell: zsh }
+          - { os: ubuntu-22.04, shell: fish }
           - { os: macos-15, shell: zsh }
     runs-on: ${{ matrix.os }}
     steps:
@@ -128,7 +129,10 @@ jobs:
           # The runner's XDG_* point into its real home; use the throwaway one.
           unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
           mkdir -p "$HOME"
+          # No terminal here: without --modify-path no startup file changes.
           sh install.sh --method release --no-animation
+          test ! -e "$HOME/.bashrc" && test ! -e "$HOME/.zshrc" && test ! -e "$HOME/.config/fish/conf.d/sentri.fish"
+          sh install.sh --method release --no-animation --modify-path
           "$HOME/.local/bin/sentri" --version
           case "${{ matrix.shell }}" in
             bash) grep -q 'sentri PATH' "$HOME/.bashrc" ;;
@@ -145,6 +149,11 @@ jobs:
           esac
           mkdir -p "$cfg_dir" && echo '# kept' >"$cfg_dir/config.toml"
           sh install.sh --update --no-animation
+          # Purging without a confirmation is refused and removes nothing.
+          if sh install.sh --uninstall --purge; then
+            echo "purge ran without confirmation"; exit 1
+          fi
+          test -e "$HOME/.local/bin/sentri"
           sh install.sh --uninstall
           test ! -e "$HOME/.local/bin/sentri"
           grep -q '# kept' "$cfg_dir/config.toml"
