@@ -133,7 +133,7 @@ impl Facts {
     /// Reads the real system: running binary, PATH, files.
     pub fn gather(config_path: &Path) -> Self {
         let exe = std::env::current_exe()
-            .and_then(std::fs::canonicalize)
+            .and_then(|e| canonical(&e))
             .unwrap_or_default();
         let receipt = std::fs::read_to_string(sentri_app::paths::install_receipt())
             .ok()
@@ -198,8 +198,24 @@ impl Facts {
     }
 }
 
+/// `fs::canonicalize` without the `\\?\` prefix Windows adds to it: these
+/// paths are shown to people, who copy them into PATH.
+fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let real = std::fs::canonicalize(path)?;
+    #[cfg(windows)]
+    if let Some(text) = real.to_str() {
+        if let Some(share) = text.strip_prefix(r"\\?\UNC\") {
+            return Ok(PathBuf::from(format!(r"\\{share}")));
+        }
+        if let Some(local) = text.strip_prefix(r"\\?\") {
+            return Ok(PathBuf::from(local));
+        }
+    }
+    Ok(real)
+}
+
 fn same_file(a: &Path, b: &Path) -> bool {
-    a == b || std::fs::canonicalize(a).is_ok_and(|a| a == b)
+    a == b || canonical(a).is_ok_and(|a| a == b)
 }
 
 /// Is `dir` one of PATH's entries?
@@ -213,7 +229,7 @@ pub fn sentri_on_path(path_var: &OsStr) -> Vec<PathBuf> {
     for dir in std::env::split_paths(path_var) {
         let candidate = dir.join(format!("sentri{}", std::env::consts::EXE_SUFFIX));
         if is_executable(&candidate) {
-            let real = std::fs::canonicalize(&candidate).unwrap_or(candidate);
+            let real = canonical(&candidate).unwrap_or(candidate);
             if !found.contains(&real) {
                 found.push(real);
             }
@@ -623,6 +639,16 @@ mod tests {
         std::env::join_paths(dirs).unwrap().into_string().unwrap()
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn shown_paths_have_no_verbatim_prefix() {
+        let dir = tempfile::tempdir().unwrap();
+        let shown = canonical(dir.path()).unwrap();
+        let text = shown.to_str().unwrap();
+        assert!(!text.starts_with(r"\\?\"), "{text}");
+        assert!(same_file(dir.path(), &shown));
+    }
+
     #[test]
     fn reports_a_binary_missing_from_path() {
         let (text, problems) = report(&facts(
@@ -660,7 +686,7 @@ mod tests {
         std::fs::write(c.path().join(&name), "").unwrap();
         let path = std::env::join_paths([c.path(), b.path(), a.path(), b.path()]).unwrap();
         let found = sentri_on_path(&path);
-        let canon = |d: &tempfile::TempDir| std::fs::canonicalize(d.path().join(&name)).unwrap();
+        let canon = |d: &tempfile::TempDir| canonical(&d.path().join(&name)).unwrap();
         assert_eq!(found, [canon(&b), canon(&a)]);
         assert!(dir_on_path(a.path(), &path));
         assert!(!dir_on_path(Path::new("/nowhere"), &path));
