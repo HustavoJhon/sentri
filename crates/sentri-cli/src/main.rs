@@ -408,18 +408,13 @@ async fn calendar_doctor(app: &Sentri) -> Result<()> {
     Ok(())
 }
 
-/// Opens a link in the browser with `xdg-open` (no shell). Without a
-/// graphical session (SSH) the link printed by the caller is enough.
+/// Opens a link in the system browser. Without one (SSH, a text console)
+/// the link the caller printed is enough.
 fn open_url(url: &str) {
-    let graphical =
-        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
-    if graphical && (url.starts_with("https://") || url.starts_with("http://")) {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
+    if let Err(e) = sentri_app::browser::open(url)
+        && !e.is_no_browser()
+    {
+        eprintln!("Could not open the browser: {e}");
     }
 }
 

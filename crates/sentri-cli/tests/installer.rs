@@ -52,9 +52,21 @@ const LINUX_X64: &str = "x86_64-unknown-linux-gnu";
 /// A fake `sentri` that answers `--version` and `--help`.
 fn fake_binary(version: &str) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in\n  --version) echo \"sentri {version}\" ;;\n  \
-         --help) echo usage ;;\nesac\n"
+        "#!{}\ncase \"$1\" in\n  --version) echo \"sentri {version}\" ;;\n  \
+         --help) echo usage ;;\nesac\n",
+        posix_sh().display()
     )
+}
+
+/// A POSIX shell: `/bin/sh`, or the first `sh` on PATH where there is no
+/// `/bin` (Termux keeps it in `$PREFIX/bin`).
+fn posix_sh() -> PathBuf {
+    let bin_sh = PathBuf::from("/bin/sh");
+    if bin_sh.is_file() {
+        bin_sh
+    } else {
+        which("sh").expect("a POSIX sh on PATH")
+    }
 }
 
 fn installer() -> PathBuf {
@@ -68,8 +80,14 @@ fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Writes an executable script. A `#!/bin/sh` line points at this system's
+/// sh, so the scripts also run where `/bin` does not exist (Termux).
 fn write_exec(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let body = match body.strip_prefix("#!/bin/sh\n") {
+        Some(rest) => format!("#!{}\n{rest}", posix_sh().display()),
+        None => body.to_owned(),
+    };
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
@@ -166,7 +184,7 @@ impl Sandbox {
     fn command(&self, args: &[&str]) -> Command {
         let mut path = vec![self.tools.clone()];
         path.extend(self.path_extra.iter().cloned());
-        let mut cmd = Command::new("/bin/sh");
+        let mut cmd = Command::new(posix_sh());
         cmd.arg(installer())
             .args(args)
             .env_clear()
@@ -260,6 +278,68 @@ fn picks_the_published_build_for_each_os_and_architecture() {
         assert!(run.stdout().contains(target), "{s}/{m}: {}", run.stdout());
         assert!(sb.installed().is_file());
     }
+}
+
+/// Termux: a Linux kernel, but Android's libc. Its `$PREFIX/bin` is on PATH
+/// already, so no shell file is touched.
+#[test]
+fn termux_installs_the_android_build_into_prefix_bin() {
+    for (m, target) in [
+        ("aarch64", "aarch64-linux-android"),
+        ("x86_64", "x86_64-linux-android"),
+    ] {
+        let mut sb = Sandbox::new();
+        let prefix = sb.home.join("../usr");
+        fs::create_dir_all(prefix.join("bin")).unwrap();
+        sb.path_extra.push(prefix.join("bin"));
+        sb.publish(target, &fake_binary("1.2.3"));
+        let prefix_s = prefix.to_str().unwrap();
+        let envs = [
+            ("SENTRI_INSTALL_UNAME_M", m),
+            ("SENTRI_INSTALL_UNAME_O", "Android"),
+            ("PREFIX", prefix_s),
+        ];
+        let run = sb.run_with(&["--method", "release"], &envs);
+        run.ok();
+        let out = run.stdout();
+        assert!(out.contains(target), "{out}");
+        assert!(out.contains("(Termux)"), "{out}");
+        assert!(prefix.join("bin/sentri").is_file());
+        assert!(!sb.installed().exists(), "not in ~/.local/bin");
+        assert!(out.contains("already on PATH"), "{out}");
+        assert_eq!(sb.read(".bashrc"), "");
+        // Missing Termux packages are named, not fatal.
+        assert!(out.contains("pkg install ca-certificates"), "{out}");
+        assert!(out.contains("pkg install termux-tools"), "{out}");
+
+        // Updating reuses $PREFIX/bin; uninstalling finds it there.
+        sb.run_with(&["--update"], &envs).ok();
+        assert!(prefix.join("bin/sentri").is_file());
+        sb.run_with(&["--uninstall"], &envs).ok();
+        assert!(!prefix.join("bin/sentri").exists());
+    }
+}
+
+#[test]
+fn termux_hints_use_pkg() {
+    let sb = Sandbox::new();
+    let prefix = sb.home.join("../usr");
+    fs::create_dir_all(prefix.join("etc/tls")).unwrap();
+    fs::write(prefix.join("etc/tls/cert.pem"), "certs").unwrap();
+    // A Termux without a published build and without Rust.
+    let run = sb.run_with(
+        &["--method", "source"],
+        &[
+            ("SENTRI_INSTALL_UNAME_M", "armv7l"),
+            ("SENTRI_INSTALL_UNAME_O", "Android"),
+            ("PREFIX", prefix.to_str().unwrap()),
+        ],
+    );
+    assert_ne!(run.code(), 0);
+    let all = run.all();
+    assert!(all.contains("pkg install rust"), "{all}");
+    assert!(!all.contains("pkg install ca-certificates"), "{all}");
+    assert!(!all.contains("sudo"), "{all}");
 }
 
 #[test]
@@ -404,6 +484,17 @@ fn a_new_bash_session_is_checked_for_the_path() {
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
     let run = sb.run(&[]);
     run.ok();
+    if which("setsid").is_none() {
+        // macOS has no setsid: with a terminal around, a shell cannot be
+        // started safely, so the installer asks for a new terminal instead.
+        let out = run.stdout();
+        assert!(
+            out.contains("Open a new terminal and run: sentri --version")
+                || out.contains("a new bash session finds ~/.local/bin"),
+            "{out}"
+        );
+        return;
+    }
     assert!(
         run.stdout()
             .contains("a new bash session finds ~/.local/bin"),

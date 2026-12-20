@@ -54,6 +54,9 @@ fn create_private_dir(dir: &Path) -> io::Result<()> {
     builder.create(dir)
 }
 
+/// On Windows the profile directories (`%LOCALAPPDATA%`) are already
+/// private to the user through their ACLs, so there is nothing to tighten.
+#[cfg_attr(not(unix), allow(clippy::unnecessary_wraps))]
 fn restrict(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;

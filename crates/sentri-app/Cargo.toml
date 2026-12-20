@@ -24,10 +24,19 @@ toml_edit.workspace = true
 tracing.workspace = true
 url.workspace = true
 
-# The OS secret store exists only on Linux (Secret Service); elsewhere
-# SENTRI reports it as unavailable and uses `token_env`.
+# The OS secret store: Secret Service on Linux, Keychain on macOS,
+# Credential Manager on Windows. Elsewhere (Android) SENTRI reports it as
+# unavailable and uses `token_env`.
 [target.'cfg(target_os = "linux")'.dependencies]
 secret-service.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring-core.workspace = true
+apple-native-keyring-store.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+keyring-core.workspace = true
+windows-native-keyring-store.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

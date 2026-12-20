@@ -1,15 +1,27 @@
+# Every push and pull request: the quality gate, then tests and smoke tests
+# on every system SENTRI supports, the Android builds, and both installers
+# end to end. Publishes nothing.
 name: ci
 
 on:
   push:
     branches: [main, dev]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
+    name: gate (format, clippy, tests) · linux x86_64
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,3 +30,193 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: ./scripts/check.sh
+      - run: cargo build --locked -p sentri-cli
+      - name: CLI smoke test
+        run: scripts/smoke-cli.sh --network target/debug/sentri "$RUNNER_TEMP/smoke"
+      - name: Interface smoke test
+        run: python3 scripts/smoke-tui.py target/debug/sentri "$RUNNER_TEMP/tui"
+
+  native:
+    name: ${{ matrix.name }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux aarch64, os: ubuntu-24.04-arm }
+          - { name: macos aarch64, os: macos-15 }
+          - { name: macos x86_64, os: macos-15-intel }
+          - { name: windows x86_64, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo test --workspace --locked --no-fail-fast
+      - run: cargo build --locked -p sentri-cli
+      - name: CLI smoke test
+        shell: bash
+        run: scripts/smoke-cli.sh --network "target/debug/sentri${{ runner.os == 'Windows' && '.exe' || '' }}" "$RUNNER_TEMP/smoke"
+      - name: Interface smoke test
+        if: runner.os != 'Windows'
+        run: python3 scripts/smoke-tui.py target/debug/sentri "$RUNNER_TEMP/tui"
+
+  android:
+    name: android ${{ matrix.target }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [aarch64-linux-android, x86_64-linux-android]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - name: Android NDK toolchain (API 24, Android 7, like Termux)
+        run: scripts/android-env.sh "${{ matrix.target }}" >>"$GITHUB_ENV"
+      - run: cargo clippy --target ${{ matrix.target }} --workspace --all-targets --locked -- -D warnings
+      - run: cargo build --target ${{ matrix.target }} --locked -p sentri-cli
+      - name: Smoke test inside Termux (x86_64 image, Android's libc)
+        if: matrix.target == 'x86_64-linux-android'
+        run: |
+          docker run --rm -v "$PWD:/src:ro" termux/termux-docker:x86_64 bash -c '
+            set -e
+            uname -o
+            cp /src/target/x86_64-linux-android/debug/sentri "$PREFIX/bin/sentri"
+            bash /src/scripts/smoke-cli.sh --network "$PREFIX/bin/sentri" "$HOME/smoke"'
+
+  install-unix:
+    name: install.sh · ${{ matrix.os }} · ${{ matrix.shell }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, shell: bash }
+          - { os: ubuntu-latest, shell: zsh }
+          - { os: ubuntu-latest, shell: fish }
+          - { os: macos-15, shell: zsh }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Shell
+        if: runner.os == 'Linux' && matrix.shell != 'bash'
+        run: sudo apt-get install -y ${{ matrix.shell }}
+      - run: cargo build --locked -p sentri-cli
+      - name: Package like a release
+        run: |
+          scripts/package-release.sh --bin target/debug/sentri --out "$RUNNER_TEMP/rel/latest/download"
+          scripts/verify-dist.sh "$RUNNER_TEMP/rel/latest/download"
+      - name: Install, update and uninstall in a throwaway home
+        env:
+          SENTRI_INSTALL_RELEASES_URL: file://${{ runner.temp }}/rel
+        run: |
+          set -eu
+          SHELL=$(command -v ${{ matrix.shell }})
+          export HOME="$RUNNER_TEMP/home" SHELL
+          # The runner's XDG_* point into its real home; use the throwaway one.
+          unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
+          mkdir -p "$HOME"
+          sh install.sh --method release --no-animation
+          "$HOME/.local/bin/sentri" --version
+          case "${{ matrix.shell }}" in
+            bash) grep -q 'sentri PATH' "$HOME/.bashrc" ;;
+            zsh) grep -q 'sentri PATH' "$HOME/.zshrc" ;;
+            fish) grep -q 'sentri' "$HOME/.config/fish/conf.d/sentri.fish" ;;
+          esac
+          "$HOME/.local/bin/sentri" doctor | tee doctor.txt
+          grep -q 'install.sh (release' doctor.txt
+          # Personal data must survive an update and an uninstall.
+          scripts/smoke-cli.sh "$HOME/.local/bin/sentri" "$RUNNER_TEMP/smoke"
+          case "$(uname -s)" in
+            Darwin) cfg_dir="$HOME/Library/Application Support/sentri" ;;
+            *) cfg_dir="$HOME/.config/sentri" ;;
+          esac
+          mkdir -p "$cfg_dir" && echo '# kept' >"$cfg_dir/config.toml"
+          sh install.sh --update --no-animation
+          sh install.sh --uninstall
+          test ! -e "$HOME/.local/bin/sentri"
+          grep -q '# kept' "$cfg_dir/config.toml"
+          if grep -qs 'sentri PATH' "$HOME/.bashrc" "$HOME/.zshrc"; then
+            echo "PATH lines left behind"; exit 1
+          fi
+
+  install-windows:
+    name: install.ps1 · ${{ matrix.shell }}
+    needs: check
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh] # Windows PowerShell 5.1 and PowerShell 7
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: ${{ matrix.shell }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --locked -p sentri-cli
+      - name: Package like a release
+        shell: bash
+        run: |
+          scripts/package-release.sh --target x86_64-pc-windows-msvc --bin target/debug/sentri.exe --out rel/latest/download
+          scripts/verify-dist.sh rel/latest/download
+      - name: Install, update and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:SENTRI_INSTALL_RELEASES_URL = ([Uri](Resolve-Path rel).Path).AbsoluteUri
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\sentri\bin'
+          $exe = Join-Path $dir 'sentri.exe'
+          function Assert($ok, $what) { if (-not $ok) { throw "FAILED: $what" } else { "ok $what" } }
+
+          .\install.ps1 -Method release -AddToPath -NoAnimation
+          Assert ($LASTEXITCODE -eq 0) 'install exit code'
+          Assert ((& $exe --version) -like 'sentri *') 'installed binary runs'
+          $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+          Assert ($userPath -split ';' -contains $dir) 'directory on the user PATH'
+
+          # A new process finds it through PATH alone.
+          $found = powershell -NoProfile -Command "`$env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine'); (Get-Command sentri).Source"
+          Assert ($found -eq $exe) "new shells run $exe (got $found)"
+          $doctor = & $exe doctor | Out-String
+          $doctor
+          Assert ($doctor -match 'install.ps1 \(release') 'doctor recognises the installer'
+          $check = & $exe update --check | Out-String
+          Assert ($check -match 'powershell -NoProfile') 'update uses PowerShell'
+
+          # Idempotent: a second run changes nothing and keeps one PATH entry.
+          .\install.ps1 -Method release -AddToPath -NoAnimation
+          $entries = @([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ -eq $dir })
+          Assert ($entries.Count -eq 1) 'one PATH entry after reinstalling'
+
+          # Personal data survives updates and uninstalling.
+          $cfg = Join-Path $env:APPDATA 'sentri\config'
+          New-Item -ItemType Directory -Force $cfg | Out-Null
+          Set-Content (Join-Path $cfg 'config.toml') '# kept'
+          .\install.ps1 -Update -NoAnimation
+          Assert ($LASTEXITCODE -eq 0) 'update exit code'
+          .\install.ps1 -Uninstall
+          Assert (-not (Test-Path $exe)) 'binary removed'
+          Assert (-not ([Environment]::GetEnvironmentVariable('Path', 'User') -split ';' -contains $dir)) 'PATH entry removed'
+          Assert ((Get-Content (Join-Path $cfg 'config.toml')) -eq '# kept') 'configuration kept'
+      - name: Checksum mismatch is refused
+        run: |
+          $env:SENTRI_INSTALL_RELEASES_URL = ([Uri](Resolve-Path rel).Path).AbsoluteUri
+          $sums = 'rel\latest\download\SHA256SUMS'
+          (Get-Content $sums) -replace '^.{8}', 'deadbeef' | Set-Content $sums
+          .\install.ps1 -Method release -NoModifyPath -NoAnimation
+          if ($LASTEXITCODE -ne 5) { throw "expected exit code 5, got $LASTEXITCODE" }
+          if (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\sentri\bin\sentri.exe')) { throw 'installed anyway' }
+          $global:LASTEXITCODE = 0

@@ -2,9 +2,11 @@
 //! in the operating system's secret store, never in SQLite, `config.toml`,
 //! temporary files or logs.
 //!
-//! On Linux the store is the Secret Service (GNOME Keyring, `KWallet`…),
-//! reached over D-Bus. Elsewhere it is reported as unavailable and only
-//! `token_env` works. There is no plain-text fallback.
+//! The store is the Secret Service on Linux (GNOME Keyring, `KWallet`…,
+//! reached over D-Bus), the login Keychain on macOS and the Credential
+//! Manager on Windows. Elsewhere (Android/Termux, the BSDs) it is reported
+//! as unavailable and only `token_env` works. There is no plain-text
+//! fallback.
 //!
 //! Precedence: the environment variable named by `[github] token_env`,
 //! when set and not empty, wins over the stored token. It is an explicit,
@@ -100,6 +102,10 @@ pub enum Service {
 
 impl Service {
     /// The `service` attribute of the keyring item.
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     const fn attribute(self) -> &'static str {
         match self {
             Self::GitHub => "github-token",
@@ -107,6 +113,8 @@ impl Service {
         }
     }
 
+    /// The item label shown by Secret Service clients (Linux only).
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     const fn label(self) -> &'static str {
         match self {
             Self::GitHub => "GitHub token",
@@ -114,6 +122,10 @@ impl Service {
         }
     }
 
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "macos", windows)),
+        allow(dead_code)
+    )]
     fn token(self, text: &str) -> Option<Token> {
         match self {
             Self::GitHub => Token::new(text),
@@ -252,6 +264,10 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// Item attributes: they identify one of SENTRI's credentials (`service`)
 /// for one account.
+#[cfg_attr(
+    not(any(target_os = "linux", target_os = "macos", windows)),
+    allow(dead_code)
+)]
 const APPLICATION: &str = "sentri";
 
 #[cfg(target_os = "linux")]
@@ -375,11 +391,107 @@ mod system {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+/// macOS Keychain and Windows Credential Manager, through `keyring-core`
+/// stores. One item per credential and account: service
+/// `sentri:<service>` (`sentri:github-token`), user the account.
+#[cfg(any(target_os = "macos", windows))]
+mod system {
+    use std::sync::Arc;
+
+    use keyring_core::{CredentialStore, Entry, Error};
+
+    use super::{APPLICATION, SecretError, Service, StoreStatus, Token};
+
+    fn store() -> Result<Arc<CredentialStore>, SecretError> {
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(windows)]
+        let store = windows_native_keyring_store::Store::new();
+        store.map(|s| s as Arc<CredentialStore>).map_err(map)
+    }
+
+    fn entry(service: Service, account: &str) -> Result<Entry, SecretError> {
+        let name = format!("{APPLICATION}:{}", service.attribute());
+        // Windows: keep the credential on this machine, never roaming.
+        #[cfg(windows)]
+        let entry = Entry::new_in_store_with_modifiers(
+            &store()?,
+            &name,
+            account,
+            &std::collections::HashMap::from([("persistence", "Local")]),
+        );
+        #[cfg(not(windows))]
+        let entry = Entry::new_in_store(&store()?, &name, account);
+        entry.map_err(map)
+    }
+
+    fn map(e: Error) -> SecretError {
+        match e {
+            Error::NoStorageAccess(e) => SecretError::Unavailable(e.to_string()),
+            other => SecretError::Other(other.to_string()),
+        }
+    }
+
+    /// Both stores answer synchronously: keep them off the async workers.
+    async fn blocking<T: Send + 'static>(
+        f: impl FnOnce() -> Result<T, SecretError> + Send + 'static,
+    ) -> Result<T, SecretError> {
+        tokio::task::spawn_blocking(f)
+            .await
+            .map_err(|e| SecretError::Other(e.to_string()))?
+    }
+
+    #[allow(clippy::unused_async)] // the same signature as on Linux
+    pub async fn status() -> StoreStatus {
+        match store() {
+            Ok(_) => StoreStatus::Available,
+            Err(e) => StoreStatus::Unavailable(e.to_string()),
+        }
+    }
+
+    pub async fn get(
+        service: Service,
+        account: &str,
+        _prompt: bool,
+    ) -> Result<Option<Token>, SecretError> {
+        let account = account.to_owned();
+        blocking(move || match entry(service, &account)?.get_password() {
+            Ok(text) => Ok(service.token(&text)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(e) => Err(map(e)),
+        })
+        .await
+    }
+
+    pub async fn set(service: Service, account: &str, token: &Token) -> Result<(), SecretError> {
+        let (account, token) = (account.to_owned(), token.clone());
+        blocking(move || {
+            entry(service, &account)?
+                .set_password(token.expose())
+                .map_err(map)
+        })
+        .await
+    }
+
+    pub async fn remove(service: Service, account: &str) -> Result<bool, SecretError> {
+        let account = account.to_owned();
+        blocking(
+            move || match entry(service, &account)?.delete_credential() {
+                Ok(()) => Ok(true),
+                Err(Error::NoEntry) => Ok(false),
+                Err(e) => Err(map(e)),
+            },
+        )
+        .await
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+#[allow(clippy::unused_async)] // the same signatures as the real stores
 mod system {
     use super::{SecretError, Service, StoreStatus, Token};
 
-    const WHY: &str = "only the Linux Secret Service is supported";
+    const WHY: &str = "this system has no supported keyring (use token_env)";
 
     pub async fn status() -> StoreStatus {
         StoreStatus::Unavailable(WHY.into())

@@ -18,6 +18,7 @@ Las fases son incrementales; cada una termina con funcionalidad probada.
 | 11 | Daemon, systemd, reintentos, supervisión | ✅ base (reintentos con backoff por fuente pendientes) |
 | 12 | Acceso remoto (SSH + Tailscale), preparación VPS | ⏳ |
 | 13 | API Axum, PWA | ⏳ |
+| D | Multiplataforma y distribución: Linux, macOS, Windows, Termux, instaladores, CI y releases | ✅ (2026-12-19; primera release pendiente de autorización) |
 
 Reordenación respecto al plan original: el motor de scoring (fase 6) se
 introduce en su forma básica junto al núcleo (fase 1), porque el feed necesita
@@ -25,10 +26,52 @@ un orden desde el primer día; la fase 6 lo amplía con personalización.
 
 ## Próximos pasos
 
-1. Formulario de edición y de alta completo en la TUI (hoy: alta por URL y `sentri edit`).
-2. Conectores Hacker News (*Who is hiring?*), iCalendar (Luma/GDG/Meetup) y Microsoft Learn.
-3. Reintentos con backoff por fuente en el daemon y límite de frecuencia por fuente.
-4. Afinidad: excluir la propia oportunidad al explicar "similar a lo que guardaste".
+1. Primera release (`v0.9.x` o `v0.10.0`): ensayo del workflow sin etiqueta,
+   prueba en equipos reales (Windows, macOS, teléfono con Termux) y, con
+   autorización, la etiqueta.
+2. Formulario de edición y de alta completo en la TUI (hoy: alta por URL y `sentri edit`).
+3. Conectores Hacker News (*Who is hiring?*), iCalendar (Luma/GDG/Meetup) y Microsoft Learn.
+4. Reintentos con backoff por fuente en el daemon y límite de frecuencia por fuente.
+5. Afinidad: excluir la propia oportunidad al explicar "similar a lo que guardaste".
+
+## Fase D: multiplataforma y distribución (2026-12-19)
+
+Objetivo: instalar y usar SENTRI en Linux, macOS, Windows y Android (Termux)
+sin perder nada de lo que ya funcionaba en Linux. Detalle por sistema en
+[plataformas](platforms.md).
+
+- **Auditoría.** El código ya era portable en lo básico (rutas con
+  `directories`, SQLite y TLS dentro del binario, crossterm). Faltaban: abrir
+  enlaces fuera de Linux, credenciales fuera del Secret Service, la base de
+  datos de Windows en el perfil itinerante, el TLS de Android (el verificador
+  del sistema necesita la JVM y entraba en pánico), la zona horaria en
+  Android, un instalador de Windows, Termux en `install.sh`, y CI y releases
+  más allá de Linux.
+- **Portabilidad.** `browser` elige el lanzador de cada sistema
+  (`xdg-open`, `open`, `rundll32`, `termux-open-url`) y no abre nada sin
+  sesión gráfica. `paths` reúne todas las rutas; en Windows la base de datos
+  va a `%LOCALAPPDATA%`. Credenciales en Keychain (macOS) y en el
+  Administrador de credenciales (Windows); Termux usa `token_env`. TLS en
+  Android con las autoridades de Termux o del sistema. Las rutas de Linux no
+  cambian.
+- **Instaladores.** `install.sh` detecta Termux e instala el binario de
+  Android en `$PREFIX/bin`. Nuevo `install.ps1` (PowerShell 5.1 y 7): SHA-256,
+  progreso, PATH de usuario solo con permiso, actualización con el binario en
+  uso, desinstalación que conserva los datos, animación de Observer Ward con
+  los colores Gruvbox donde la terminal la soporta. `sentri doctor` y
+  `sentri update` conocen los dos.
+- **CI.** Linux x86_64 y arm64, macOS arm64 e Intel, Windows y Android
+  (aarch64 y x86_64 con el NDK, x86_64 ejecutado dentro de Termux): Clippy,
+  tests, pruebas de humo de CLI e interfaz, y los instaladores en bash, zsh,
+  fish, PowerShell 5.1 y 7.
+- **Releases.** Siete targets, archivos reproducibles, `SHA256SUMS`,
+  verificación de contenido y versión antes de adjuntar nada, borrador de
+  release con las notas del changelog, ensayo sin etiqueta. Ver
+  [releases](releasing.md).
+- **Validación.** Linux x86_64 en equipo real; Termux x86_64 en un contenedor
+  con Termux real (compilación nativa, tests, CLI con HTTPS, interfaz,
+  instalador); Windows también con Wine; el resto en CI. Sin probar todavía
+  en equipos reales: Windows, macOS y Termux en aarch64.
 
 ## Evolución: búsqueda, GitHub Intelligence y Google Calendar (2026-12-11)
 

@@ -250,7 +250,7 @@ impl SafeClient {
             }
         });
         let build = |policy| {
-            reqwest::Client::builder()
+            crate::tls::platform_roots(reqwest::Client::builder())
                 .user_agent(USER_AGENT)
                 .timeout(limits.timeout)
                 .connect_timeout(limits.timeout.min(Duration::from_secs(10)))

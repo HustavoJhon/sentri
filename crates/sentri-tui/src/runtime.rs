@@ -1081,31 +1081,17 @@ fn describe(action: Action) -> String {
     }
 }
 
-/// Opens a link with `xdg-open` (no shell involved). Over SSH there is no
-/// local browser, so the URL is shown instead.
+/// Opens a link in the system browser (no shell involved). Without one
+/// (SSH, a text console) the URL is shown instead.
 fn open_url(url: &str) -> Msg {
-    let graphical =
-        std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some();
-    let safe = url.starts_with("https://") || url.starts_with("http://");
-    if !safe {
-        return Msg::Failed("Refusing to open a non-http link".into());
-    }
-    if !graphical {
-        return Msg::Info(format!("No local browser (SSH?). Link: {url}"));
-    }
-    match std::process::Command::new("xdg-open")
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        Ok(mut child) => {
-            // Reap the child so it does not linger as a zombie.
-            std::thread::spawn(move || child.wait());
-            Msg::Info(format!("Opened {url}"))
+    use sentri_app::browser::{self, OpenError};
+    match browser::open(url) {
+        Ok(()) => Msg::Info(format!("Opened {url}")),
+        Err(OpenError::NotWeb) => Msg::Failed("Refusing to open a non-http link".into()),
+        Err(OpenError::NoBrowser(why)) => {
+            Msg::Info(format!("No local browser ({why}). Link: {url}"))
         }
-        Err(e) => Msg::Failed(format!("Could not open the browser ({e}). Link: {url}")),
+        Err(e) => Msg::Failed(format!("{e}. Link: {url}")),
     }
 }
 

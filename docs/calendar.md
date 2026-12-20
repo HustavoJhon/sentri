@@ -184,8 +184,10 @@ la respuesta en `http://127.0.0.1:<puerto aleatorio>` (loopback). Usa
 rechaza. El servidor local se cierra al terminar, al cancelar (Ctrl-C) o a
 los 5 minutos.
 
-El **refresh token** se guarda en el keyring del sistema (Secret Service;
-servicio `google-calendar`). El token de acceso solo vive en memoria. Ninguno
+El **refresh token** se guarda en el keyring del sistema (servicio
+`google-calendar`: Secret Service en Linux, Keychain en macOS, Administrador
+de credenciales en Windows; Termux no tiene keyring, así que allí Google
+Calendar no está disponible). El token de acceso solo vive en memoria. Ninguno
 se guarda en SQLite, en ficheros de configuración, en ficheros temporales ni
 en logs. Sin keyring disponible no se conecta (no hay alternativa en texto
 plano).

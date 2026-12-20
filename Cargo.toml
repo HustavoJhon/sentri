@@ -33,6 +33,10 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls", 
 # OS randomness for the OAuth PKCE verifier and state.
 getrandom = { version = "0.4.4", default-features = false }
 scraper = "0.29.0"
+# macOS Keychain and Windows Credential Manager (one store crate per system).
+keyring-core = "1.1.0"
+apple-native-keyring-store = { version = "1.0.3", features = ["keychain"] }
+windows-native-keyring-store = { version = "1.1.0", default-features = false }
 # Linux Secret Service (GNOME Keyring, KWallet) over D-Bus; pure Rust, no libdbus.
 secret-service = { version = "5.2.0", default-features = false, features = ["rt-tokio-crypto-rust"] }
 ego-tree = "0.11.1"

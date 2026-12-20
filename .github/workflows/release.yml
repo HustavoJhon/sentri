@@ -1,6 +1,16 @@
-# Builds the archives that install.sh downloads when a version tag is pushed,
-# and attaches them to a DRAFT release. Nothing is public until a maintainer
+# Builds, tests and verifies the archives the installers download, then
+# attaches them to a DRAFT release. Nothing is public until a maintainer
 # reviews the draft and publishes it by hand.
+#
+#   - Pushing a tag vX.Y.Z runs it for that tag.
+#   - Running it by hand with a tag rebuilds that existing tag.
+#   - Running it by hand without a tag is a dry run: everything is built and
+#     verified, the archives are kept as a workflow artifact, and no release
+#     is created.
+#
+# A tag must match the version in Cargo.toml and have a CHANGELOG.md section
+# (scripts/release-notes.sh). Only archives that passed scripts/verify-dist.sh
+# on the machine that built them, and again all together, are attached.
 name: release
 
 on:
@@ -9,17 +19,46 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to build (e.g. v0.2.0)"
-        required: true
+        description: "Existing tag to build and draft (e.g. v1.0.0); empty for a dry run"
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
 
 jobs:
+  verify:
+    name: tag, version, changelog and quality gate
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - id: version
+        name: Tag matches Cargo.toml and the changelog
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          echo "version=$v" >>"$GITHUB_OUTPUT"
+          if [ -n "$TAG" ]; then
+            scripts/release-notes.sh "$TAG" >/dev/null
+            echo "releasing $TAG"
+          else
+            echo "dry run of $v: no release will be created"
+          fi
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: ./scripts/check.sh
+
   build:
+    name: ${{ matrix.target }}
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -28,46 +67,94 @@ jobs:
           # so it runs on newer distributions too.
           - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
-          - { target: x86_64-apple-darwin, os: macos-13 }
-          - { target: aarch64-apple-darwin, os: macos-14 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+          # Termux: built with the NDK against Android's libc (API 24).
+          - { target: aarch64-linux-android, os: ubuntu-latest, cross: true }
+          - { target: x86_64-linux-android, os: ubuntu-latest, cross: true }
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.TAG || github.sha }}
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
-      - name: Version matches the tag
-        shell: bash
-        run: |
-          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
-          [ "v$v" = "$TAG" ] || { echo "Cargo.toml says $v, tag is $TAG"; exit 1; }
+      - name: Android NDK toolchain
+        if: matrix.cross
+        run: scripts/android-env.sh "${{ matrix.target }}" >>"$GITHUB_ENV"
       - name: Test
+        if: ${{ !matrix.cross }}
         run: cargo test --workspace --locked --quiet
       - name: Package
         run: scripts/package-release.sh --target ${{ matrix.target }} --out dist
+      - name: Verify the archive
+        run: scripts/verify-dist.sh --version "${{ needs.verify.outputs.version }}" --expect ${{ matrix.target }} dist
+      - name: Smoke test the packaged binary
+        if: ${{ !matrix.cross }}
+        run: |
+          mkdir -p unpacked
+          case "${{ matrix.target }}" in
+            *windows*) 7z x -bso0 -bsp0 -ounpacked dist/sentri-${{ matrix.target }}.zip; exe=.exe ;;
+            *) tar -xzf dist/sentri-${{ matrix.target }}.tar.gz -C unpacked; exe= ;;
+          esac
+          bin="unpacked/sentri-${{ matrix.target }}/sentri$exe"
+          scripts/smoke-cli.sh --network "$bin" "$RUNNER_TEMP/smoke"
+          if [ -z "$exe" ]; then python3 scripts/smoke-tui.py "$bin" "$RUNNER_TEMP/tui"; fi
+      - name: Smoke test inside Termux
+        if: matrix.target == 'x86_64-linux-android'
+        run: |
+          mkdir -p unpacked && tar -xzf dist/sentri-${{ matrix.target }}.tar.gz -C unpacked
+          docker run --rm -v "$PWD:/src:ro" termux/termux-docker:x86_64 bash -c '
+            set -e
+            cp /src/unpacked/sentri-x86_64-linux-android/sentri "$PREFIX/bin/sentri"
+            sentri --version
+            bash /src/scripts/smoke-cli.sh --network "$PREFIX/bin/sentri" "$HOME/smoke"'
       - uses: actions/upload-artifact@v4
         with:
           name: sentri-${{ matrix.target }}
-          path: dist/sentri-${{ matrix.target }}.tar.gz
+          path: dist/sentri-${{ matrix.target }}.*
           if-no-files-found: error
 
   draft:
-    needs: build
+    name: verify all and draft the release
+    needs: [verify, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: sentri-*
           merge-multiple: true
       - name: Checksums
-        run: cd dist && sha256sum -- *.tar.gz > SHA256SUMS && cat SHA256SUMS
+        run: cd dist && sha256sum -- sentri-*.tar.gz sentri-*.zip >SHA256SUMS && cat SHA256SUMS
+      - name: Verify every archive together
+        run: |
+          scripts/verify-dist.sh --version "${{ needs.verify.outputs.version }}" \
+            --expect x86_64-unknown-linux-gnu --expect aarch64-unknown-linux-gnu \
+            --expect x86_64-apple-darwin --expect aarch64-apple-darwin \
+            --expect x86_64-pc-windows-msvc \
+            --expect aarch64-linux-android --expect x86_64-linux-android dist
+      - name: Keep the dry run's archives
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dry-run
+          path: dist/*
       - name: Draft release
+        if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" dist/*.tar.gz dist/SHA256SUMS \
+          scripts/release-notes.sh "$TAG" >notes.md
+          gh release create "$TAG" dist/sentri-* dist/SHA256SUMS \
             --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "SENTRI $TAG" --generate-notes
+            --title "SENTRI $TAG" --notes-file notes.md

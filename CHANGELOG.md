@@ -12,6 +12,36 @@ Tags start at `v0.9.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Windows 10/11 support: `install.ps1` for PowerShell 5.1 and 7 (checksum
+  verification, progress, user PATH only with consent, in-place updates,
+  uninstall that keeps your data), credentials in Windows Credential Manager,
+  links opened in the default browser.
+- macOS: credentials in the login Keychain; links opened with `open`.
+- Android (Termux): `install.sh` detects Termux and installs the Android
+  build into `$PREFIX/bin`; links open with `termux-open-url`; the time zone
+  comes from the Android settings.
+- Release builds for seven targets (Linux and macOS on x86_64 and aarch64,
+  Windows x86_64, Android aarch64 and x86_64), reproducible archives,
+  `SHA256SUMS` and a verification step before anything is attached.
+- CI on Linux arm64, macOS, Windows and Android, with smoke tests of the CLI
+  and the TUI and end-to-end installer runs on bash, zsh, fish and
+  PowerShell.
+- `docs/platforms.md`, `docs/building.md` and `docs/releasing.md`.
+
+### Changed
+
+- On Windows the database, log and cache live in `%LOCALAPPDATA%` (local)
+  instead of the roaming profile. Linux paths are unchanged.
+- `sentri doctor` and `sentri update` print PowerShell commands on Windows.
+
+### Fixed
+
+- HTTPS on Android: the platform verifier needs a Java VM that a terminal
+  program does not have; SENTRI now trusts the Termux or system CA files.
+- Links are no longer handed to `xdg-open` on systems that do not have it.
+
 ## [0.9.0] - 2026-12-15
 
 ### Added

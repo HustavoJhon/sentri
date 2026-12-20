@@ -115,31 +115,54 @@ personal para decidir **qué oportunidad merece tu tiempo**.
 
 ## Instalación
 
+Linux, macOS y Android (Termux):
+
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
 
-O desde un clon: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`.
+Windows 10/11 (PowerShell):
 
-El instalador trabaja solo para tu usuario (sin `sudo`) y avanza en seis
-etapas visibles: comprobación del sistema, instalación, PATH, verificación y
-primer inicio. Deja `sentri` en `~/.local/bin`. Si ese directorio aún no está
-en tu PATH, lo añade para **bash, zsh o fish**: guarda una copia del archivo y
-nunca repite la misma línea. Te avisa cuando hace falta abrir una terminal
+```powershell
+irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
+```
+
+O desde un clon: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`
+(`.\install.ps1 -Method source` en Windows).
+
+| Sistema | Arquitecturas | Estado |
+|---|---|---|
+| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | x86_64 de uso diario; ambas probadas en CI |
+| macOS | Apple silicon, Intel | probado en CI |
+| Windows 10/11 | x86_64 | probado en CI (CLI e instalador); la TUI aún no se ha probado en un equipo real |
+| Android (Termux) | aarch64, x86_64 | x86_64 probado en un contenedor con Termux real; aarch64 compila pero es experimental |
+
+Qué significa cada nivel, dónde se guardan los datos en cada sistema y los
+límites conocidos (por ejemplo, Termux no tiene llavero):
+[docs/platforms.md](docs/platforms.md).
+
+El instalador trabaja solo para tu usuario (sin `sudo` ni administrador) y
+avanza en seis etapas visibles: comprobación del sistema, instalación, PATH,
+verificación y primer inicio. Deja `sentri` en `~/.local/bin` (`$PREFIX/bin`
+en Termux, `%LOCALAPPDATA%\Programs\sentri\bin` en Windows). Si ese
+directorio aún no está en tu PATH, lo añade para **bash, zsh o fish**: guarda
+una copia del archivo y nunca repite la misma línea; en Windows pregunta antes
+de cambiar tu PATH de usuario. Te avisa cuando hace falta abrir una terminal
 nueva y nunca toca una configuración ni una base de datos existentes.
 
 | | |
 |---|---|
-| **Binarios publicados** | Linux x86_64/aarch64 (glibc) y macOS, verificados con `SHA256SUMS`; no hace falta Rust. *Aún no hay ninguna versión publicada*, así que por ahora el instalador compila desde el código. |
+| **Binarios publicados** | Linux, macOS, Windows y Termux, verificados con `SHA256SUMS`; no hace falta Rust. *Aún no hay ninguna versión publicada*, así que por ahora el instalador compila desde el código. |
 | **Desde el código** | Requiere Rust 1.89+ y un compilador de C (SQLite va dentro del binario). El instalador ejecuta `cargo build --release --locked`. Con Cargo directamente: `cargo install --locked --path crates/sentri-cli`. Usa siempre `--locked`. |
 | **Diagnóstico** | `sentri doctor`: binario, PATH, otras copias, configuración, datos y cómo actualizar o desinstalar. |
-| **Actualizar** | `sentri update` (mismo método y directorio que la última vez; `--check` solo muestra los comandos, `--no-pull` recompila el clon tal como está). O `./install.sh --update`. |
-| **Desinstalar** | `./install.sh --uninstall`: conserva configuración, base de datos y caché salvo que añadas `--purge`. |
+| **Actualizar** | `sentri update` (mismo método y directorio que la última vez; `--check` solo muestra los comandos, `--no-pull` recompila el clon tal como está). O `./install.sh --update` / `install.ps1 -Update`. |
+| **Desinstalar** | `./install.sh --uninstall` / `install.ps1 -Uninstall`: conserva configuración, base de datos y caché salvo que añadas `--purge` / `-Purge`. |
 | **Sin animación** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; en CI o tuberías no hay animación. |
 
-Todo lo demás, incluidos los sistemas compatibles, la instalación sin
+Todo lo demás, incluidos los detalles de Windows y Termux, la instalación sin
 conexión, los códigos de salida y la solución de problemas, está en
-[docs/installation.md](docs/installation.md).
+[docs/installation.md](docs/installation.md). Compilar desde el código en
+cada sistema: [docs/building.md](docs/building.md).
 
 También puedes ejecutarlo sin instalar:
 
@@ -477,12 +500,17 @@ Detalles y próximos pasos: [docs/roadmap.md](docs/roadmap.md).
 ./scripts/check.sh   # fmt + clippy (-D warnings) + tests
 ```
 
-El mismo script corre en GitHub Actions para `main` y `dev`. La documentación
+El mismo script corre en GitHub Actions para `main` y `dev`, junto con
+compilación, tests y pruebas de humo en Linux arm64, macOS, Windows y Android,
+y los instaladores en bash, zsh, fish, PowerShell 5.1 y 7. La documentación
 técnica vive en [`docs/`](docs/) y por ahora está escrita en español:
 
 | Documento | Contenido |
 |---|---|
-| [Instalación](docs/installation.md) | Instalador, PATH, actualización, desinstalación y problemas |
+| [Instalación](docs/installation.md) | Instaladores, PATH, actualización, desinstalación y problemas |
+| [Plataformas](docs/platforms.md) | Matriz de soporte, rutas, credenciales y límites por sistema |
+| [Compilar](docs/building.md) | Compilar desde el código y compilación cruzada |
+| [Releases](docs/releasing.md) | Versionado, artefactos y el workflow de publicación |
 | [Arquitectura](docs/architecture.md) | Capas, crates y flujo de datos |
 | [Configuración](docs/configuration.md) | Perfil, intereses, scoring, fuentes, dashboard, cards e imágenes |
 | [Fuentes](docs/sources.md) | Viabilidad, políticas y orden de implementación |

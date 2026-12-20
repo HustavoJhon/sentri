@@ -241,10 +241,7 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Default image cache directory (`~/.cache/sentri/images`).
 pub fn default_cache_dir() -> PathBuf {
-    directories::ProjectDirs::from("", "", "sentri").map_or_else(
-        || PathBuf::from(".sentri-cache/images"),
-        |d| d.cache_dir().join("images"),
-    )
+    crate::paths::cache_dir().join("images")
 }
 
 async fn decode_blocking(bytes: Vec<u8>, max_edge: u32) -> Result<Thumbnail, ImageError> {

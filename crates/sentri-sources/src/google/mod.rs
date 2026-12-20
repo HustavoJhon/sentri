@@ -118,7 +118,7 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 
 /// An HTTPS client for Google: no redirects, short timeouts.
 pub fn client() -> Result<reqwest::Client, GoogleError> {
-    Ok(reqwest::Client::builder()
+    Ok(crate::tls::platform_roots(reqwest::Client::builder())
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))

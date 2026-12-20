@@ -21,6 +21,7 @@ pub mod net;
 pub mod peruanos;
 pub mod remotive;
 pub mod rss;
+pub mod tls;
 
 pub use connector::{Connector, Incremental, SourceError, SourceSpec};
 pub use github_api::{GitHubApi, SearchPage, StarPage, Starred, Visibility};
