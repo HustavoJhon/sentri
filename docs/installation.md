@@ -45,11 +45,17 @@ irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
 Android, dentro de Termux:
 
 ```sh
-pkg install curl
-curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
+pkg upgrade && pkg install curl
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | bash
 ```
 
-Si prefieres leerlo antes de ejecutarlo:
+Los instaladores solo descargan de las releases oficiales de
+`HustavoJhon/sentri` en GitHub (por HTTPS) y comprueban el SHA-256 de cada
+archivo con `SHA256SUMS` antes de instalar nada (la única excepción es
+`SENTRI_INSTALL_RELEASES_URL`, que fijas tú para [instalar sin
+conexión](#sin-conexión), y el instalador avisa cuando está puesta). El
+script en sí llega por
+HTTPS desde el repositorio; si quieres revisarlo antes, descárgalo primero:
 
 ```sh
 curl -fsSLO https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh
@@ -79,7 +85,7 @@ terminó:
 | 1. Welcome | Presentación (animación breve si la terminal lo permite). |
 | 2. System check | Sistema, arquitectura, libc, shell, `curl`/`wget`, herramienta SHA-256, Rust. |
 | 3. Installation | Descarga y verifica un binario publicado, o compila desde el código. |
-| 4. PATH setup | Comprueba el PATH y, si hace falta, lo configura para tu shell. |
+| 4. PATH setup | Comprueba el PATH y, si hace falta y lo autorizas, lo configura para tu shell. |
 | 5. Verification | Ejecuta `sentri --version` y `sentri --help`; avisa si otra copia tiene prioridad. |
 | 6. First launch | Versión, ubicación, estado de tu configuración y el comando para empezar. |
 
@@ -95,7 +101,9 @@ resolverlo y si llegó a cambiar algo.
 | `--bin-dir <dir>` | Dónde dejar `sentri` (por defecto `~/.local/bin`; en Termux `$PREFIX/bin`). |
 | `--source-dir <dir>` | Compilar este clon en vez de clonar el repositorio. |
 | `--update` | Reinstalar con el método y el directorio de la vez anterior. |
-| `--no-modify-path` | No tocar ningún archivo del shell; solo explica qué añadir. |
+| `--modify-path` | Añadir el directorio al PATH en los archivos de tu shell sin preguntar. |
+| `--no-modify-path` | No tocar nunca ningún archivo del shell; solo explica qué añadir. |
+| `-y`, `--yes` | Confirmar de antemano el borrado de datos de `--purge*` (para scripts). |
 | `--no-animation`, `--no-color`, `-q`/`--quiet` | Ver [animación y color](#animación-color-y-modo-silencioso). |
 | `--uninstall [--purge-config] [--purge-data] [--purge-cache] [--purge]` | Ver [desinstalar](#desinstalar). |
 
@@ -217,10 +225,10 @@ ASCII. Los códigos de salida son los mismos que los de `install.sh`.
 ```sh
 pkg upgrade
 pkg install curl
-curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | bash
 ```
 
-`install.sh` reconoce Termux (`uname -o` = `Android`) y entonces:
+Funciona igual con `| sh` (en Termux es `dash`). `install.sh` reconoce Termux (`uname -o` = `Android`) y entonces:
 
 - descarga el binario para Android (`aarch64-linux-android` o
   `x86_64-linux-android`), nunca el de Linux con glibc, que no arrancaría;
@@ -252,8 +260,15 @@ cualquier terminal. El instalador:
 
 1. Si `~/.local/bin` ya está en tu `PATH` (Omarchy, Fedora, Ubuntu y muchas
    otras lo incluyen), **no toca ningún archivo**.
-2. Si no, detecta tu shell a partir de `$SHELL` y escribe en su archivo de
-   inicio:
+2. Si no, **pregunta** antes de cambiar nada:
+   `Add ~/.local/bin to PATH in ~/.bashrc and ~/.profile? [Y/n]`. La pregunta
+   llega a tu terminal aunque el script entre por una tubería
+   (`curl … | sh`). Sin una terminal donde preguntar (CI, scripts,
+   `--update`), no cambia ningún archivo y muestra las líneas que debes
+   añadir; `--modify-path` da el permiso por adelantado y `--no-modify-path`
+   lo niega siempre.
+3. Con tu permiso, detecta tu shell a partir de `$SHELL` y escribe en su
+   archivo de inicio:
 
    | Shell | Archivo |
    |---|---|
@@ -262,11 +277,11 @@ cualquier terminal. El instalador:
    | fish | `~/.config/fish/conf.d/sentri.fish` (fish lo carga solo; no toca `config.fish`) |
    | otros | No escribe nada: muestra la línea exacta que debes añadir. |
 
-3. Antes de modificar un archivo existente guarda una copia
+4. Antes de modificar un archivo existente guarda una copia
    (`~/.bashrc.sentri-backup-AAAAMMDDhhmmss`). Si el archivo ya añade ese
    directorio, sea con el bloque del instalador o con una línea tuya, no lo
    toca. Ejecutarlo varias veces no duplica nada.
-4. Abre tu shell como lo haría una terminal nueva y comprueba que encuentra el
+5. Abre tu shell como lo haría una terminal nueva y comprueba que encuentra el
    directorio. Si no puede comprobarlo, lo dice.
 
 El bloque añadido está delimitado y se puede borrar a mano:
@@ -292,8 +307,8 @@ fish_add_path -g "$HOME/.local/bin"        # fish
 `source ~/.bashrc` no es la solución universal: no sirve en zsh ni en fish,
 y en bash puede volver a ejecutar cosas de tu configuración.
 
-Con `--no-modify-path` el instalador no escribe nada y muestra el bloque para
-que lo pongas tú.
+Si no autorizas el cambio (o con `--no-modify-path`), el instalador no
+escribe nada y muestra el bloque para que lo pongas tú.
 
 ## Primer inicio
 
@@ -374,6 +389,11 @@ personales se conservan** salvo que lo pidas expresamente:
 | `--purge-cache` | Caché de imágenes | `~/.cache/sentri` | `~/Library/Caches/sentri` |
 | `--purge` | Las tres | | |
 
+Antes de borrar, el instalador muestra qué va a eliminar y su tamaño y
+**pide confirmación** (`Delete these permanently? [y/N]`; Enter es no). Si
+respondes que no, no elimina nada, ni siquiera el binario. Sin una terminal
+donde preguntar, se niega (código 2) salvo que añadas `--yes`.
+
 Se respetan `XDG_CONFIG_HOME`, `XDG_DATA_HOME` y `XDG_CACHE_HOME`. Una base de
 datos movida con `database = ...` en `config.toml` nunca se borra. En Termux
 las rutas son las de Linux.
@@ -387,7 +407,8 @@ En Windows:
 Borra `sentri.exe`, la entrada del PATH **solo si la añadió el instalador** y
 su registro. Con `-PurgeConfig` (`%APPDATA%\sentri`), `-PurgeData`
 (`%LOCALAPPDATA%\sentri\data`), `-PurgeCache` (`%LOCALAPPDATA%\sentri\cache`)
-o `-Purge` borra también tus datos. Las credenciales quedan en el
+o `-Purge` borra también tus datos, tras mostrarlos y pedir confirmación
+(`-Yes` la da por adelantado en scripts). Las credenciales quedan en el
 Administrador de credenciales (`sentri:*`) hasta que las quites con
 `sentri github auth remove` / `sentri calendar auth disconnect` o desde el
 panel de Windows.
