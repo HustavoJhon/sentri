@@ -486,6 +486,9 @@ function Get-Release([string]$work) {
     $archive = "sentri-$Target.zip"
     $label = if ($Tag) { $Tag } else { 'latest' }
     Row info 'release' "$label for $Target"
+    if ($env:SENTRI_INSTALL_RELEASES_URL) {
+        Row warn 'source' "$(Get-ReleasesUrl), not the official releases (SENTRI_INSTALL_RELEASES_URL)"
+    }
     $sums = Join-Path $work 'SHA256SUMS'
     try {
         if (-not (Get-Remote (Get-ReleaseUrl 'SHA256SUMS') $sums)) { return $null }

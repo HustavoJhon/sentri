@@ -1015,6 +1015,8 @@ fn without_a_terminal_no_startup_file_is_edited() {
     assert!(out.contains("--modify-path"), "{out}");
     assert!(out.contains("export PATH="), "{out}");
     assert!(out.contains("is not on PATH yet"), "{out}");
+    // The tests' file:// releases are announced as not the official ones.
+    assert!(out.contains("not the official releases"), "{out}");
 }
 
 #[test]

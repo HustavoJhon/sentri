@@ -1071,6 +1071,9 @@ fetch_release() {
     label=${opt_tag:-latest}
     make_tmp
     row info "release" "$label for $target"
+    if [ -n "${SENTRI_INSTALL_RELEASES_URL:-}" ]; then
+        row warn "source" "$RELEASES_URL, not the official releases (SENTRI_INSTALL_RELEASES_URL)"
+    fi
     if ! download "$(release_url SHA256SUMS)" "$tmp_dir/SHA256SUMS"; then
         return 10
     fi
