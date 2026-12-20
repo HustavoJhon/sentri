@@ -305,9 +305,10 @@ trap on_signal INT TERM HUP
 # Test hook: wait here so a test can interrupt the installer mid-way.
 test_hold() {
     if [ "${SENTRI_INSTALL_TEST_HOLD:-}" = "$1" ]; then
-        printf 'holding at %s\n' "$1" >&2
         sleep 30 &
         hold_pid=$!
+        # Announced only now, so an interrupt can always stop the sleep.
+        printf 'holding at %s\n' "$1" >&2
         wait $hold_pid 2>/dev/null
         hold_pid=""
     fi
