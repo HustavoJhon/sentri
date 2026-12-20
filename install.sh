@@ -850,12 +850,21 @@ can_ask() {
     [ -z "${CI:-}" ] && (: <"$tty_in") 2>/dev/null
 }
 
-# `ask <question> <default y|n>`: true when the answer is yes.
+# `ask <question> <default y|n>`: true when the answer is yes. Enter takes
+# the default; end of input (Ctrl+D) is always no.
 ask() {
     local hint="[Y/n]" answer=""
     [ "$2" = n ] && hint="[y/N]"
-    printf '  %s?%s %s %s ' "$C_YELLOW$C_BOLD" "$C_RESET" "$1" "$hint"
-    IFS= read -r answer <"$tty_in" || answer=""
+    # The question goes where the person will see it: stdout when that is
+    # the terminal, otherwise straight to the terminal (`... | sh > log`).
+    if [ -t 1 ] || [ ! -c "$tty_in" ]; then
+        printf '  %s?%s %s %s ' "$C_YELLOW$C_BOLD" "$C_RESET" "$1" "$hint"
+    else
+        printf '  ? %s %s ' "$1" "$hint" >"$tty_in"
+    fi
+    if ! IFS= read -r answer <"$tty_in" && [ -z "$answer" ]; then
+        return 1
+    fi
     case "$answer" in
         "") [ "$2" = y ] ;;
         y | Y | yes | Yes | YES | s | S | si | sí) return 0 ;;
@@ -864,7 +873,7 @@ ask() {
 }
 
 path_changed_files=""
-path_status=""     # on-path | configured | added | manual | skipped | declined
+path_status=""     # on-path | configured | added | manual | skipped
 
 # Make sure `dir` is on PATH in new terminals of the user's shell.
 setup_path() {
