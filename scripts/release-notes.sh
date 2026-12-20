@@ -114,6 +114,21 @@ Get-FileHash .\\sentri-x86_64-pc-windows-msvc.zip -Algorithm SHA256   # compare 
 Expand-Archive .\\sentri-x86_64-pc-windows-msvc.zip
 \`\`\`
 
+## How each platform was tested
+
+- Linux x86_64: used daily on a real machine, and in CI.
+- Linux ARM64, macOS (Apple silicon and Intel), Windows x86_64: tests and
+  smoke tests of the packaged binary in GitHub Actions, plus the installer on
+  Linux (bash, zsh, fish), macOS Apple silicon (zsh) and Windows (PowerShell
+  5.1 and 7). Not yet tried on a real Mac or Windows PC.
+- Android (Termux) x86_64: tests, smoke tests and the installer inside a real
+  Termux container. Android ARM64 (phones) is experimental: built, not yet
+  run on a phone.
+
+macOS builds are not signed or notarized. Installed with the installer they
+run as they are; a copy downloaded with a browser is blocked by Gatekeeper
+until you run \`xattr -d com.apple.quarantine sentri\`.
+
 ## Update, check, uninstall
 
 | | Linux, macOS, Termux | Windows |
