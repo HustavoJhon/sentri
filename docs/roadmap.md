@@ -18,7 +18,7 @@ Las fases son incrementales; cada una termina con funcionalidad probada.
 | 11 | Daemon, systemd, reintentos, supervisión | ✅ base (reintentos con backoff por fuente pendientes) |
 | 12 | Acceso remoto (SSH + Tailscale), preparación VPS | ⏳ |
 | 13 | API Axum, PWA | ⏳ |
-| D | Multiplataforma y distribución: Linux, macOS, Windows, Termux, instaladores, CI y releases | ✅ (2026-12-19; primera release pendiente de autorización) |
+| D | Multiplataforma y distribución: Linux, macOS, Windows, Termux, instaladores, CI y releases | ✅ (2026-12-20, `v0.10.0`) |
 
 Reordenación respecto al plan original: el motor de scoring (fase 6) se
 introduce en su forma básica junto al núcleo (fase 1), porque el feed necesita
@@ -26,9 +26,8 @@ un orden desde el primer día; la fase 6 lo amplía con personalización.
 
 ## Próximos pasos
 
-1. Primera release (`v0.9.x` o `v0.10.0`): ensayo del workflow sin etiqueta,
-   prueba en equipos reales (Windows, macOS, teléfono con Termux) y, con
-   autorización, la etiqueta.
+1. Probar la primera release (`v0.10.0`) en equipos reales: Windows (sobre
+   todo la interfaz), macOS y un teléfono aarch64 con Termux.
 2. Formulario de edición y de alta completo en la TUI (hoy: alta por URL y `sentri edit`).
 3. Conectores Hacker News (*Who is hiring?*), iCalendar (Luma/GDG/Meetup) y Microsoft Learn.
 4. Reintentos con backoff por fuente en el daemon y límite de frecuencia por fuente.

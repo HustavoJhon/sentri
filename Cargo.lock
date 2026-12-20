@@ -3332,7 +3332,7 @@ checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
 
 [[package]]
 name = "sentri-app"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "apple-native-keyring-store",
  "chrono",
@@ -3359,7 +3359,7 @@ dependencies = [
 
 [[package]]
 name = "sentri-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3376,7 +3376,7 @@ dependencies = [
 
 [[package]]
 name = "sentri-core"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "aho-corasick",
  "chrono",
@@ -3391,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "sentri-sources"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "chrono",
  "ego-tree",
@@ -3413,7 +3413,7 @@ dependencies = [
 
 [[package]]
 name = "sentri-storage"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "chrono",
  "futures-util",
@@ -3429,7 +3429,7 @@ dependencies = [
 
 [[package]]
 name = "sentri-tui"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "chrono",
  "image",
