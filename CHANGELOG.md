@@ -12,6 +12,24 @@ The first published release is `v0.10.0`.
 
 ## [Unreleased]
 
+### Changed
+
+- Release binaries are about a quarter smaller (26.1 → 19.8 MB on x86_64
+  Linux) with the same speed: size-optimized except for the ranking, storage
+  and search code.
+- `install.sh` asks before adding the install directory to your shell's
+  startup files; without a terminal to ask in it changes nothing and shows
+  the line to add (`--modify-path` agrees in advance).
+- Deleting data with `--purge` (`-Purge` on Windows) shows what will go and
+  asks for confirmation; scripts pass `--yes` (`-Yes`).
+- The installers say so when they download from somewhere other than the
+  official releases (`SENTRI_INSTALL_RELEASES_URL`).
+
+### Fixed
+
+- `sentri.exe` no longer needs the Visual C++ Redistributable: the C runtime
+  is linked in.
+
 ## [0.10.0] - 2026-12-20
 
 ### Added
