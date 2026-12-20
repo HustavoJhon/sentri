@@ -74,3 +74,18 @@ must_use_candidate = "allow"
 lto = "fat"
 codegen-units = 1
 strip = true
+# Optimize for size everywhere except the hot paths below: 26.1 → 19.8 MB
+# on x86_64 Linux with no measurable change in feed, search or overview
+# times. "s" everywhere saves 2 MB more but makes ranking ~25 % slower.
+opt-level = "s"
+
+[profile.release.package]
+sentri-core.opt-level = 3
+sentri-storage.opt-level = 3
+sentri-app.opt-level = 3
+libsqlite3-sys.opt-level = 3
+sqlx-core.opt-level = 3
+sqlx-sqlite.opt-level = 3
+aho-corasick.opt-level = 3
+memchr.opt-level = 3
+regex-automata.opt-level = 3
