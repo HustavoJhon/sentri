@@ -34,6 +34,7 @@ param(
     [switch]$PurgeData,
     [switch]$PurgeCache,
     [switch]$Purge,
+    [switch]$Yes,
     [switch]$Help
 )
 
@@ -77,6 +78,8 @@ Uninstall
   -PurgeData        Also delete the data directory (database, logs).
   -PurgeCache       Also delete the cache directory (images).
   -Purge            All three.
+                    Deleting asks for confirmation first.
+  -Yes              Confirm deleting without asking (for scripts).
 
   -Help             Show this help.
 
@@ -483,6 +486,9 @@ function Get-Release([string]$work) {
     $archive = "sentri-$Target.zip"
     $label = if ($Tag) { $Tag } else { 'latest' }
     Row info 'release' "$label for $Target"
+    if ($env:SENTRI_INSTALL_RELEASES_URL) {
+        Row warn 'source' "$(Get-ReleasesUrl), not the official releases (SENTRI_INSTALL_RELEASES_URL)"
+    }
     $sums = Join-Path $work 'SHA256SUMS'
     try {
         if (-not (Get-Remote (Get-ReleaseUrl 'SHA256SUMS') $sums)) { return $null }
@@ -770,6 +776,38 @@ function Remove-Dir([bool]$purge, [string]$label, [string]$dir) {
     }
 }
 
+function Get-DirSize([string]$dir) {
+    $bytes = (Get-ChildItem -LiteralPath $dir -Recurse -Force -File -ErrorAction SilentlyContinue |
+        Measure-Object -Property Length -Sum).Sum
+    if (-not $bytes) { return '0 KB' }
+    if ($bytes -ge 1MB) { return ('{0:N1} MB' -f ($bytes / 1MB)) }
+    return ('{0:N0} KB' -f [math]::Ceiling($bytes / 1KB))
+}
+
+# Deleting personal data needs an explicit yes: asked at the console, or
+# -Yes. Returns $false when the person says no: then nothing is removed.
+function Confirm-Purge {
+    $doomed = @()
+    if ($PurgeConfig -or $Purge) { $doomed += Get-ConfigDir }
+    if ($PurgeData -or $Purge) { $doomed += Get-DataDir }
+    if ($PurgeCache -or $Purge) { $doomed += Get-CacheDir }
+    if ($doomed.Count -eq 0) { return $true }
+    $doomed = @($doomed | Where-Object { Test-Path -LiteralPath $_ })
+    if ($doomed.Count -eq 0) {
+        Row info 'purge' 'nothing to delete: no configuration, data or cache found'
+        return $true
+    }
+    Row warn 'purge' 'this deletes, for good:'
+    foreach ($d in $doomed) { Note "  $(Tilde $d) ($(Get-DirSize $d))" }
+    Note 'Your saved opportunities, calendar entries and settings live there.'
+    if ($Yes) { return $true }
+    if (-not $script:InputInteractive) {
+        Fail $E_USAGE 'Not deleting personal data without confirmation' 'Run it in a console to be asked, or add -Yes to confirm.'
+    }
+    $answer = Read-Host "  Delete these permanently? [y/N]"
+    return ($answer -match '^(y|yes|s|si)$')
+}
+
 function Invoke-Uninstall {
     $script:Stages = 2
     Stage 'Find the installation'
@@ -782,6 +820,12 @@ function Invoke-Uninstall {
     if ($receipt['method']) { Row ok 'found' "$(Tilde $bin) (installed from $($receipt['method']))" }
     elseif (Test-Path -LiteralPath $bin) { Row info 'found' "$(Tilde $bin) (no install record)" }
     else { Row info 'binary' "not at $(Tilde $bin)" }
+
+    if (-not (Confirm-Purge)) {
+        Blank
+        Out-Line ("  {0}{1} Cancelled.{2} Nothing was removed." -f $C_YELLOW, $S_WARN, $C_RESET)
+        return
+    }
 
     Stage 'Remove'
     $dir = Split-Path -Parent $bin

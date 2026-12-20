@@ -202,6 +202,8 @@ impl Sandbox {
                 format!("file://{}", self.releases.display()),
             )
             .env("SENTRI_INSTALL_FRAME_MS", "0")
+            // No terminal to ask in, unless a test provides the answers.
+            .env("SENTRI_INSTALL_TTY", self.tmp.join("no-terminal"))
             .stdin(Stdio::null());
         cmd
     }
@@ -385,7 +387,7 @@ fn installs_a_specific_tag() {
 fn bash_gets_bashrc_and_the_login_profile() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    let run = sb.run(&[]);
+    let run = sb.run(&["--modify-path"]);
     run.ok();
     assert_eq!(count(&sb.read(".bashrc"), "# >>> sentri PATH >>>"), 1);
     assert_eq!(count(&sb.read(".profile"), "# >>> sentri PATH >>>"), 1);
@@ -410,7 +412,7 @@ fn bash_login_file_respects_an_existing_bash_profile() {
         "[ -f ~/.bashrc ] && . ~/.bashrc\n",
     )
     .unwrap();
-    sb.run(&[]).ok();
+    sb.run(&["--modify-path"]).ok();
     assert!(sb.read(".bash_profile").contains("# >>> sentri PATH >>>"));
     assert!(
         !sb.home.join(".profile").exists(),
@@ -422,7 +424,8 @@ fn bash_login_file_respects_an_existing_bash_profile() {
 fn zsh_gets_zshrc_and_honours_zdotdir() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    sb.run_with(&[], &[("SHELL", "/usr/bin/zsh")]).ok();
+    sb.run_with(&["--modify-path"], &[("SHELL", "/usr/bin/zsh")])
+        .ok();
     assert!(sb.read(".zshrc").contains("# >>> sentri PATH >>>"));
     assert!(!sb.home.join(".bashrc").exists());
 
@@ -430,7 +433,7 @@ fn zsh_gets_zshrc_and_honours_zdotdir() {
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
     let zdot = sb.home.join("zdot");
     sb.run_with(
-        &[],
+        &["--modify-path"],
         &[("SHELL", "/bin/zsh"), ("ZDOTDIR", zdot.to_str().unwrap())],
     )
     .ok();
@@ -446,7 +449,7 @@ fn zsh_gets_zshrc_and_honours_zdotdir() {
 fn fish_gets_its_own_conf_d_snippet() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    let run = sb.run_with(&[], &[("SHELL", "/usr/bin/fish")]);
+    let run = sb.run_with(&["--modify-path"], &[("SHELL", "/usr/bin/fish")]);
     run.ok();
     let snippet = sb.read(".config/fish/conf.d/sentri.fish");
     assert!(
@@ -482,7 +485,7 @@ fn a_new_bash_session_is_checked_for_the_path() {
     let sb = Sandbox::new();
     sb.add_tool("bash");
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    let run = sb.run(&[]);
+    let run = sb.run(&["--modify-path"]);
     run.ok();
     if which("setsid").is_none() {
         // macOS has no setsid: with a terminal around, a shell cannot be
@@ -522,8 +525,8 @@ fn nothing_is_edited_when_the_directory_is_already_on_path() {
 fn running_twice_adds_the_lines_once() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    sb.run(&[]).ok();
-    let run = sb.run(&[]);
+    sb.run(&["--modify-path"]).ok();
+    let run = sb.run(&["--modify-path"]);
     run.ok();
     assert_eq!(count(&sb.read(".bashrc"), "# >>> sentri PATH >>>"), 1);
     assert_eq!(count(&sb.read(".profile"), "# >>> sentri PATH >>>"), 1);
@@ -562,7 +565,7 @@ fn existing_startup_files_are_backed_up_and_kept() {
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
     let original = "# my settings\nalias ll='ls -l'\n";
     fs::write(sb.home.join(".bashrc"), original).unwrap();
-    sb.run(&[]).ok();
+    sb.run(&["--modify-path"]).ok();
     let now = sb.read(".bashrc");
     assert!(now.starts_with(original), "{now}");
     let backup = fs::read_dir(&sb.home)
@@ -656,7 +659,7 @@ fn ci_and_no_animation_keep_colour_but_skip_the_animation() {
 fn quiet_mode_prints_only_the_result() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    let run = sb.run(&["--quiet"]);
+    let run = sb.run(&["--quiet", "--modify-path"]);
     run.ok();
     let out = run.stdout();
     assert!(!out.contains("System check"), "{out}");
@@ -976,20 +979,131 @@ fn uninstall_purges_only_what_is_asked() {
         fs::create_dir_all(sb.home.join(d)).unwrap();
         fs::write(sb.home.join(d).join("f"), "x").unwrap();
     }
-    sb.run(&["--uninstall", "--purge-cache"]).ok();
+    sb.run(&["--uninstall", "--purge-cache", "--yes"]).ok();
     assert!(!sb.home.join(".cache/sentri").exists());
     assert!(sb.home.join(".config/sentri/f").exists());
     assert!(sb.home.join(".local/share/sentri/f").exists());
-    sb.run(&["--uninstall", "--purge"]).ok();
+    sb.run(&["--uninstall", "--purge", "--yes"]).ok();
     assert!(!sb.home.join(".config/sentri").exists());
     assert!(!sb.home.join(".local/share/sentri").exists());
+}
+
+/// A fake terminal that gives these answers to the installer's questions.
+fn terminal_saying(sb: &Sandbox, answers: &str) -> String {
+    let tty = sb.tmp.join("terminal");
+    fs::write(&tty, answers).unwrap();
+    tty.display().to_string()
+}
+
+fn personal_data(sb: &Sandbox) {
+    for d in [".config/sentri", ".local/share/sentri", ".cache/sentri"] {
+        fs::create_dir_all(sb.home.join(d)).unwrap();
+        fs::write(sb.home.join(d).join("f"), "x").unwrap();
+    }
+}
+
+#[test]
+fn without_a_terminal_no_startup_file_is_edited() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    let run = sb.run(&[]);
+    run.ok();
+    assert!(!sb.home.join(".bashrc").exists());
+    assert!(!sb.home.join(".profile").exists());
+    let out = run.stdout();
+    assert!(out.contains("no terminal to ask for permission"), "{out}");
+    assert!(out.contains("--modify-path"), "{out}");
+    assert!(out.contains("export PATH="), "{out}");
+    assert!(out.contains("is not on PATH yet"), "{out}");
+    // The tests' file:// releases are announced as not the official ones.
+    assert!(out.contains("not the official releases"), "{out}");
+}
+
+#[test]
+fn the_path_change_is_made_only_after_a_yes() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    let no = terminal_saying(&sb, "n\n");
+    let run = sb.run_with(&[], &[("SENTRI_INSTALL_TTY", &no)]);
+    run.ok();
+    assert!(
+        run.stdout()
+            .contains("Add ~/.local/bin to PATH in ~/.bashrc and ~/.profile?")
+    );
+    assert!(run.stdout().contains("you said no"));
+    assert!(!sb.home.join(".bashrc").exists());
+
+    let yes = terminal_saying(&sb, "y\n");
+    sb.run_with(&[], &[("SENTRI_INSTALL_TTY", &yes)]).ok();
+    assert_eq!(count(&sb.read(".bashrc"), "# >>> sentri PATH >>>"), 1);
+    assert_eq!(count(&sb.read(".profile"), "# >>> sentri PATH >>>"), 1);
+}
+
+#[test]
+fn updates_never_ask_or_edit_startup_files() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    sb.run(&["--no-modify-path"]).ok();
+    let yes = terminal_saying(&sb, "y\n");
+    let run = sb.run_with(&["--update"], &[("SENTRI_INSTALL_TTY", &yes)]);
+    run.ok();
+    assert!(!run.stdout().contains("[Y/n]"), "{}", run.stdout());
+    assert!(!sb.home.join(".bashrc").exists());
+}
+
+#[test]
+fn purging_without_confirmation_removes_nothing() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    sb.run(&["--no-modify-path"]).ok();
+    personal_data(&sb);
+    let run = sb.run(&["--uninstall", "--purge"]);
+    assert_eq!(run.code(), 2, "{}", run.stdout());
+    assert!(run.stderr().contains("--yes"), "{}", run.stderr());
+    assert!(sb.installed().exists(), "the binary is not removed either");
+    assert!(sb.home.join(".local/share/sentri/f").exists());
+    assert!(sb.home.join(".config/sentri/f").exists());
+}
+
+#[test]
+fn purging_asks_and_a_no_cancels_everything() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    sb.run(&["--no-modify-path"]).ok();
+    personal_data(&sb);
+    let no = terminal_saying(&sb, "\n");
+    let run = sb.run_with(
+        &["--uninstall", "--purge-data"],
+        &[("SENTRI_INSTALL_TTY", &no)],
+    );
+    run.ok();
+    let out = run.stdout();
+    assert!(out.contains("Delete these permanently? [y/N]"), "{out}");
+    assert!(out.contains("~/.local/share/sentri"), "{out}");
+    assert!(out.contains("Nothing was removed"), "{out}");
+    assert!(sb.installed().exists());
+    assert!(sb.home.join(".local/share/sentri/f").exists());
+
+    let yes = terminal_saying(&sb, "y\n");
+    sb.run_with(
+        &["--uninstall", "--purge-data"],
+        &[("SENTRI_INSTALL_TTY", &yes)],
+    )
+    .ok();
+    assert!(!sb.installed().exists());
+    assert!(!sb.home.join(".local/share/sentri").exists());
+    assert!(
+        sb.home.join(".config/sentri/f").exists(),
+        "only data was asked"
+    );
 }
 
 #[test]
 fn uninstall_removes_the_fish_snippet() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));
-    sb.run_with(&[], &[("SHELL", "/usr/bin/fish")]).ok();
+    sb.run_with(&["--modify-path"], &[("SHELL", "/usr/bin/fish")])
+        .ok();
     assert!(sb.home.join(".config/fish/conf.d/sentri.fish").exists());
     sb.run_with(&["--uninstall"], &[("SHELL", "/usr/bin/fish")])
         .ok();

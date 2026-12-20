@@ -3,7 +3,11 @@
 # reviews the draft and publishes it by hand.
 #
 #   - Pushing a tag vX.Y.Z runs it for that tag.
-#   - Running it by hand with a tag rebuilds that existing tag.
+#   - Running it by hand with a tag rebuilds that existing tag and replaces
+#     the files of its draft (a published release is never changed). The
+#     code always comes from the tag; the checks and the release notes come
+#     from this workflow's own commit (.release-tools), so they can be
+#     improved without moving the tag.
 #   - Running it by hand without a tag is a dry run: everything is built and
 #     verified, the archives are kept as a workflow artifact, and no release
 #     is created.
@@ -29,6 +33,9 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  # Windows: link the C runtime in, so sentri.exe needs no Visual C++
+  # Redistributable (also in .cargo/config.toml; set here for older tags).
+  CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
 
 jobs:
   verify:
@@ -81,6 +88,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG || github.sha }}
+      - uses: actions/checkout@v4
+        with:
+          path: .release-tools
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
       - name: Android NDK toolchain
@@ -92,7 +102,7 @@ jobs:
       - name: Package
         run: scripts/package-release.sh --target ${{ matrix.target }} --out dist
       - name: Verify the archive
-        run: scripts/verify-dist.sh --version "${{ needs.verify.outputs.version }}" --expect ${{ matrix.target }} dist
+        run: .release-tools/scripts/verify-dist.sh --version "${{ needs.verify.outputs.version }}" --expect ${{ matrix.target }} dist
       - name: Smoke test the packaged binary
         if: ${{ !matrix.cross }}
         run: |
@@ -102,8 +112,8 @@ jobs:
             *) tar -xzf dist/sentri-${{ matrix.target }}.tar.gz -C unpacked; exe= ;;
           esac
           bin="unpacked/sentri-${{ matrix.target }}/sentri$exe"
-          scripts/smoke-cli.sh --network "$bin" "$RUNNER_TEMP/smoke"
-          if [ -z "$exe" ]; then python3 scripts/smoke-tui.py "$bin" "$RUNNER_TEMP/tui"; fi
+          .release-tools/scripts/smoke-cli.sh --network "$bin" "$RUNNER_TEMP/smoke"
+          if [ -z "$exe" ]; then python3 .release-tools/scripts/smoke-tui.py "$bin" "$RUNNER_TEMP/tui"; fi
       - name: Smoke test inside Termux
         if: matrix.target == 'x86_64-linux-android'
         run: |
@@ -112,7 +122,7 @@ jobs:
             set -e
             cp /src/unpacked/sentri-x86_64-linux-android/sentri "$PREFIX/bin/sentri"
             sentri --version
-            bash /src/scripts/smoke-cli.sh --network "$PREFIX/bin/sentri" "$HOME/smoke"'
+            bash /src/.release-tools/scripts/smoke-cli.sh --network "$PREFIX/bin/sentri" "$HOME/smoke"'
       - uses: actions/upload-artifact@v4
         with:
           name: sentri-${{ matrix.target }}
@@ -129,6 +139,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TAG || github.sha }}
+      - uses: actions/checkout@v4
+        with:
+          path: .release-tools
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -138,7 +151,7 @@ jobs:
         run: cd dist && sha256sum -- sentri-*.tar.gz sentri-*.zip >SHA256SUMS && cat SHA256SUMS
       - name: Verify every archive together
         run: |
-          scripts/verify-dist.sh --version "${{ needs.verify.outputs.version }}" \
+          .release-tools/scripts/verify-dist.sh --version "${{ needs.verify.outputs.version }}" \
             --expect x86_64-unknown-linux-gnu --expect aarch64-unknown-linux-gnu \
             --expect x86_64-apple-darwin --expect aarch64-apple-darwin \
             --expect x86_64-pc-windows-msvc \
@@ -154,7 +167,33 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          scripts/release-notes.sh "$TAG" >notes.md
-          gh release create "$TAG" dist/sentri-* dist/SHA256SUMS \
-            --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "SENTRI $TAG" --notes-file notes.md
+          .release-tools/scripts/release-notes.sh --source . "$TAG" >notes.md
+          files=(dist/sentri-* dist/SHA256SUMS)
+          if draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "$TAG is already published: its files are never replaced" >&2
+              exit 1
+            fi
+            echo "updating the existing draft of $TAG"
+            gh release upload "$TAG" "${files[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft \
+              --title "SENTRI $TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" "${files[@]}" \
+              --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+              --title "SENTRI $TAG" --notes-file notes.md
+          fi
+      - name: The draft holds exactly the verified files
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          want=$(find dist -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort)
+          have=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | LC_ALL=C sort)
+          if [ "$want" != "$have" ]; then
+            printf 'expected:\n%s\nfound:\n%s\n' "$want" "$have" >&2
+            exit 1
+          fi
+          mkdir check && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" -D check
+          cmp check/SHA256SUMS dist/SHA256SUMS
+          (cd check && sha256sum -c SHA256SUMS)

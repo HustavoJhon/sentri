@@ -109,52 +109,70 @@ deciding **which opportunity deserves your time**.
 
 ## Installation
 
-Linux, macOS and Android (Termux):
+SENTRI is a single executable. Each [release](https://github.com/HustavoJhon/sentri/releases)
+has a ready-made build for every system below: no Rust, Cargo or
+administrator rights needed, and once installed it starts without an
+internet connection. The installers pick the right build, check its SHA-256
+against `SHA256SUMS` and install it for your user.
+
+**Linux and macOS**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
 
-Windows 10/11 (PowerShell):
+**Windows 10/11** (PowerShell or Windows Terminal)
 
 ```powershell
 irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
 ```
 
-Or from a clone: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`
-(`.\install.ps1 -Method source` on Windows).
+**Android (Termux)**
 
-| System | Architectures | Status |
+```sh
+pkg upgrade && pkg install curl
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | bash
+```
+
+Then open a new terminal and run `sentri`. The first run walks you through
+setup.
+
+| System | Architectures | Installs to | Status |
+|---|---|---|---|
+| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | `~/.local/bin` | x86_64 used daily; both tested in CI |
+| macOS 11+ | Apple silicon, Intel | `~/.local/bin` | tested in CI |
+| Windows 10/11 | x86_64 (ARM64 emulated) | `%LOCALAPPDATA%\Programs\sentri\bin` | tested in CI; not yet on a real machine |
+| Android (Termux) | aarch64, x86_64 | `$PREFIX/bin` | x86_64 tested in a Termux container; aarch64 not yet on a phone |
+
+What each status means, where your data lives and the known limits (Termux,
+for example, has no keyring): [docs/platforms.md](docs/platforms.md).
+
+If the install directory is not on your PATH, the installer **asks** before
+adding it to your bash, zsh or fish startup files (or, on Windows, your user
+PATH); without a terminal to ask in it changes nothing and prints the line to
+add. It never touches an existing configuration or database.
+
+| | Linux, macOS, Termux | Windows |
 |---|---|---|
-| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | x86_64 used daily; both tested in CI |
-| macOS | Apple silicon, Intel | tested in CI |
-| Windows 10/11 | x86_64 | tested in CI (CLI and installer); the TUI is not yet tested on a real machine |
-| Android (Termux) | aarch64, x86_64 | x86_64 tested in a real Termux container; aarch64 builds but is experimental |
+| Installed version | `sentri --version` | `sentri --version` |
+| Check the installation | `sentri doctor` | `sentri doctor` |
+| Update to the latest release | `sentri update` | `sentri update` |
+| Install a given version | `curl -fsSL …/install.sh \| sh -s -- --tag v0.10.0` | `& ([scriptblock]::Create((irm …/install.ps1))) -Tag v0.10.0` |
+| Uninstall (keeps your data) | `curl -fsSL …/install.sh \| sh -s -- --uninstall` | `& ([scriptblock]::Create((irm …/install.ps1))) -Uninstall` |
 
-What each level means, where data lives on each system and the known
-limits (for example, Termux has no keyring): [docs/platforms.md](docs/platforms.md).
+`…` stands for `https://raw.githubusercontent.com/HustavoJhon/sentri/main`.
+Updates and uninstalls never delete your configuration, database, calendar,
+cache or logs. Deleting them takes `--purge` (`-Purge`) and a confirmation.
 
-The installer works for your user only (no `sudo` or administrator) and walks
-through six visible steps: system check, install, PATH, verification and
-first launch. It puts `sentri` in `~/.local/bin` (`$PREFIX/bin` in Termux,
-`%LOCALAPPDATA%\Programs\sentri\bin` on Windows). If that directory is not on
-your PATH yet, it adds it for **bash, zsh or fish**, keeping a backup of the
-file and never adding the same line twice; on Windows it asks before changing
-your user PATH. It tells you when a new terminal is needed, and it never
-touches an existing configuration or database.
+To install by hand, download your system's archive and `SHA256SUMS` from the
+[latest release](https://github.com/HustavoJhon/sentri/releases/latest),
+check the sum and copy `sentri` (`sentri.exe`) to a directory on your PATH.
+From a clone with Rust 1.89+: `./install.sh` (`.\install.ps1 -Method source`
+on Windows), or `cargo install --locked --path crates/sentri-cli`.
 
-| | |
-|---|---|
-| **Published builds** | Linux, macOS, Windows and Termux, verified against `SHA256SUMS`; no Rust needed. *No version has been published yet*, so for now the installer builds from source. |
-| **From source** | Needs Rust 1.89+ and a C compiler (SQLite is compiled in). The installer runs `cargo build --release --locked`. With Cargo directly: `cargo install --locked --path crates/sentri-cli`. Always pass `--locked`. |
-| **Check** | `sentri doctor`: binary, PATH, other copies, configuration, data, and how to update or remove it. |
-| **Update** | `sentri update` (same method and directory as last time; `--check` only prints the commands, `--no-pull` rebuilds a checkout as it is). Or `./install.sh --update` / `install.ps1 -Update`. |
-| **Uninstall** | `./install.sh --uninstall` / `install.ps1 -Uninstall`: keeps configuration, database and cache unless you add `--purge` / `-Purge`. |
-| **Quiet installs** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; there is no animation in CI or pipes. |
-
-Everything else, including Windows and Termux details, offline installs,
-exit codes and troubleshooting, is in [docs/installation.md](docs/installation.md).
-Building from source on each system: [docs/building.md](docs/building.md).
+Everything else, including the installers' options, offline installs, exit
+codes and troubleshooting, is in [docs/installation.md](docs/installation.md);
+building from source on each system in [docs/building.md](docs/building.md).
 
 To run without installing:
 

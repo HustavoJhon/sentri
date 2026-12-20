@@ -18,29 +18,34 @@ uno a otro. Una plataforma no se declara compatible solo porque compile.
 
 ## Niveles de soporte
 
+Cada plataforma se describe con lo que de verdad se ha comprobado:
+
 | Nivel | Significa |
 |---|---|
-| **Implementado** | El código tiene en cuenta la plataforma y compila para ella. |
-| **Probado en CI** | GitHub Actions compila, pasa Clippy (`-D warnings`) y los tests, y ejecuta el binario: pruebas de humo de la CLI con SQLite y una descarga HTTPS real, y, donde hay pseudo-terminal, la TUI. |
-| **Probado en equipo real** | Además se ha usado en una máquina física con ese sistema. |
-| **Experimental** | Compila y tiene las adaptaciones necesarias, pero nadie lo ha ejecutado aún en esa plataforma. |
+| **Compilado en CI** | GitHub Actions compila el binario y pasa Clippy (`-D warnings`). |
+| **Probado en CI** | Además, en una máquina de CI con ese sistema: tests, pruebas de humo del binario empaquetado (CLI con SQLite y HTTPS real y, donde hay pseudo-terminal, la interfaz) y el instalador de principio a fin. |
+| **Probado en entorno simulado** | Ejecutado en un contenedor (Termux real con `termux-docker`) o con una capa de compatibilidad (Wine), no en el sistema nativo. |
+| **Probado en SO real** | Usado en una máquina física con ese sistema. |
+| **Probado en Android real** | Usado en un teléfono o tableta con Termux. |
 
 ## Matriz
 
 Estado a 2026-12-20, versión 0.10.0.
 
-| Sistema | Arquitectura | Binario publicado | Compila | Tests y pruebas de humo | Nivel | Limitaciones |
-|---|---|---|---|---|---|---|
-| Linux (Arch/Omarchy) | x86_64 | `x86_64-unknown-linux-gnu` | sí | CI (Ubuntu) + equipo real: tests, CLI, TUI, instalador | **probado en equipo real** | Requiere glibc ≥ 2.35. |
-| Linux (Ubuntu, Debian, Fedora) | x86_64 | el mismo | sí | CI (Ubuntu): tests, CLI, TUI, instalador con bash, zsh y fish | probado en CI | Debian y Fedora: mismo binario, sin ejecución propia todavía. |
-| Linux | aarch64 | `aarch64-unknown-linux-gnu` | sí | CI (Ubuntu 24.04 arm64): tests, CLI, TUI | probado en CI | — |
-| Linux con musl (Alpine), otras arquitecturas | — | no | desde el código, si Rust compila allí | — | sin soporte oficial | — |
-| macOS (Apple silicon) | aarch64 | `aarch64-apple-darwin` | sí | CI (macOS 15): tests, CLI, TUI, instalador con zsh | probado en CI | Keychain puede pedir permiso tras actualizar el binario. |
-| macOS (Intel) | x86_64 | `x86_64-apple-darwin` | sí | CI (macOS 15 Intel): tests, CLI, TUI | probado en CI | Igual que arriba. |
-| Windows 10 / 11 | x86_64 | `x86_64-pc-windows-msvc` | sí | CI (Windows Server 2025): tests, CLI; instalador en PowerShell 5.1 y 7 | probado en CI | La TUI no tiene prueba automática (sin pseudo-terminal en CI); `daemon` sin servicio integrado. |
-| Windows en ARM | aarch64 | no (usa el de x86_64 emulado) | — | — | experimental | — |
-| Android (Termux) | aarch64 | `aarch64-linux-android` | sí (NDK, API 24) | Clippy en CI | **experimental** | Sin llavero: Google Calendar no disponible; GitHub con `token_env`. |
-| Android (Termux) | x86_64 | `x86_64-linux-android` | sí (NDK y nativo en Termux) | Termux real en contenedor (`termux-docker`): tests, CLI con HTTPS, TUI, instalador | probado en Termux (contenedor) | Las mismas que aarch64. Útil en emuladores y Chromebooks. |
+| Sistema | Arquitectura | Archivo | Compilado en CI | Probado en CI | Simulado | SO o dispositivo real | Limitaciones |
+|---|---|---|---|---|---|---|---|
+| Linux (Arch/Omarchy) | x86_64 | `sentri-x86_64-unknown-linux-gnu.tar.gz` | sí | sí (Ubuntu): tests, CLI, interfaz, instalador con bash, zsh y fish | — | **sí** (equipo del mantenedor) | glibc ≥ 2.35. |
+| Linux (Ubuntu, Debian, Fedora) | x86_64 | el mismo | sí | Ubuntu sí | Debian 13 (contenedor): CLI e interfaz sin red | no | Fedora sin ejecución propia. |
+| Linux | aarch64 | `sentri-aarch64-unknown-linux-gnu.tar.gz` | sí | sí (Ubuntu arm64): tests, CLI, interfaz | — | no | glibc ≥ 2.35. |
+| macOS (Apple silicon) | aarch64 | `sentri-aarch64-apple-darwin.tar.gz` | sí | sí (macOS 15): tests, CLI, interfaz, instalador con zsh | — | no | macOS 11+; Keychain puede pedir permiso tras actualizar; binario sin firmar. |
+| macOS (Intel) | x86_64 | `sentri-x86_64-apple-darwin.tar.gz` | sí | sí (macOS 15 Intel): tests, CLI, interfaz | — | no | Igual que arriba. |
+| Windows 10 / 11 | x86_64 | `sentri-x86_64-pc-windows-msvc.zip` | sí | sí (Windows Server 2025): tests, CLI, instalador en PowerShell 5.1 y 7 | Wine: tests, CLI | no | Interfaz sin prueba automática (no hay pseudo-terminal en CI); `daemon` sin servicio integrado. |
+| Windows en ARM | aarch64 | el de x86_64, emulado | — | — | — | no | Sin binario nativo. |
+| Android (Termux) | aarch64 | `sentri-aarch64-linux-android.tar.gz` | sí (NDK, API 24) | no (no hay runners Android) | no | no | **Experimental.** Sin llavero: Google Calendar no disponible; GitHub con `token_env`. |
+| Android (Termux) | x86_64 | `sentri-x86_64-linux-android.tar.gz` | sí (NDK) | prueba de humo dentro de Termux en el CI de releases | Termux real en contenedor: tests, CLI con HTTPS, interfaz, instalador | no | Las mismas que aarch64. Útil en emuladores y Chromebooks. |
+
+Ninguna plataforma salvo Linux x86_64 se ha probado aún en un sistema real;
+compilar o pasar en un contenedor no lo sustituye.
 
 Las arquitecturas de 32 bits no se publican.
 
@@ -75,7 +80,10 @@ Las arquitecturas de 32 bits no se publican.
 
 ## Windows
 
-- Binario `sentri.exe` para x86_64 (MSVC, sin dependencias externas). Windows
+- Binario `sentri.exe` para x86_64 (MSVC). El runtime de C va enlazado dentro
+  (`+crt-static`): no necesita el Visual C++ Redistributable, y
+  `scripts/verify-dist.sh` rechaza cualquier build que dependa de
+  `vcruntime140.dll`. Windows
   on ARM lo ejecuta emulado.
 - Instalador PowerShell (`install.ps1`): sin permisos de administrador, en
   `%LOCALAPPDATA%\Programs\sentri\bin`, añade la carpeta al PATH de usuario
