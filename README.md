@@ -139,13 +139,23 @@ setup.
 
 | System | Architectures | Installs to | Status |
 |---|---|---|---|
-| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | `~/.local/bin` | x86_64 used daily; both tested in CI |
-| macOS 11+ | Apple silicon, Intel | `~/.local/bin` | tested in CI |
+| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | `~/.local/bin` | x86_64 used daily on a real machine; aarch64 tested in CI only |
+| macOS 11+ | Apple silicon, Intel | `~/.local/bin` | tested in CI only; not yet on a real Mac |
 | Windows 10/11 | x86_64 (ARM64 emulated) | `%LOCALAPPDATA%\Programs\sentri\bin` | tested in CI; not yet on a real machine |
 | Android (Termux) | aarch64, x86_64 | `$PREFIX/bin` | x86_64 tested in a Termux container; aarch64 not yet on a phone |
 
-What each status means, where your data lives and the known limits (Termux,
-for example, has no keyring): [docs/platforms.md](docs/platforms.md).
+Known limits:
+
+- **Termux** has no keyring: Google Calendar sync is not available there,
+  and the GitHub token is read from an environment variable (`token_env`).
+- **macOS** builds are not signed or notarized. Installed with the installer
+  (`curl`) they run normally; a copy downloaded with a browser is blocked by
+  Gatekeeper until you run `xattr -d com.apple.quarantine sentri`.
+- **Windows, macOS and Termux** have been tested in CI and, for Termux and
+  Windows, in a container and under Wine, but not yet on a real computer or
+  phone.
+
+What each status means and where your data lives: [docs/platforms.md](docs/platforms.md).
 
 If the install directory is not on your PATH, the installer **asks** before
 adding it to your bash, zsh or fish startup files (or, on Windows, your user

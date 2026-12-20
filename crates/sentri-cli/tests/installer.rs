@@ -1040,6 +1040,29 @@ fn the_path_change_is_made_only_after_a_yes() {
 }
 
 #[test]
+fn quiet_install_without_a_terminal_prints_only_the_summary() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    let run = sb.run(&["--quiet"]);
+    run.ok();
+    let out = run.stdout();
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 2, "{out}");
+    assert!(lines[1].contains("is not on PATH"), "{out}");
+}
+
+#[test]
+fn end_of_input_at_the_question_is_a_no() {
+    let sb = Sandbox::new();
+    sb.publish(LINUX_X64, &fake_binary("1.0.0"));
+    let eof = terminal_saying(&sb, "");
+    let run = sb.run_with(&[], &[("SENTRI_INSTALL_TTY", &eof)]);
+    run.ok();
+    assert!(run.stdout().contains("you said no"), "{}", run.stdout());
+    assert!(!sb.home.join(".bashrc").exists());
+}
+
+#[test]
 fn updates_never_ask_or_edit_startup_files() {
     let sb = Sandbox::new();
     sb.publish(LINUX_X64, &fake_binary("1.0.0"));

@@ -27,8 +27,9 @@ The first published release is `v0.10.0`.
 
 ### Fixed
 
-- `sentri.exe` no longer needs the Visual C++ Redistributable: the C runtime
-  is linked in.
+- `sentri.exe` built from source no longer needs the Visual C++
+  Redistributable: the C runtime is linked in (`.cargo/config.toml`). The
+  v0.10.0 Windows download was already built this way.
 
 ## [0.10.0] - 2026-12-20
 

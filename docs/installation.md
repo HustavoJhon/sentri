@@ -505,6 +505,7 @@ anterior y sale con código 130.
 | `Checksum mismatch` | El archivo descargado no es el publicado. No se instaló nada; repite más tarde y, si persiste, abre un issue. |
 | `No published build for …` | Tu plataforma no tiene binario: `./install.sh --method source`. |
 | `… is not writable` | Elige un directorio tuyo: `--bin-dir ~/bin`. El instalador nunca usa `sudo`. |
+| macOS: «no se puede abrir porque no se puede verificar el desarrollador» | Los binarios no están firmados. Con el instalador no ocurre; si descargaste el archivo con el navegador: `xattr -d com.apple.quarantine ~/.local/bin/sentri`. |
 | Termux: `CANNOT LINK EXECUTABLE "cargo": library "libssl.so.4" not found` | Paquetes a medio actualizar: `pkg upgrade` y repite. |
 | Termux: `sentri: not found` tras copiar un binario de Linux | Ese binario usa glibc. Instala con `install.sh`, que elige el de Android. |
 | Termux: `invalid peer certificate` | Faltan autoridades: `pkg install ca-certificates`. |
