@@ -57,6 +57,9 @@ done <"$dir/SHA256SUMS"
 found_targets=()
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Linux builds must run on Ubuntu 22.04 / Debian 12 and anything newer.
+max_glibc_minor=35
+
 for archive in "${archives[@]}"; do
     file=$(basename "$archive")
     case "$file" in
@@ -95,6 +98,25 @@ for archive in "${archives[@]}"; do
     bin="$out/sentri-$target/sentri$exe"
     [ -s "$bin" ] || { fail "empty or missing binary"; continue; }
     if [ -z "$exe" ] && [ ! -x "$bin" ]; then fail "binary is not executable"; fi
+    case "$target" in
+        *windows*)
+            # A clean Windows has no Visual C++ runtime: it must be linked in.
+            if LC_ALL=C grep -aqi 'vcruntime140' "$bin"; then
+                fail "needs the Visual C++ runtime (vcruntime140.dll): build with +crt-static"
+            else
+                pass "self-contained (no Visual C++ runtime needed)"
+            fi
+            ;;
+        *-linux-gnu)
+            # Built on an old distribution so it runs on newer ones.
+            glibc=$(LC_ALL=C grep -aoE 'GLIBC_2\.[0-9]+' "$bin" | sed 's/GLIBC_2\.//' | sort -n | tail -n1)
+            if [ -n "$glibc" ] && [ "$glibc" -gt "$max_glibc_minor" ]; then
+                fail "needs glibc 2.$glibc; the oldest supported is 2.$max_glibc_minor"
+            else
+                pass "needs glibc ≥ 2.${glibc:-?}"
+            fi
+            ;;
+    esac
     if [ "$target" = "$host" ]; then
         got=$("$bin" --version 2>&1 | head -n1 | tr -d '\r')
         if [ "$got" = "sentri $version" ]; then pass "runs: $got"; else fail "--version printed '$got', expected 'sentri $version'"; fi
