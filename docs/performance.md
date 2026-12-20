@@ -377,6 +377,36 @@ Red: la primera sincronización pide la ventana configurada en páginas de
 trae cambios). Publicar cuesta una inserción; enviar cambios, un `GET` y un
 `PUT` condicional (más barato en cuota que `PATCH`).
 
+## Tamaño del binario (2026-12-20)
+
+Medido en Linux x86_64 con `lto = "fat"`, `codegen-units = 1` y
+`strip = true` como base, cambiando una sola opción cada vez. Tiempos con
+`scripts/bench/bench.py` sobre una base de 50 000 ítems, dos rondas
+alternadas por variante, sin otra carga en la máquina.
+
+| Variante | Binario | gzip | `feed` | `feed --news` | `search` |
+|---|---|---|---|---|---|
+| base (`opt-level = 3`) | 26,1 MB | 10,6 MB | 236 ms | 626 ms | 256 ms |
+| sin `strip` | 32,3 MB | 11,9 MB | — | — | — |
+| ThinLTO | 27,4 MB | 10,9 MB | — | — | — |
+| `panic = "abort"` | 23,7 MB | 9,4 MB | — | — | — |
+| `opt-level = "s"` | 17,8 MB | 7,2 MB | 298 ms | 768 ms | 301 ms |
+| `opt-level = "z"` | 17,0 MB | 6,8 MB | 291 ms | 833 ms | 270 ms |
+| **elegida**: `"s"` salvo los crates calientes a `3` | **19,8 MB** | — | 240 ms | 609 ms | 258 ms |
+
+Los crates que se quedan en `opt-level = 3` son los que recorren muchas
+filas: `sentri-core` (puntuación), `sentri-storage`, `sentri-app`, SQLite
+(`libsqlite3-sys`, `sqlx-core`, `sqlx-sqlite`) y la búsqueda de texto
+(`aho-corasick`, `memchr`, `regex-automata`). Con ellos el feed, la búsqueda
+y el panel quedan dentro del ruido de la base, y el binario es un 24 % más
+pequeño. `panic = "abort"` se descartó: ahorra poco y cambia lo que ocurre
+cuando una tarea falla. El arranque y el primer frame (16–20 ms) no cambian
+en ninguna variante.
+
+Para repetir la comparación, compila cada variante con
+`cargo build --release --config 'profile.release.opt-level="s"' …` en un
+`CARGO_TARGET_DIR` aparte y pasa cada binario al arnés.
+
 ## Limitaciones conocidas
 
 - **Noticias ordenada por relevancia lee todas las candidatas.** A 50 000
