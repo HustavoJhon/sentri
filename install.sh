@@ -38,7 +38,8 @@ opt_method=""         # auto | release | source
 opt_tag=""            # release tag, e.g. v0.2.0 (default: latest)
 opt_bin_dir=""
 opt_source_dir=""
-opt_modify_path=1
+opt_modify_path=ask   # ask | 1 (--modify-path) | 0 (--no-modify-path)
+opt_yes=0
 opt_animation=1
 opt_quiet=0
 opt_color=auto
@@ -64,6 +65,9 @@ Install
                      Termux $PREFIX/bin, which is already on PATH).
   --source-dir <dir> Build this checkout instead of cloning the repository.
   --update           Reinstall with the method and directory used last time.
+  --modify-path      Add the directory to PATH in your shell's startup files
+                     without asking. By default the installer asks first,
+                     and without a terminal to ask in it changes nothing.
   --no-modify-path   Never edit shell startup files; print what to add.
 
 Output
@@ -79,6 +83,8 @@ Uninstall
   --purge-data       Also delete the data directory (database, logs).
   --purge-cache      Also delete the cache directory (images).
   --purge            All three.
+                     Deleting asks for confirmation first.
+  -y, --yes          Confirm deleting without asking (for scripts).
 
   -h, --help         Show this help.
 
@@ -105,7 +111,9 @@ while [ $# -gt 0 ]; do
         --source-dir) need_arg "$@"; opt_source_dir="$2"; shift ;;
         --source-dir=*) opt_source_dir="${1#*=}" ;;
         --update) opt_update=1 ;;
+        --modify-path) opt_modify_path=1 ;;
         --no-modify-path) opt_modify_path=0 ;;
+        -y | --yes) opt_yes=1 ;;
         --no-animation) opt_animation=0 ;;
         --no-color) opt_color=never ;;
         -q | --quiet) opt_quiet=1 ;;
@@ -782,6 +790,49 @@ file_mentions_dir() {
     grep -v '^[[:space:]]*#' "$1" | grep -i 'path' | grep -qF -e "$2" -e "$rel" -e "\${HOME}/${2#"$HOME"/}" -e "$short"
 }
 
+# Does any of these startup files (one per line) still lack the PATH line?
+files_need_block() {
+    local f old_ifs=$IFS
+    if [ "$user_shell" = fish ] &&
+        file_mentions_dir "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" "$2"; then
+        return 1
+    fi
+    IFS='
+'
+    for f in $1; do
+        IFS=$old_ifs
+        if ! file_mentions_dir "$f" "$2"; then
+            return 0
+        fi
+    done
+    IFS=$old_ifs
+    return 1
+}
+
+# Startup files (one per line) as "~/.bashrc and ~/.profile".
+tilde_list() {
+    local f out="" n=0 old_ifs=$IFS list
+    list=$(cat)
+    IFS='
+'
+    for f in $list; do
+        n=$((n + 1))
+    done
+    local i=0
+    for f in $list; do
+        i=$((i + 1))
+        if [ $i -eq 1 ]; then
+            out=$(tilde "$f")
+        elif [ $i -eq $n ]; then
+            out="$out and $(tilde "$f")"
+        else
+            out="$out, $(tilde "$f")"
+        fi
+    done
+    IFS=$old_ifs
+    printf '%s' "$out"
+}
+
 backup_file() {
     local stamp backup
     stamp=$(date +%Y%m%d%H%M%S)
@@ -790,8 +841,30 @@ backup_file() {
     printf '%s' "$backup"
 }
 
+# Questions go to the terminal even when the script itself is piped in
+# (`curl ... | sh`). SENTRI_INSTALL_TTY lets the tests answer.
+tty_in=${SENTRI_INSTALL_TTY:-/dev/tty}
+
+# Is there a person at a terminal to ask? Never in CI.
+can_ask() {
+    [ -z "${CI:-}" ] && (: <"$tty_in") 2>/dev/null
+}
+
+# `ask <question> <default y|n>`: true when the answer is yes.
+ask() {
+    local hint="[Y/n]" answer=""
+    [ "$2" = n ] && hint="[y/N]"
+    printf '  %s?%s %s %s ' "$C_YELLOW$C_BOLD" "$C_RESET" "$1" "$hint"
+    IFS= read -r answer <"$tty_in" || answer=""
+    case "$answer" in
+        "") [ "$2" = y ] ;;
+        y | Y | yes | Yes | YES | s | S | si | sí) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 path_changed_files=""
-path_status=""     # on-path | configured | added | manual | skipped
+path_status=""     # on-path | configured | added | manual | skipped | declined
 
 # Make sure `dir` is on PATH in new terminals of the user's shell.
 setup_path() {
@@ -811,13 +884,31 @@ setup_path() {
         note "  $(path_now_command "$dir" sh)"
         return 0
     fi
-    if [ $opt_modify_path -eq 0 ]; then
+    if [ "$opt_modify_path" != 1 ] && ! files_need_block "$files" "$dir"; then
+        path_status=configured
+        row ok "PATH" "your startup files already add $(tilde "$dir")"
+        verify_path_in_new_shell "$dir"
+        return 0
+    fi
+    local why=""
+    case "$opt_modify_path" in
+        0) why="--no-modify-path" ;;
+        ask)
+            if [ $opt_update -eq 1 ]; then
+                why="updates never edit startup files"
+            elif ! can_ask; then
+                why="no terminal to ask for permission"
+            elif ! ask "Add $(tilde "$dir") to PATH in $(printf '%s' "$files" | tilde_list)?" y; then
+                why="you said no"
+            fi
+            ;;
+    esac
+    if [ -n "$why" ]; then
         path_status=skipped
-        row warn "PATH" "$(tilde "$dir") is not on PATH (--no-modify-path: not changing any file)"
-        printf '%s\n' "$files" | while IFS= read -r f; do
-            note "Add to $(tilde "$f"):"
-        done
+        row warn "PATH" "$(tilde "$dir") is not on PATH; no file changed ($why)"
+        note "To make it permanent, add these lines to $(printf '%s' "$files" | tilde_list):"
         path_block "$dir" "$user_shell" | sed 's/^/       /'
+        note "Or run the installer again with --modify-path."
         return 0
     fi
     if [ "$user_shell" = fish ] &&
@@ -1266,7 +1357,10 @@ first_launch() {
 
     if [ $opt_quiet -eq 1 ]; then
         printf 'sentri %s installed at %s\n' "$version" "$dest"
-        if [ "$path_status" = added ] || [ "$path_status" = manual ] || [ "$path_status" = skipped ]; then
+        if [ "$path_status" = skipped ]; then
+            printf '%s is not on PATH; add it (or run: %s), then run: sentri\n' \
+                "$(tilde "$bin_dir")" "$(path_now_command "$bin_dir" "$user_shell")"
+        elif [ "$path_status" = added ] || [ "$path_status" = manual ]; then
             printf 'Open a new terminal (or run: %s), then run: sentri\n' "$(path_now_command "$bin_dir" "$user_shell")"
         fi
         return 0
@@ -1275,7 +1369,15 @@ first_launch() {
     printf '  %s%s SENTRI %s is ready.%s\n' "$C_GREEN$C_BOLD" "$S_OK" "$version" "$C_RESET"
     blank
     case "$path_status" in
-        added | manual | skipped)
+        skipped)
+            say "  $(tilde "$bin_dir") is not on PATH yet (see the PATH step above)."
+            say "  To use SENTRI in this terminal now, run:"
+            blank
+            printf '     %s%s%s\n' "$C_AQUA" "$(path_now_command "$bin_dir" "$user_shell")" "$C_RESET"
+            blank
+            say "  Then start SENTRI:"
+            ;;
+        added | manual)
             say "  This terminal started before the PATH change. Either open a new"
             say "  terminal, or run this here:"
             blank
@@ -1300,6 +1402,54 @@ first_launch() {
 
 # ----------------------------------------------------------- uninstall
 
+# Deleting personal data needs an explicit yes: asked at the terminal, or
+# --yes. Without either nothing is removed at all.
+confirm_purge() {
+    [ $((opt_purge_config + opt_purge_data + opt_purge_cache)) -gt 0 ] || return 0
+    local cfg data cache doomed=""
+    cfg=$(config_dir) data=$(data_dir) cache=$(cache_dir)
+    # One line per thing deleted, matching what run_uninstall removes.
+    if [ "$cfg" = "$data" ]; then
+        # macOS keeps configuration and data in one directory.
+        if [ $opt_purge_config -eq 1 ] && [ $opt_purge_data -eq 1 ]; then
+            [ -d "$cfg" ] && doomed="$cfg
+"
+        elif [ $opt_purge_config -eq 1 ]; then
+            [ -f "$cfg/config.toml" ] && doomed="$cfg/config.toml
+"
+        elif [ $opt_purge_data -eq 1 ]; then
+            [ -d "$data" ] && doomed="$data (all but config.toml)
+"
+        fi
+    else
+        [ $opt_purge_config -eq 1 ] && [ -d "$cfg" ] && doomed="$cfg
+"
+        [ $opt_purge_data -eq 1 ] && [ -d "$data" ] && doomed="$doomed$data
+"
+    fi
+    [ $opt_purge_cache -eq 1 ] && [ -d "$cache" ] && doomed="$doomed$cache
+"
+    if [ -z "$doomed" ]; then
+        row info "purge" "nothing to delete: no configuration, data or cache found"
+        return 0
+    fi
+    row warn "purge" "this deletes, for good:"
+    printf '%s' "$doomed" | while IFS= read -r f; do
+        note "  $(tilde "${f% (all but config.toml)}") ($(size_of "${f% (all but config.toml)}"))${f#"${f% (all but config.toml)}"}"
+    done
+    note "Your saved opportunities, calendar entries and settings live there."
+    [ $opt_yes -eq 1 ] && return 0
+    if ! can_ask; then
+        die $E_USAGE "Not deleting personal data without confirmation" \
+            "Run it in a terminal to be asked, or add --yes to confirm."
+    fi
+    if ! ask "Delete these permanently?" n; then
+        blank
+        printf '  %s%s Cancelled.%s Nothing was removed.\n' "$C_YELLOW" "$S_WARN" "$C_RESET"
+        exit 0
+    fi
+}
+
 run_uninstall() {
     STAGES=2
     stage "Find the installation"
@@ -1321,6 +1471,8 @@ run_uninstall() {
             note "$(tilde "$HOME/.cargo/bin/sentri") was installed by cargo; remove it with: cargo uninstall sentri-cli"
         fi
     fi
+
+    confirm_purge
 
     stage "Remove"
     if [ -e "$bin" ]; then
