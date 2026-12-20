@@ -145,13 +145,25 @@ guía en la configuración.
 
 | Sistema | Arquitecturas | Se instala en | Estado |
 |---|---|---|---|
-| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | `~/.local/bin` | x86_64 de uso diario; ambas probadas en CI |
-| macOS 11+ | Apple silicon, Intel | `~/.local/bin` | probado en CI |
+| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | `~/.local/bin` | x86_64 de uso diario en un equipo real; aarch64 solo probado en CI |
+| macOS 11+ | Apple silicon, Intel | `~/.local/bin` | solo probado en CI; aún no en un Mac real |
 | Windows 10/11 | x86_64 (ARM64 emulado) | `%LOCALAPPDATA%\Programs\sentri\bin` | probado en CI; aún no en un equipo real |
 | Android (Termux) | aarch64, x86_64 | `$PREFIX/bin` | x86_64 probado en un contenedor con Termux; aarch64 aún no en un teléfono |
 
-Qué significa cada estado, dónde se guardan tus datos y los límites conocidos
-(por ejemplo, Termux no tiene llavero): [docs/platforms.md](docs/platforms.md).
+Límites conocidos:
+
+- **Termux** no tiene llavero: la sincronización con Google Calendar no está
+  disponible allí, y el token de GitHub se lee de una variable de entorno
+  (`token_env`).
+- Los binarios de **macOS** no están firmados ni notarizados. Instalados con
+  el instalador (`curl`) funcionan con normalidad; una copia descargada con
+  el navegador la bloquea Gatekeeper hasta que ejecutes
+  `xattr -d com.apple.quarantine sentri`.
+- **Windows, macOS y Termux** se han probado en CI y, en el caso de Termux y
+  Windows, en un contenedor y con Wine, pero aún no en un equipo o teléfono
+  real.
+
+Qué significa cada estado y dónde se guardan tus datos: [docs/platforms.md](docs/platforms.md).
 
 Si la carpeta de instalación no está en tu PATH, el instalador **pregunta**
 antes de añadirla a los archivos de inicio de bash, zsh o fish (en Windows, a
