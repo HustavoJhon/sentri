@@ -115,54 +115,73 @@ personal para decidir **qué oportunidad merece tu tiempo**.
 
 ## Instalación
 
-Linux, macOS y Android (Termux):
+SENTRI es un único ejecutable. Cada [release](https://github.com/HustavoJhon/sentri/releases)
+trae una versión lista para cada sistema de la tabla: no hace falta Rust,
+Cargo ni permisos de administrador, y una vez instalado arranca sin conexión
+a internet. Los instaladores eligen el archivo correcto, comprueban su
+SHA-256 con `SHA256SUMS` y lo instalan para tu usuario.
+
+**Linux y macOS**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | sh
 ```
 
-Windows 10/11 (PowerShell):
+**Windows 10/11** (PowerShell o Windows Terminal)
 
 ```powershell
 irm https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.ps1 | iex
 ```
 
-O desde un clon: `git clone https://github.com/HustavoJhon/sentri.git && cd sentri && ./install.sh`
-(`.\install.ps1 -Method source` en Windows).
+**Android (Termux)**
 
-| Sistema | Arquitecturas | Estado |
+```sh
+pkg upgrade && pkg install curl
+curl -fsSL https://raw.githubusercontent.com/HustavoJhon/sentri/main/install.sh | bash
+```
+
+Después abre una terminal nueva y ejecuta `sentri`. El primer arranque te
+guía en la configuración.
+
+| Sistema | Arquitecturas | Se instala en | Estado |
+|---|---|---|---|
+| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | `~/.local/bin` | x86_64 de uso diario; ambas probadas en CI |
+| macOS 11+ | Apple silicon, Intel | `~/.local/bin` | probado en CI |
+| Windows 10/11 | x86_64 (ARM64 emulado) | `%LOCALAPPDATA%\Programs\sentri\bin` | probado en CI; aún no en un equipo real |
+| Android (Termux) | aarch64, x86_64 | `$PREFIX/bin` | x86_64 probado en un contenedor con Termux; aarch64 aún no en un teléfono |
+
+Qué significa cada estado, dónde se guardan tus datos y los límites conocidos
+(por ejemplo, Termux no tiene llavero): [docs/platforms.md](docs/platforms.md).
+
+Si la carpeta de instalación no está en tu PATH, el instalador **pregunta**
+antes de añadirla a los archivos de inicio de bash, zsh o fish (en Windows, a
+tu PATH de usuario); si no hay una terminal donde preguntar, no cambia nada y
+muestra la línea que debes añadir. Nunca toca una configuración ni una base
+de datos existentes.
+
+| | Linux, macOS, Termux | Windows |
 |---|---|---|
-| Linux (Arch, Debian, Ubuntu, Fedora…; glibc ≥ 2.35) | x86_64, aarch64 | x86_64 de uso diario; ambas probadas en CI |
-| macOS | Apple silicon, Intel | probado en CI |
-| Windows 10/11 | x86_64 | probado en CI (CLI e instalador); la TUI aún no se ha probado en un equipo real |
-| Android (Termux) | aarch64, x86_64 | x86_64 probado en un contenedor con Termux real; aarch64 compila pero es experimental |
+| Versión instalada | `sentri --version` | `sentri --version` |
+| Comprobar la instalación | `sentri doctor` | `sentri doctor` |
+| Actualizar a la última versión | `sentri update` | `sentri update` |
+| Instalar una versión concreta | `curl -fsSL …/install.sh \| sh -s -- --tag v0.10.0` | `& ([scriptblock]::Create((irm …/install.ps1))) -Tag v0.10.0` |
+| Desinstalar (conserva tus datos) | `curl -fsSL …/install.sh \| sh -s -- --uninstall` | `& ([scriptblock]::Create((irm …/install.ps1))) -Uninstall` |
 
-Qué significa cada nivel, dónde se guardan los datos en cada sistema y los
-límites conocidos (por ejemplo, Termux no tiene llavero):
-[docs/platforms.md](docs/platforms.md).
+`…` equivale a `https://raw.githubusercontent.com/HustavoJhon/sentri/main`.
+Actualizar y desinstalar nunca borran tu configuración, base de datos,
+calendario, caché ni logs. Borrarlos requiere `--purge` (`-Purge`) y una
+confirmación.
 
-El instalador trabaja solo para tu usuario (sin `sudo` ni administrador) y
-avanza en seis etapas visibles: comprobación del sistema, instalación, PATH,
-verificación y primer inicio. Deja `sentri` en `~/.local/bin` (`$PREFIX/bin`
-en Termux, `%LOCALAPPDATA%\Programs\sentri\bin` en Windows). Si ese
-directorio aún no está en tu PATH, lo añade para **bash, zsh o fish**: guarda
-una copia del archivo y nunca repite la misma línea; en Windows pregunta antes
-de cambiar tu PATH de usuario. Te avisa cuando hace falta abrir una terminal
-nueva y nunca toca una configuración ni una base de datos existentes.
+Para instalar a mano, descarga el archivo de tu sistema y `SHA256SUMS` de la
+[última release](https://github.com/HustavoJhon/sentri/releases/latest),
+comprueba la suma y copia `sentri` (`sentri.exe`) a una carpeta de tu PATH.
+Desde un clon con Rust 1.89+: `./install.sh` (`.\install.ps1 -Method source`
+en Windows) o `cargo install --locked --path crates/sentri-cli`.
 
-| | |
-|---|---|
-| **Binarios publicados** | Linux, macOS, Windows y Termux, verificados con `SHA256SUMS`; no hace falta Rust. *Aún no hay ninguna versión publicada*, así que por ahora el instalador compila desde el código. |
-| **Desde el código** | Requiere Rust 1.89+ y un compilador de C (SQLite va dentro del binario). El instalador ejecuta `cargo build --release --locked`. Con Cargo directamente: `cargo install --locked --path crates/sentri-cli`. Usa siempre `--locked`. |
-| **Diagnóstico** | `sentri doctor`: binario, PATH, otras copias, configuración, datos y cómo actualizar o desinstalar. |
-| **Actualizar** | `sentri update` (mismo método y directorio que la última vez; `--check` solo muestra los comandos, `--no-pull` recompila el clon tal como está). O `./install.sh --update` / `install.ps1 -Update`. |
-| **Desinstalar** | `./install.sh --uninstall` / `install.ps1 -Uninstall`: conserva configuración, base de datos y caché salvo que añadas `--purge` / `-Purge`. |
-| **Sin animación** | `--no-animation`, `--no-color` / `NO_COLOR=1`, `--quiet`; en CI o tuberías no hay animación. |
-
-Todo lo demás, incluidos los detalles de Windows y Termux, la instalación sin
-conexión, los códigos de salida y la solución de problemas, está en
-[docs/installation.md](docs/installation.md). Compilar desde el código en
-cada sistema: [docs/building.md](docs/building.md).
+Todo lo demás (opciones de los instaladores, instalación sin conexión,
+códigos de salida y solución de problemas) está en
+[docs/installation.md](docs/installation.md); compilar desde el código en cada
+sistema, en [docs/building.md](docs/building.md).
 
 También puedes ejecutarlo sin instalar:
 
