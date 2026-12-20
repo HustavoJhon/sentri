@@ -52,8 +52,9 @@ const LINUX_X64: &str = "x86_64-unknown-linux-gnu";
 /// A fake `sentri` that answers `--version` and `--help`.
 fn fake_binary(version: &str) -> String {
     format!(
-        "#!/bin/sh\ncase \"$1\" in\n  --version) echo \"sentri {version}\" ;;\n  \
-         --help) echo usage ;;\nesac\n"
+        "#!{}\ncase \"$1\" in\n  --version) echo \"sentri {version}\" ;;\n  \
+         --help) echo usage ;;\nesac\n",
+        posix_sh().display()
     )
 }
 
@@ -79,8 +80,14 @@ fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Writes an executable script. A `#!/bin/sh` line points at this system's
+/// sh, so the scripts also run where `/bin` does not exist (Termux).
 fn write_exec(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let body = match body.strip_prefix("#!/bin/sh\n") {
+        Some(rest) => format!("#!{}\n{rest}", posix_sh().display()),
+        None => body.to_owned(),
+    };
     fs::write(path, body).unwrap();
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
