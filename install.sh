@@ -916,7 +916,7 @@ setup_path() {
         path_status=skipped
         row warn "PATH" "$(tilde "$dir") is not on PATH; no file changed ($why)"
         note "To make it permanent, add these lines to $(printf '%s' "$files" | tilde_list):"
-        path_block "$dir" "$user_shell" | sed 's/^/       /'
+        [ $opt_quiet -eq 1 ] || path_block "$dir" "$user_shell" | sed 's/^/       /'
         note "Or run the installer again with --modify-path."
         return 0
     fi
