@@ -27,7 +27,7 @@ uno a otro. Una plataforma no se declara compatible solo porque compile.
 
 ## Matriz
 
-Estado a 2026-12-19, versión 0.9.x.
+Estado a 2026-12-20, versión 0.10.0.
 
 | Sistema | Arquitectura | Binario publicado | Compila | Tests y pruebas de humo | Nivel | Limitaciones |
 |---|---|---|---|---|---|---|

@@ -6,11 +6,13 @@ All notable changes to SENTRI are recorded here. The format follows
 change the configuration, the database schema (always through migrations
 that keep your data) or command-line options.
 
-Versions before 0.9.0 were never tagged or published: they are reconstructed
+Versions before 0.10.0 were never tagged or published: they are reconstructed
 from the milestones merged into `main`, so the history reads in steps.
-Tags start at `v0.9.0`.
+The first published release is `v0.10.0`.
 
 ## [Unreleased]
+
+## [0.10.0] - 2026-12-20
 
 ### Added
 
