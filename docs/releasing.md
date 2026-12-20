@@ -52,6 +52,24 @@ el mismo binario da los mismos bytes.
    del changelog y los archivos verificados. Revísalo en GitHub y publícalo
    a mano. Desde ese momento los instaladores lo descargan.
 
+### Reconstruir el borrador de una etiqueta
+
+Si hay que rehacer los archivos de un borrador (por ejemplo, porque una
+comprobación nueva encontró un problema), sin crear otra versión ni mover la
+etiqueta:
+
+```sh
+gh workflow run release.yml --ref main -f tag=vX.Y.Z
+```
+
+El código se compila **desde la etiqueta**; las comprobaciones
+(`verify-dist.sh`, las pruebas de humo) y las notas (`release-notes.sh
+--source`) salen del commit del workflow (`.release-tools`), así que se
+pueden mejorar sin tocar la versión. El borrador existente recibe los
+archivos nuevos y las notas; al final se comprueba que contiene exactamente
+los archivos verificados y que sus sumas coinciden. Una release ya
+publicada nunca se modifica: el workflow falla.
+
 ## Qué comprueba el workflow
 
 Antes de compilar (`verify`):
@@ -65,8 +83,9 @@ En cada máquina (`build`):
 
 - tests del workspace donde el binario puede ejecutarse;
 - `scripts/package-release.sh` y `scripts/verify-dist.sh`: checksum,
-  contenido exacto del archivo, binario ejecutable y `--version` igual a la
-  versión;
+  contenido exacto del archivo, binario ejecutable, `--version` igual a la
+  versión, que `sentri.exe` no necesite el Visual C++ Redistributable y que
+  los binarios de Linux no pidan una glibc posterior a la 2.35;
 - pruebas de humo del binario empaquetado (CLI con SQLite y HTTPS, e
   interfaz en un pseudo-terminal en Linux y macOS); el binario de Android
   x86_64 se prueba dentro de Termux (`termux/termux-docker`).
