@@ -21,6 +21,7 @@ use crate::http::Validators;
 use crate::ical::Calendar;
 use crate::kaggle::Kaggle;
 use crate::peruanos::Peruanos;
+use crate::platzi::Platzi;
 use crate::remotive::Remotive;
 use crate::rss::Feed;
 
@@ -39,6 +40,9 @@ pub struct SourceSpec {
     pub max_items: usize,
     /// Items published longer ago than this are skipped.
     pub max_age_days: Option<u32>,
+    /// Only items whose title has one of these words or phrases (empty:
+    /// every item).
+    pub title_keywords: Vec<String>,
     /// Secret token, already read from the environment. Never logged.
     pub token: Option<String>,
     /// Whether the source publishes opportunities or news.
@@ -87,6 +91,7 @@ pub enum Connector {
     Peruanos(Peruanos),
     Hack0(Hack0),
     DevEvents(DevEvents),
+    Platzi(Platzi),
     GetOnBoard(GetOnBoard),
     Remotive(Remotive),
     Himalayas(Himalayas),
@@ -110,6 +115,7 @@ impl Connector {
             SourceKind::Peruanos => Peruanos::new(spec).map(Self::Peruanos),
             SourceKind::Hack0 => Hack0::new(spec).map(Self::Hack0),
             SourceKind::DevEvents => DevEvents::new(spec).map(Self::DevEvents),
+            SourceKind::Platzi => Platzi::new(spec).map(Self::Platzi),
             SourceKind::GetOnBoard => GetOnBoard::new(spec).map(Self::GetOnBoard),
             SourceKind::Remotive => Remotive::new(spec).map(Self::Remotive),
             SourceKind::Himalayas => Himalayas::new(spec).map(Self::Himalayas),
@@ -136,6 +142,7 @@ impl Connector {
             Self::Peruanos(c) => &c.spec,
             Self::Hack0(c) => &c.spec,
             Self::DevEvents(c) => &c.spec,
+            Self::Platzi(c) => &c.spec,
             Self::GetOnBoard(c) => &c.spec,
             Self::Remotive(c) => &c.spec,
             Self::Himalayas(c) => &c.spec,
@@ -199,6 +206,7 @@ impl Connector {
         items
             .into_iter()
             .filter(|o| recent(o, spec.max_age_days, now))
+            .filter(|o| title_matches(&o.title, &spec.title_keywords))
             .take(spec.max_items)
             .map(|o| finish(o, spec))
             .collect()
@@ -222,6 +230,7 @@ impl Connector {
             Self::Peruanos(c) => c.fetch(http, now).await?,
             Self::Hack0(c) => c.fetch(http, now).await?,
             Self::DevEvents(c) => c.fetch(http, now).await?,
+            Self::Platzi(c) => c.fetch(http, now).await?,
             Self::GetOnBoard(c) => c.fetch(http, now).await?,
             Self::Remotive(c) => c.fetch(http, now).await?,
             Self::Himalayas(c) => c.fetch(http, now).await?,
@@ -236,6 +245,15 @@ fn recent(o: &Opportunity, max_age_days: Option<u32>, now: DateTime<Utc>) -> boo
         (Some(days), Some(published)) => now - published <= Duration::days(days.into()),
         _ => true,
     }
+}
+
+/// Whether a title has one of `keywords` as whole words, ignoring case.
+fn title_matches(title: &str, keywords: &[String]) -> bool {
+    let title = title.to_lowercase();
+    keywords.is_empty()
+        || keywords
+            .iter()
+            .any(|k| sentri_core::profile::contains_term(&title, &k.trim().to_lowercase()))
 }
 
 /// Applies source defaults and classification, then sanitizes.
@@ -270,6 +288,7 @@ mod tests {
             tags: Vec::new(),
             max_items: 10,
             max_age_days: None,
+            title_keywords: Vec::new(),
             token: None,
             content: ContentKind::Opportunity,
             stance: None,
@@ -286,6 +305,16 @@ mod tests {
         assert!(!recent(&o, Some(30), now));
         assert!(recent(&o, Some(31), now));
         assert!(recent(&o, None, now));
+    }
+
+    #[test]
+    fn title_keywords_keep_only_matching_items() {
+        let words = ["gratis".to_owned(), " Platzi Day ".to_owned()];
+        assert!(title_matches("Todos los cursos GRATIS hasta hoy", &words));
+        assert!(title_matches("Vuelve Platzi Day", &words));
+        assert!(!title_matches("Agratis", &words), "whole words");
+        assert!(!title_matches("Qué pasó con la IA", &words));
+        assert!(title_matches("Qué pasó con la IA", &[]));
     }
 
     #[test]

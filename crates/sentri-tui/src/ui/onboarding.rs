@@ -296,7 +296,7 @@ fn location(w: &Onboarding, theme: &Theme) -> Vec<Line<'static>> {
             Field::City => "e.g. Cusco",
             Field::Region => "optional",
             Field::Timezone => "e.g. America/Lima",
-            Field::Level => "any",
+            Field::Level | Field::Language => "any",
         };
         let mut spans = vec![
             Span::styled(if focused { "› " } else { "  " }, theme.accent()),
@@ -324,6 +324,9 @@ fn location(w: &Onboarding, theme: &Theme) -> Vec<Line<'static>> {
                     "  ←/→ any, trainee, junior, mid, senior, lead",
                     theme.muted(),
                 ));
+            }
+            Field::Language if focused => {
+                spans.push(Span::styled("  ←/→ any, spanish, english", theme.muted()));
             }
             _ => {}
         }
@@ -387,6 +390,7 @@ fn review(w: &Onboarding, theme: &Theme) -> Vec<Line<'static>> {
         row("Region", w.value(Field::Region)),
         row("Time zone", w.value(Field::Timezone)),
         row("Level", w.value(Field::Level)),
+        row("Language", w.value(Field::Language)),
         row("Look for", scopes.join(", ")),
         row("Interests", topics.join(", ")),
     ]);

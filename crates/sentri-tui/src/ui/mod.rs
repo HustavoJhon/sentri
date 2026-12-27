@@ -206,6 +206,9 @@ fn all_filters(state: &State) -> Vec<String> {
     for modality in &q.modalities {
         chips.push(modality.label().to_lowercase());
     }
+    if let Some(language) = q.language {
+        chips.push(language.label().to_lowercase());
+    }
     if q.worldwide {
         chips.push("global".to_owned());
     }

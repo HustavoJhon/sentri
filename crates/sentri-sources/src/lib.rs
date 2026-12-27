@@ -20,6 +20,7 @@ pub mod kaggle;
 pub mod metadata;
 pub mod net;
 pub mod peruanos;
+pub mod platzi;
 pub mod remotive;
 pub mod rss;
 pub mod tls;

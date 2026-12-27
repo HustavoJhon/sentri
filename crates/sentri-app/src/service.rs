@@ -47,6 +47,17 @@ pub struct Sentri {
     pub(crate) google: crate::gcal::GoogleContext,
 }
 
+/// The language a query asks for or, in the views that follow it, the one of
+/// the profile.
+fn effective_language(query: &FeedQuery, config: &Config) -> Option<sentri_core::Language> {
+    query.language.or_else(|| {
+        query
+            .view
+            .follows_language()
+            .then_some(config.profile.language)
+    })
+}
+
 /// One page of the feed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FeedPage {
@@ -166,6 +177,7 @@ impl Sentri {
             // Recommending what already closed helps nobody.
             storage_query.only_upcoming = true;
         }
+        storage_query.language = effective_language(query, &config);
         if storage_query.home_country.is_none() {
             storage_query.home_country = config.profile.home_code().map(str::to_owned);
         }
@@ -236,11 +248,14 @@ impl Sentri {
         &self,
         views: &[sentri_core::FeedView],
     ) -> Result<Vec<(sentri_core::FeedView, usize)>, AppError> {
+        let config = self.config();
         let queries: Vec<FeedQuery> = views
             .iter()
-            .map(|view| FeedQuery {
-                sort: sentri_core::SortOrder::Newest,
-                ..FeedQuery::view(*view)
+            .map(|view| {
+                let mut query = FeedQuery::view(*view);
+                query.sort = sentri_core::SortOrder::Newest;
+                query.language = effective_language(&query, &config);
+                query
             })
             .collect();
         let mut counts = self.store.count_each(&queries, Utc::now()).await?;

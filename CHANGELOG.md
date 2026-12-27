@@ -25,6 +25,18 @@ The first published release is `v0.10.0`.
   and seniority. New configurations search jobs open to Peru with the main
   technologies of your GitHub projects (`query = "@github"`), software jobs
   and internships.
+- Language preference (`profile.language`, `sentri language`, the setup
+  wizard or Settings): show only Spanish or only English. The language is
+  read from the text of each item; unclear ones and what you saved always
+  stay. The filter panel and `--language` change it for one list.
+- Free weeks, free courses and events of course platforms: the agenda of
+  Platzi (new connector, `kind = "platzi"`), announcements on the YouTube
+  channels of Platzi, EDteam, Código Facilito, Coderhouse, Alura Latam and
+  DataCamp, two Google News searches and a "Course platforms" interest. New configurations include them; in
+  an existing `config.toml`, copy those blocks from the default template.
+- `title_keywords` in a source keeps only the items whose title has one of
+  those words.
+- "Gratis hasta el 27 de diciembre" in a title is read as the deadline.
 - Developer level (`profile.level`, `sentri level`, the setup wizard or
   Settings): jobs for your level rank higher, distant ones lower, and
   Himalayas searches follow it.

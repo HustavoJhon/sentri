@@ -6,7 +6,7 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use sentri_app::{Basis, Clues, Config, Lookup};
-use sentri_core::{Level, Modality, Topic, country};
+use sentri_core::{Language, Level, Modality, Topic, country};
 
 use crate::input::LineInput;
 
@@ -55,15 +55,17 @@ pub enum Field {
     Region,
     Timezone,
     Level,
+    Language,
 }
 
 impl Field {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Country,
         Self::City,
         Self::Region,
         Self::Timezone,
         Self::Level,
+        Self::Language,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -73,6 +75,7 @@ impl Field {
             Self::Region => "Region / state",
             Self::Timezone => "Time zone",
             Self::Level => "Developer level",
+            Self::Language => "Language",
         }
     }
 }
@@ -117,7 +120,7 @@ pub struct Onboarding {
     pub page: Page,
     pub github: LineInput,
     pub check: GitHubCheck,
-    pub fields: [LineInput; 5],
+    pub fields: [LineInput; 6],
     pub field: usize,
     pub locating: bool,
     /// What the suggested location is based on.
@@ -174,6 +177,7 @@ impl Onboarding {
                 LineInput::with_value(&opt(p.region.as_ref())),
                 LineInput::with_value(&zone),
                 LineInput::with_value(p.level.as_str()),
+                LineInput::with_value(p.language.as_str()),
             ],
             field: 0,
             locating: false,
@@ -269,6 +273,7 @@ impl Onboarding {
                     pair("profile.region", self.value(Field::Region)),
                     pair("profile.timezone", zone),
                     pair("profile.level", self.value(Field::Level)),
+                    pair("profile.language", self.value(Field::Language)),
                 ]
             }
             Page::Discovery => vec![
@@ -392,10 +397,13 @@ impl Onboarding {
                 self.cycle_zone(key.code == KeyCode::Right);
             }
             KeyCode::Left | KeyCode::Right if Field::ALL[self.field] == Field::Level => {
-                self.cycle_level(key.code == KeyCode::Right);
+                self.cycle(4, Level::NAMES, key.code == KeyCode::Right);
+            }
+            KeyCode::Left | KeyCode::Right if Field::ALL[self.field] == Field::Language => {
+                self.cycle(5, Language::NAMES, key.code == KeyCode::Right);
             }
             // Chosen from a list, not typed.
-            _ if Field::ALL[self.field] == Field::Level => {}
+            _ if matches!(Field::ALL[self.field], Field::Level | Field::Language) => {}
             _ => {
                 if self.fields[self.field].handle(key) {
                     self.error = None;
@@ -416,12 +424,12 @@ impl Onboarding {
         self.fields[3] = LineInput::with_value(list[next]);
     }
 
-    fn cycle_level(&mut self, forward: bool) {
-        let list = Level::NAMES;
-        let current = self.value(Field::Level);
+    /// Steps through the names a field accepts.
+    fn cycle(&mut self, field: usize, list: &[&str], forward: bool) {
+        let current = self.fields[field].value();
         let i = list.iter().position(|l| *l == current).unwrap_or(0);
         let step = if forward { 1 } else { list.len() - 1 };
-        self.fields[4] = LineInput::with_value(list[(i + step) % list.len()]);
+        self.fields[field] = LineInput::with_value(list[(i + step) % list.len()]);
     }
 
     /// Fills the page with the suggested place, for the user to correct.

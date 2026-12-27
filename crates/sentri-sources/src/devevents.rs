@@ -203,6 +203,7 @@ mod tests {
             tags: Vec::new(),
             max_items: 10,
             max_age_days: None,
+            title_keywords: Vec::new(),
             token: None,
             content: sentri_core::ContentKind::Opportunity,
             stance: None,

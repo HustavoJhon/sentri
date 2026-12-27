@@ -56,6 +56,7 @@ pub enum SourceKind {
     Hack0,
     #[serde(rename = "devevents")]
     DevEvents,
+    Platzi,
     #[serde(rename = "getonboard")]
     GetOnBoard,
     Remotive,
@@ -67,7 +68,7 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 34] = [
+    pub const ALL: [Self; 35] = [
         Self::Manual,
         Self::Rss,
         Self::ICal,
@@ -95,6 +96,7 @@ impl SourceKind {
         Self::Peruanos,
         Self::Hack0,
         Self::DevEvents,
+        Self::Platzi,
         Self::GetOnBoard,
         Self::Remotive,
         Self::Himalayas,
@@ -133,6 +135,7 @@ impl SourceKind {
             Self::Peruanos => "peruanos",
             Self::Hack0 => "hack0",
             Self::DevEvents => "devevents",
+            Self::Platzi => "platzi",
             Self::GetOnBoard => "getonboard",
             Self::Remotive => "remotive",
             Self::Himalayas => "himalayas",
@@ -172,6 +175,7 @@ impl SourceKind {
             Self::Peruanos => "Peruanos.dev",
             Self::Hack0 => "hack0.dev",
             Self::DevEvents => "dev.events",
+            Self::Platzi => "Platzi",
             Self::GetOnBoard => "Get on Board",
             Self::Remotive => "Remotive",
             Self::Himalayas => "Himalayas",
@@ -212,6 +216,7 @@ impl SourceKind {
             Self::Peruanos => "PE",
             Self::Hack0 => "H0",
             Self::DevEvents => "DE",
+            Self::Platzi => "PZ",
             Self::GetOnBoard => "GB",
             Self::Remotive => "RM",
             Self::Himalayas => "HM",
@@ -272,6 +277,8 @@ impl SourceKind {
             Self::Hack0
         } else if matches("dev.events") {
             Self::DevEvents
+        } else if matches("platzi.com") {
+            Self::Platzi
         } else if matches("getonbrd.com") {
             Self::GetOnBoard
         } else if matches("remotive.com") {

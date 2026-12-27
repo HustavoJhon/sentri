@@ -5,6 +5,8 @@
 //! "certificado"…) and never overwrite a value a source already provided.
 //! They complement structured data; they do not replace reading the offer.
 
+use chrono::{Datelike, NaiveDate};
+
 use crate::profile::contains_term;
 use crate::{Category, Cost, Modality, Opportunity, Stance};
 
@@ -155,6 +157,8 @@ const FREE: &[&str] = &[
     "gratis",
     "gratuito",
     "gratuita",
+    "gratuitos",
+    "gratuitas",
     "sin costo",
     "no cost",
 ];
@@ -468,6 +472,48 @@ pub fn modality(text: &str) -> Option<Modality> {
     }
 }
 
+/// Months in Spanish, January first.
+const MONTHS: [&str; 12] = [
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+];
+
+/// The last day of an offer whose title says so: "gratis hasta el (domingo)
+/// 27 de diciembre". The year is the one closest to `published`.
+pub fn title_deadline(title: &str, published: NaiveDate) -> Option<NaiveDate> {
+    let lower = title.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let after = words.iter().position(|w| *w == "hasta")? + 1;
+    // "el", then maybe a weekday, before the number.
+    let at = (after..words.len().min(after + 3)).find(|i| words[*i].parse::<u32>().is_ok())?;
+    let day: u32 = words[at].parse().ok()?;
+    if words.get(at + 1) != Some(&"de") {
+        return None;
+    }
+    let name = *words.get(at + 2)?;
+    let month = if name == "setiembre" {
+        9
+    } else {
+        u32::try_from(MONTHS.iter().position(|m| *m == name)?).ok()? + 1
+    };
+    (published.year() - 1..=published.year() + 1)
+        .filter_map(|year| NaiveDate::from_ymd_opt(year, month, day))
+        .min_by_key(|date| (*date - published).num_days().abs())
+}
+
 /// Fills unknown fields of `o` from explicit mentions in its own text.
 pub fn enrich(o: &mut Opportunity) {
     let text = o.haystack();
@@ -480,6 +526,12 @@ pub fn enrich(o: &mut Opportunity) {
         && let Some(m) = modality(&text)
     {
         o.modality = m;
+    }
+    if o.dates.deadline.is_none()
+        && let Some(published) = o.dates.published_at
+        && let Some(day) = title_deadline(&o.title, published.date_naive())
+    {
+        o.dates.deadline = Some(crate::dates::all_day(day));
     }
     if o.cost == Cost::Unknown && any(&text, FREE) {
         o.cost = Cost::Free;
@@ -503,6 +555,31 @@ mod tests {
     use super::*;
     use crate::{CanonicalUrl, SourceKind};
     use chrono::Utc;
+
+    #[test]
+    fn reads_the_last_day_of_an_offer_from_its_title() {
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let read = |title| title_deadline(title, day(2026, 12, 26));
+        assert_eq!(
+            read("Todos los cursos gratis hasta el domingo 27 de diciembre."),
+            Some(day(2026, 12, 27))
+        );
+        assert_eq!(
+            read("Gratis hasta el 5 de enero"),
+            Some(day(2027, 1, 5)),
+            "next year"
+        );
+        assert_eq!(read("Hasta 30 de noviembre"), Some(day(2026, 11, 30)));
+        for other in [
+            "Hasta el infinito",
+            "Hasta 70% de descuento",
+            "Hasta el 31 de febrero",
+            "27 de diciembre",
+            "hasta",
+        ] {
+            assert_eq!(read(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn detects_categories_in_both_languages() {

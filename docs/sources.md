@@ -430,6 +430,22 @@ Agregadores de terceros en GitHub (`open-hackathons-api`, `hackradar-api`):
 descartados. Reúnen Devpost, que SENTRI ya lee directamente, y no se encontró
 que cubran Perú; HackRadar no recibe cambios desde julio de 2025.
 
+### Plataformas de cursos: semanas gratis y eventos (probado el 2026-12-27)
+
+| Plataforma | Qué se usa | Límites |
+|---|---|---|
+| **Platzi**, agenda (`kind = "platzi"`) | `platzi.com/eventos`: clases en vivo, charlas y conferencias con hora y modalidad. Con `target = "free"` solo las gratuitas; sin él, también las que piden suscripción. `robots.txt` permite la página. | No hay API ni feed: se leen los datos que la página incluye para su propia interfaz. Si cambian de formato, la fuente falla con un aviso. |
+| Platzi, EDteam, Código Facilito, Coderhouse, Alura Latam y DataCamp, canal de YouTube | RSS oficial de cada canal, filtrado con `title_keywords` | El RSS trae solo los últimos 15 videos: con pocas recopilaciones se puede perder un anuncio. Algún video con «gratis» no es una promoción. |
+| Google News dentro de `platzi.com/blog`, `codigofacilito.com` y `ed.team` | Anuncios en sus sitios (Platzi Day, bootcamps gratuitos) | Solo lo que Google indexa; la fecha puede ser la de una edición de la página. |
+| Google News: «cursos gratis» + Perú | Prensa: universidades (UNI), institutos, empresas y Estado | Alguna nota habla de otro país. |
+| Crehana, Netzun, Domestika, Udemy | — | Sin feed propio ni canal con anuncios recientes que se pudiera leer; añade sus enlaces con `sentri add`. |
+| Calendario de Luma de Platzi | — | Sin eventos desde junio de 2025; se usa su agenda. |
+
+Un título como «gratis hasta el 27 de diciembre» fija el plazo, de modo que la
+oferta sube mientras está abierta y baja al terminar. Para seguir otra
+plataforma, copia uno de los bloques `kind = "youtube"` con el `channel_id` de su
+canal.
+
 ### iCal genérico
 
 `kind = "ical"` acepta cualquier `.ics` o `webcal://` (universidades, comunidades,

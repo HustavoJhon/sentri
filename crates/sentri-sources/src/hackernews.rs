@@ -151,6 +151,7 @@ mod tests {
             tags: vec![],
             max_items: 30,
             max_age_days: None,
+            title_keywords: Vec::new(),
             token: None,
             content: sentri_core::ContentKind::News,
             stance: None,

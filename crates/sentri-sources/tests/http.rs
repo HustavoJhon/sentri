@@ -174,6 +174,7 @@ async fn kaggle_sends_credentials_only_to_the_api() {
         tags: vec![],
         max_items: 10,
         max_age_days: None,
+        title_keywords: Vec::new(),
         token: Some("user:key".into()),
         content: ContentKind::Opportunity,
         stance: None,

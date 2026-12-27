@@ -37,6 +37,7 @@ fn spec(config: &SourceConfig) -> SourceSpec {
         tags: config.tags.clone(),
         max_items: config.max_items,
         max_age_days: config.max_age_days,
+        title_keywords: config.title_keywords.clone(),
         token,
         content: config.content,
         stance: config.stance,
@@ -84,6 +85,7 @@ pub fn draft_config(d: &crate::settings::SourceDraft) -> Result<SourceConfig, St
         tags: Vec::new(),
         max_items: 50,
         max_age_days: None,
+        title_keywords: Vec::new(),
         token_env: None,
         content: if d.content == "news" {
             sentri_core::ContentKind::News
@@ -149,14 +151,15 @@ impl Sentri {
     /// URL and its format before saving it. Returns how many items it has.
     pub async fn test_source(&self, source: &SourceConfig) -> Result<usize, String> {
         let url = source.url.as_deref().unwrap_or_default().trim();
-        // Peruanos.dev, hack0.dev, dev.events, Get on Board, Remotive and
-        // Himalayas have public defaults; a URL is optional.
+        // Peruanos.dev, hack0.dev, dev.events, Platzi, Get on Board,
+        // Remotive and Himalayas have public defaults; a URL is optional.
         if !url.is_empty()
             || !matches!(
                 source.kind,
                 SourceKind::Peruanos
                     | SourceKind::Hack0
                     | SourceKind::DevEvents
+                    | SourceKind::Platzi
                     | SourceKind::GetOnBoard
                     | SourceKind::Remotive
                     | SourceKind::Himalayas

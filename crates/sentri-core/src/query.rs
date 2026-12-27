@@ -3,7 +3,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::{Category, Flag, Modality, Region, SourceKind};
+use crate::{Category, Flag, Language, Modality, Region, SourceKind};
 
 /// A named slice of the feed. Category views include every non-dismissed item
 /// of those categories; flag views include items with that flag set.
@@ -124,6 +124,12 @@ impl FeedView {
             | Self::Travel => Some(crate::ContentKind::Opportunity),
             _ => None,
         }
+    }
+
+    /// Whether the language of the profile applies: discovery views and news.
+    /// Personal lists show everything you put in them.
+    pub const fn follows_language(self) -> bool {
+        self.content().is_some() || matches!(self, Self::All)
     }
 
     /// Whether only items matching your projects or interests are shown.
@@ -448,6 +454,9 @@ pub struct FeedQuery {
     pub countries: Vec<String>,
     /// Items in, or open to, one of these regions.
     pub regions: Vec<Region>,
+    /// Only this language (items of unknown language stay). `None` follows
+    /// `profile.language`, filled in by the application.
+    pub language: Option<Language>,
     pub price: Option<PriceFilter>,
     pub with_certificate: bool,
     pub with_prizes: bool,
@@ -490,6 +499,23 @@ impl FeedQuery {
             || !self.cities.is_empty()
             || self.open_to_country
             || self.worldwide
+    }
+
+    /// The language items must be written in, when there is a restriction.
+    pub fn required_language(&self) -> Option<Language> {
+        self.language.filter(|l| *l != Language::Any)
+    }
+
+    /// Whether some filter cannot be expressed in SQL, so storage has to
+    /// check each candidate with [`FeedQuery::matches_text_and_place`].
+    pub fn filters_in_rust(&self) -> bool {
+        self.filters_geography() || self.required_language().is_some()
+    }
+
+    /// The filters storage cannot express in SQL, applied to one item.
+    pub fn matches_text_and_place(&self, o: &crate::Opportunity) -> bool {
+        self.required_language().is_none_or(|l| l.accepts_item(o))
+            && (!self.filters_geography() || self.geo_matches(o))
     }
 
     /// FTS5 expression for the search text and the technology filter

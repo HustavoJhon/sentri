@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use chrono::{DateTime, NaiveDate, Utc};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use sentri_core::{
-    Category, DateFilter, FeedView, Flag, ItemStatus, Kind, Modality, Region, SortOrder, SourceKind,
+    Category, DateFilter, FeedView, Flag, ItemStatus, Kind, Language, Modality, Region, SortOrder,
+    SourceKind,
 };
 
 #[derive(Debug, Parser)]
@@ -114,6 +115,12 @@ pub enum Command {
     Level {
         #[arg(value_parser = clap::builder::PossibleValuesParser::new(sentri_core::Level::NAMES))]
         level: Option<String>,
+    },
+    /// Show or set the language to read: only Spanish, only English, or any.
+    /// Items whose language is unclear and what you saved always stay.
+    Language {
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(sentri_core::Language::NAMES))]
+        language: Option<String>,
     },
     /// Re-apply the current news stance rules to stored news (dry run by
     /// default). Manual edits, likes, saves and notes are never changed.
@@ -583,6 +590,10 @@ pub struct FeedArgs {
     /// candidates from anywhere); repeatable.
     #[arg(long, value_parser = parse_modality)]
     pub modality: Vec<ModalityArg>,
+    /// Only this language, instead of the one in your profile: spanish (es),
+    /// english (en) or any.
+    #[arg(long, alias = "lang", value_parser = parse_language)]
+    pub language: Option<Language>,
     #[arg(long)]
     pub location: Option<String>,
     /// In, or open to, this country (ISO code such as PE, MX; repeatable).
@@ -810,6 +821,15 @@ fn parse_modality(s: &str) -> Result<ModalityArg, String> {
             Err("expected one of: remote, hybrid, onsite, global".into())
         }
         Ok(m) => Ok(ModalityArg::Modality(m)),
+    }
+}
+
+fn parse_language(s: &str) -> Result<Language, String> {
+    match s.trim().to_lowercase().as_str() {
+        "any" | "all" => Ok(Language::Any),
+        "spanish" | "es" | "español" => Ok(Language::Spanish),
+        "english" | "en" => Ok(Language::English),
+        _ => Err(format!("expected one of: {}", Language::NAMES.join(", "))),
     }
 }
 

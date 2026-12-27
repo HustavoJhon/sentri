@@ -23,6 +23,9 @@ country_code = "PE"       # ISO 3166-1 alpha-2; adds "Peru" and "Perú" to match
 # Your level as a developer: any, trainee, junior, mid, senior or lead. Jobs
 # that ask for it rank higher and distant ones lower.
 level = "any"
+# Language to read: any, spanish or english. The feeds leave out what is
+# clearly written in the other one; what you saved always stays.
+language = "any"
 # timezone = "America/Lima"   # default: your system time zone
 location_aliases = ["Perú", "Cusco, Peru", "Lima"]  # Latin America is [discovery] regional
 preferred_modalities = ["online", "hybrid"]
@@ -68,6 +71,14 @@ priority = "medium"
 name = "Environment"
 keywords = ["environment", "environmental", "sustainability", "sustainable", "climate", "renewable energy", "recycling", "circular economy", "biodiversity", "medio ambiente", "ambiental", "sostenibilidad", "sostenible", "cambio climático", "residuos", "reciclaje", "economía circular", "energías renovables", "biodiversidad"]
 categories = ["hackathon", "competition", "call"]
+priority = "high"
+
+# Names are also matched in the tags of the sources below, so what these
+# platforms announce is recommended.
+[[profile.interests]]
+name = "Course platforms"
+keywords = ["platzi", "edteam", "codigofacilito", "código facilito", "crehana", "coderhouse", "netzun", "domestika", "alura", "datacamp"]
+categories = ["course"]
 priority = "high"
 
 # How far from home opportunities may be. SENTRI shows the whole world:
@@ -463,6 +474,96 @@ name = "luma-flit"                         # FLIT festival and hackathon, Arequi
 kind = "luma"
 url = "https://api.lu.ma/ics/get?entity=calendar&id=cal-bNk2zfu3F4QK6Oc"
 max_items = 20
+
+# ── Course platforms: free weeks, free courses and events ───────────────
+# Platzi publishes its agenda (live classes, talks, Platzi Conf) with the
+# real time. `target = "free"` leaves out the events that need a subscription;
+# remove it if you have one.
+[[sources]]
+name = "platzi-events"
+kind = "platzi"
+target = "free"
+max_items = 20
+
+# Open weeks last a few days and are announced on the official channel of each
+# platform before the press notices. Channels publish much more than that, so
+# `title_keywords` keeps only the videos whose title has one of those words.
+# "Gratis hasta el 27 de diciembre" in a title becomes the deadline.
+[[sources]]
+name = "platzi-free"
+kind = "youtube"
+category = "course"
+url = "https://www.youtube.com/feeds/videos.xml?channel_id=UC55-mxUj5Nj3niXFReG44OQ"
+title_keywords = ["gratis", "gratuito", "gratuitos", "gratuita", "sin costo", "Platzi Day", "Platzi Conf", "beca", "becas"]
+tags = ["platzi"]
+max_age_days = 21
+
+[[sources]]
+name = "edteam-free"
+kind = "youtube"
+category = "course"
+url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCP15FVAA2UL-QOcGhy7-ezA"
+title_keywords = ["gratis", "gratuito", "gratuitos", "gratuita", "sin costo", "EDweekend", "EDcamp", "aniversario", "beca", "becas"]
+tags = ["edteam"]
+max_age_days = 21
+
+[[sources]]
+name = "codigofacilito-free"
+kind = "youtube"
+category = "course"
+url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCLXRGxAzeaLDGaOphqapzmg"
+title_keywords = ["gratis", "gratuito", "gratuitos", "gratuita", "bootcamp", "hackathon", "beca", "becas", "voucher", "vouchers"]
+tags = ["codigofacilito"]
+max_age_days = 21
+
+[[sources]]
+name = "coderhouse-free"
+kind = "youtube"
+category = "course"
+url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCeFRG6700bzqYI0M_9vyelw"
+title_keywords = ["gratis", "gratuito", "gratuitos", "gratuita", "codercamp", "beca", "becas"]
+tags = ["coderhouse"]
+max_age_days = 21
+
+[[sources]]
+name = "alura-free"
+kind = "youtube"
+category = "course"
+url = "https://www.youtube.com/feeds/videos.xml?channel_id=UCAy2irhcjZsOv1sWojOm_XQ"
+title_keywords = ["gratis", "gratuito", "gratuitos", "gratuita", "inmersión", "beca", "becas"]
+tags = ["alura"]
+max_age_days = 21
+
+[[sources]]
+name = "datacamp-free"
+kind = "youtube"
+category = "course"
+url = "https://www.youtube.com/feeds/videos.xml?channel_id=UC79Gv3mYp6zKiSwYemEik9A"
+title_keywords = ["free week", "free access", "free courses", "free for", "scholarship", "scholarships"]
+tags = ["datacamp"]
+max_age_days = 21
+
+# What Platzi, EDteam and Código Facilito publish on their own sites, as found
+# by Google News (the pages have no feed). Same terms as above: personal,
+# non-commercial reading only.
+[[sources]]
+name = "google-news-course-platforms"
+kind = "googlenews"
+category = "course"
+url = "https://news.google.com/rss/search?q=(site:platzi.com/blog+OR+site:codigofacilito.com+OR+site:ed.team)+(gratis+OR+gratuito+OR+%22sin+costo%22+OR+%22Platzi+Day%22)+-intitle:Diploma+-intitle:Certificado+when:30d&hl=es-419&gl=PE&ceid=PE:es-419"
+title_keywords = ["gratis", "gratuito", "gratuitos", "gratuita", "sin costo", "Platzi Day", "beca", "becas", "voucher", "vouchers"]
+max_items = 15
+max_age_days = 30
+
+# Free courses in Peru announced in the press: universities, institutes,
+# companies and the State.
+[[sources]]
+name = "google-news-free-courses"
+kind = "googlenews"
+category = "course"
+url = "https://news.google.com/rss/search?q=(%22cursos+gratis%22+OR+%22cursos+gratuitos%22)+Per%C3%BA+(programaci%C3%B3n+OR+tecnolog%C3%ADa+OR+virtual)+when:21d&hl=es-419&gl=PE&ceid=PE:es-419"
+max_items = 15
+max_age_days = 21
 
 # Kaggle: official API, needs credentials. Put "username:key" (kaggle.json)
 # or an API token in the variable below (e.g. in ~/.config/sentri/env).
