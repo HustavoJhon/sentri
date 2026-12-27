@@ -20,6 +20,9 @@ home_city = "Cusco"
 country = "Peru"
 country_code = "PE"       # ISO 3166-1 alpha-2; adds "Peru" and "Perú" to matching
 # region = "Cusco"
+# Your level as a developer: any, trainee, junior, mid, senior or lead. Jobs
+# that ask for it rank higher and distant ones lower.
+level = "any"
 # timezone = "America/Lima"   # default: your system time zone
 location_aliases = ["Perú", "Cusco, Peru", "Lima"]  # Latin America is [discovery] regional
 preferred_modalities = ["online", "hybrid"]

@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Category, Modality};
+use crate::{Category, Level, Modality};
 
 /// How much an interest matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -66,6 +66,8 @@ pub struct Profile {
     pub country_code: Option<String>,
     /// Region or state (e.g. "Cusco" or "California"), optional.
     pub region: Option<String>,
+    /// Your level as a developer; jobs that ask for it rank higher.
+    pub level: Level,
     /// IANA time zone (e.g. "America/Lima"), optional.
     pub timezone: Option<String>,
     /// Extra names that refer to the home city or country (e.g. "Perú").
@@ -76,7 +78,27 @@ pub struct Profile {
     pub avoid_keywords: Vec<String>,
 }
 
+/// Cities whose name is commonly written in more than one way.
+const CITY_SPELLINGS: &[&[&str]] = &[&["cusco", "cuzco", "qosqo"]];
+
 impl Profile {
+    /// The home city, lowercased, with its other spellings.
+    pub fn city_names(&self) -> Vec<String> {
+        let Some(city) = self.home_city.as_deref().map(|c| c.trim().to_lowercase()) else {
+            return Vec::new();
+        };
+        if city.is_empty() {
+            return Vec::new();
+        }
+        CITY_SPELLINGS
+            .iter()
+            .find(|names| names.contains(&city.as_str()))
+            .map_or_else(
+                || vec![city],
+                |names| names.iter().map(|n| (*n).to_owned()).collect(),
+            )
+    }
+
     /// All the names that identify the user's location, lowercased.
     pub fn location_terms(&self) -> Vec<String> {
         let from_code = self

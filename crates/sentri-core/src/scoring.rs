@@ -15,7 +15,9 @@ use serde::{Deserialize, Serialize};
 use crate::geo::{self, Reach, Region};
 use crate::github::matching::{TechProfile, Tier};
 use crate::profile::contains_term;
-use crate::{Category, Discovery, Eligibility, InteractionState, Modality, Opportunity, Profile};
+use crate::{
+    Category, Discovery, Eligibility, InteractionState, Level, Modality, Opportunity, Profile,
+};
 
 /// Points awarded by each rule. Configurable from `config.toml`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +38,8 @@ pub struct Weights {
     pub travel: i32,
     pub deadline_soon: i32,
     pub deadline_passed: i32,
+    /// Events that already took place, wherever they were.
+    pub event_passed: i32,
     pub avoid_keyword: i32,
     /// Points per unit of learned affinity.
     pub affinity_unit: i32,
@@ -72,6 +76,14 @@ pub struct Weights {
     pub stack_active: i32,
     /// Maximum contribution of your stack.
     pub stack_cap: i32,
+    /// Your stack counts this many times in jobs, where it matters most.
+    pub stack_jobs: i32,
+    /// Jobs that ask for your level (`profile.level`).
+    pub level_match: i32,
+    /// Jobs two or more levels away from yours.
+    pub level_far: i32,
+    /// In person outside your region of the world, without travel covered.
+    pub in_person_far: i32,
 }
 
 impl Default for Weights {
@@ -79,7 +91,7 @@ impl Default for Weights {
         Self {
             interest_keyword: 6,
             interest_category: 4,
-            home_city: 15,
+            home_city: 45,
             home_country: 8,
             preferred_modality: 5,
             eligible: 8,
@@ -90,6 +102,7 @@ impl Default for Weights {
             travel: 12,
             deadline_soon: 10,
             deadline_passed: -40,
+            event_passed: -100,
             avoid_keyword: -20,
             affinity_unit: 3,
             affinity_cap: 24,
@@ -109,6 +122,10 @@ impl Default for Weights {
             stack_topic: 3,
             stack_active: 2,
             stack_cap: 24,
+            stack_jobs: 2,
+            level_match: 30,
+            level_far: -80,
+            in_person_far: -20,
         }
     }
 }
@@ -293,11 +310,7 @@ impl<'a> Scorer<'a> {
             keywords,
             avoid,
             stack,
-            home_city: self
-                .profile
-                .home_city
-                .as_deref()
-                .map(|c| c.trim().to_lowercase()),
+            city_names: self.profile.city_names(),
             location_terms: self.profile.location_terms(),
             home,
             home_region: home.and_then(Region::of),
@@ -321,7 +334,7 @@ pub struct Prepared<'a> {
     avoid: Vec<Option<usize>>,
     /// Terms of each technology of the stack, in profile order.
     stack: Vec<Vec<usize>>,
-    home_city: Option<String>,
+    city_names: Vec<String>,
     location_terms: Vec<String>,
     home: Option<&'static str>,
     home_region: Option<Region>,
@@ -361,7 +374,7 @@ impl Prepared<'_> {
         let mut r = Relevance::default();
         let haystack = o.haystack();
         let found = self.terms.find(&haystack);
-        self.stack(&found, &mut r);
+        self.stack(o, &found, &mut r);
         let technology = r.score;
         self.interests(o, &found, &mut r);
         self.topic(o, &mut r);
@@ -384,6 +397,7 @@ impl Prepared<'_> {
         self.freshness(o, &mut r);
         let before = r.score;
         self.avoid(&found, &mut r);
+        self.level(o, &mut r);
         self.learned(o, &mut r);
         parts.interests += r.score - before;
         r.reasons.sort_by_key(|reason| -reason.points.abs());
@@ -469,8 +483,8 @@ impl Prepared<'_> {
     }
 
     /// Technologies of your projects the item names: the best three, by
-    /// tier, up to `stack_cap`.
-    fn stack(&self, found: &[bool], r: &mut Relevance) {
+    /// tier, up to `stack_cap` (times `stack_jobs` in jobs).
+    fn stack(&self, o: &Opportunity, found: &[bool], r: &mut Relevance) {
         let Some(profile) = self.scorer.stack else {
             return;
         };
@@ -497,7 +511,8 @@ impl Prepared<'_> {
         // Stable: equal points keep the profile order (strongest tier first).
         hits.sort_by_key(|(points, _)| -points);
         hits.truncate(3);
-        let points: i32 = hits.iter().map(|(p, _)| p).sum::<i32>().min(w.stack_cap);
+        let points: i32 = hits.iter().map(|(p, _)| p).sum::<i32>().min(w.stack_cap)
+            * if o.category.is_job() { w.stack_jobs } else { 1 };
         let named: Vec<String> = hits
             .iter()
             .map(|(_, t)| {
@@ -535,10 +550,7 @@ impl Prepared<'_> {
             .to_lowercase();
         let home = self.home;
         let here = self.located(o);
-        let in_city = self
-            .home_city
-            .as_deref()
-            .is_some_and(|c| contains_term(&place, c));
+        let in_city = self.city_names.iter().any(|c| contains_term(&place, c));
         let in_country = in_city
             || self.location_terms.iter().any(|t| contains_term(&place, t))
             || home.is_some_and(|h| here.countries.contains(&h));
@@ -572,6 +584,15 @@ impl Prepared<'_> {
             && !self.location_terms.is_empty()
         {
             r.add(w.international, "International opportunity open to you");
+        }
+        if !in_country
+            && !in_region
+            && home.is_some()
+            && !here.countries.is_empty()
+            && o.modality == Modality::InPerson
+            && !o.perks.offers_travel()
+        {
+            r.add(w.in_person_far, "In person, far from where you live");
         }
         self.preferred_places(&here, work, r);
         if o.modality != Modality::Unknown
@@ -654,11 +675,20 @@ impl Prepared<'_> {
 
     fn deadline(&self, o: &Opportunity, r: &mut Relevance) {
         let w = self.scorer.weights;
+        let now = self.scorer.now;
         let Some(deadline) = o.dates.deadline else {
+            // An event without an end time gets the rest of the day.
+            let end = o
+                .dates
+                .ends_at
+                .map(crate::dates::effective_end)
+                .or_else(|| o.dates.starts_at.map(|s| s + Duration::days(1)));
+            if o.category.is_dated_event() && end.is_some_and(|end| end < now) {
+                r.add(w.event_passed, "Already took place");
+            }
             return;
         };
         let deadline = crate::dates::effective_end(deadline);
-        let now = self.scorer.now;
         if deadline < now {
             r.add(w.deadline_passed, "Deadline has passed");
         } else if deadline - now <= Duration::days(w.deadline_soon_days) {
@@ -697,6 +727,34 @@ impl Prepared<'_> {
                 self.scorer.weights.avoid_keyword,
                 format!("Contains avoided terms ({})", hits.join(", ")),
             );
+        }
+    }
+
+    /// How close the level a job asks for is to yours. One step away is
+    /// within reach and changes nothing; neither does an unknown level.
+    fn level(&self, o: &Opportunity, r: &mut Relevance) {
+        let mine = self.scorer.profile.level;
+        if mine == Level::Any || !o.category.is_job() {
+            return;
+        }
+        let asked = Level::asked_by(o);
+        let Some(closest) = asked.iter().min_by_key(|l| l.distance(mine)) else {
+            return;
+        };
+        let w = self.scorer.weights;
+        match closest.distance(mine) {
+            0 => {
+                r.add(
+                    w.level_match,
+                    format!("Asks for your level ({})", mine.as_str()),
+                );
+                r.tag(mine.as_str());
+            }
+            1 => {}
+            _ => r.add(
+                w.level_far,
+                format!("Asks for {}; you are {}", closest.as_str(), mine.as_str()),
+            ),
         }
     }
 
@@ -917,8 +975,14 @@ mod tests {
         o.modality = Modality::Online;
         let with = score_stack(&o, Some(&stack));
         let without = score_stack(&o, None);
-        // Rust: 12 + 2 (active); PostgreSQL: 8.
-        assert_eq!(with.score - without.score, 22);
+        // Rust: 12 + 2 (active); PostgreSQL: 8. Twice, being a job.
+        assert_eq!(with.score - without.score, 44);
+        let mut event = o.clone();
+        event.category = Category::Meetup;
+        assert_eq!(
+            score_stack(&event, Some(&stack)).score - score_stack(&event, None).score,
+            22
+        );
         let reason = with
             .reasons
             .iter()
@@ -1038,7 +1102,7 @@ mod tests {
         let mut national = opp("Meetup", Category::Meetup);
         national.location = Some("Lima, Perú".into());
         let base = Affinity::default();
-        assert_eq!(score(&local, &base).score, 15);
+        assert_eq!(score(&local, &base).score, 45);
         assert_eq!(score(&national, &base).score, 8);
 
         let mut travel = opp("Fellowship", Category::Fellowship);
@@ -1241,6 +1305,102 @@ mod tests {
             score(&hack, &base).score + Weights::default().topic
         );
         assert_eq!(score_with(&job, &base, &discovery).score, 0);
+    }
+
+    #[test]
+    fn jobs_for_your_level_beat_better_matching_ones_far_from_it() {
+        let mut p = profile();
+        p.level = crate::Level::Junior;
+        p.avoid_keywords.clear();
+        let (discovery, weights, affinity) = (
+            Discovery::default(),
+            Weights::default(),
+            Affinity::default(),
+        );
+        let scorer = Scorer {
+            profile: &p,
+            discovery: &discovery,
+            weights: &weights,
+            affinity: &affinity,
+            stack: None,
+            now: now(),
+        };
+        let job = |title: &str| {
+            let mut o = opp("Item", Category::Job);
+            o.title = title.into();
+            o.category = Category::Job;
+            scorer.score(&o)
+        };
+        let junior = job("Junior Developer");
+        assert!(
+            junior
+                .reasons
+                .iter()
+                .any(|r| r.text == "Asks for your level (junior)")
+        );
+        let senior = job("Senior AI Developer, machine learning");
+        assert!(
+            senior
+                .reasons
+                .iter()
+                .any(|r| r.text == "Asks for senior; you are junior")
+        );
+        assert!(junior.score > senior.score);
+        let mid = job("Mid-level Developer");
+        assert!(!mid.reasons.iter().any(|r| r.text.starts_with("Asks for")));
+        let mut event = opp("Item", Category::Job);
+        event.title = "Senior developers meetup".into();
+        event.category = Category::Meetup;
+        assert!(
+            !scorer
+                .score(&event)
+                .reasons
+                .iter()
+                .any(|r| r.text.starts_with("Asks for"))
+        );
+    }
+
+    #[test]
+    fn in_person_events_favor_home_and_sink_abroad() {
+        let at = |place: &str, country: &str| {
+            let mut o = opp("Item", Category::Job);
+            o.category = Category::Meetup;
+            o.modality = Modality::InPerson;
+            o.location = Some(place.into());
+            o.country = Some(country.into());
+            score(&o, &Affinity::default())
+        };
+        let cusco = at("Cuzco", "Peru");
+        assert!(
+            cusco
+                .reasons
+                .iter()
+                .any(|r| r.text == "Takes place in your city"),
+            "either spelling is home"
+        );
+        let lima = at("Lima", "Peru");
+        let berlin = at("Berlin", "Germany");
+        assert!(cusco.score > lima.score + 30);
+        assert!(lima.score > berlin.score);
+        assert!(berlin.reasons.iter().any(|r| r.points == -20));
+    }
+
+    #[test]
+    fn past_events_sink_below_the_ones_still_ahead() {
+        let on = |start: i64, end: Option<i64>| {
+            let mut o = opp("Meetup", Category::Meetup);
+            o.dates.starts_at = Some(now() + Duration::hours(start));
+            o.dates.ends_at = end.map(|h| now() + Duration::hours(h));
+            score(&o, &Affinity::default()).score
+        };
+        assert_eq!(on(-72, None), -100);
+        assert_eq!(on(-5, Some(-2)), -100);
+        assert_eq!(on(-2, Some(3)), 0, "still running");
+        assert_eq!(on(-3, None), 0, "it may still be running");
+        assert_eq!(on(48, None), 0);
+        let mut course = opp("Course", Category::Course);
+        course.dates.starts_at = Some(now() - Duration::days(30));
+        assert_eq!(score(&course, &Affinity::default()).score, 0);
     }
 
     #[test]
