@@ -315,6 +315,14 @@ pub const SETTINGS: &[Setting] = &[
         true,
     ),
     s(
+        "profile.language",
+        "Profile",
+        "Language",
+        SettingKind::Choice(sentri_core::Language::NAMES),
+        "Show only Spanish or only English; what you saved always stays",
+        true,
+    ),
+    s(
         "profile.timezone",
         "Profile",
         "Time zone",
@@ -544,6 +552,7 @@ pub fn current(config: &Config, key: &str) -> Option<String> {
         "profile.country_code" => text(&config.profile.country_code),
         "profile.region" => text(&config.profile.region),
         "profile.level" => config.profile.level.as_str().to_owned(),
+        "profile.language" => config.profile.language.as_str().to_owned(),
         "profile.timezone" => text(&config.profile.timezone),
         "profile.preferred_modalities" => config
             .profile

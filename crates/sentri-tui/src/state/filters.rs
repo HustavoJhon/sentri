@@ -7,7 +7,7 @@
 //! the palette and the panel always agree.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
-use sentri_core::{DateFilter, FeedQuery, ItemStatus, Kind, Modality, Region, SortOrder};
+use sentri_core::{DateFilter, FeedQuery, ItemStatus, Kind, Language, Modality, Region, SortOrder};
 
 use crate::input::LineInput;
 
@@ -19,18 +19,20 @@ pub enum Group {
     Technology,
     Place,
     Modality,
+    Language,
     Status,
     Date,
     Source,
 }
 
 impl Group {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Sort,
         Self::Kind,
         Self::Technology,
         Self::Place,
         Self::Modality,
+        Self::Language,
         Self::Status,
         Self::Date,
         Self::Source,
@@ -43,6 +45,7 @@ impl Group {
             Self::Technology => "Tech",
             Self::Place => "Place",
             Self::Modality => "Modality",
+            Self::Language => "Language",
             Self::Status => "Status",
             Self::Date => "Date",
             Self::Source => "Source",
@@ -51,7 +54,7 @@ impl Group {
 
     /// Whether choosing one option replaces the previous one.
     pub const fn single(self) -> bool {
-        matches!(self, Self::Sort | Self::Date)
+        matches!(self, Self::Sort | Self::Date | Self::Language)
     }
 }
 
@@ -95,6 +98,9 @@ enum Choice {
     Country(String),
     Region(Region),
     Modality(Modality),
+    /// Follow `profile.language`.
+    MyLanguage,
+    Language(Language),
     Status(ItemStatus),
     Date(DateFilter),
     /// Opens the custom range input.
@@ -145,7 +151,7 @@ pub enum Outcome {
 }
 
 fn choices(group: Group, ctx: &Context, q: &FeedQuery) -> Vec<Choice> {
-    let mut out = if group.single() && group == Group::Sort {
+    let mut out = if matches!(group, Group::Sort | Group::Language) {
         Vec::new()
     } else {
         vec![Choice::Any]
@@ -208,6 +214,10 @@ fn choices(group: Group, ctx: &Context, q: &FeedQuery) -> Vec<Choice> {
             out.extend(Modality::ALL.map(Choice::Modality));
             out.push(Choice::Worldwide);
         }
+        Group::Language => {
+            out.push(Choice::MyLanguage);
+            out.extend(Language::ALL.map(Choice::Language));
+        }
         Group::Status => out.extend(ItemStatus::ALL.map(Choice::Status)),
         Group::Date => {
             out.extend(DateFilter::PRESETS.map(Choice::Date));
@@ -234,6 +244,8 @@ fn label(choice: &Choice, q: &FeedQuery) -> String {
         Choice::Region(region) => region.label().into(),
         Choice::Modality(Modality::Online) => "Remote".into(),
         Choice::Modality(m) => m.label().into(),
+        Choice::MyLanguage => "As in Settings".into(),
+        Choice::Language(language) => language.label().into(),
         Choice::Status(status) => status.label().into(),
         Choice::Date(date) => date.label(),
         Choice::CustomDate => match q.date {
@@ -255,6 +267,8 @@ fn is_on(group: Group, choice: &Choice, q: &FeedQuery) -> bool {
         Choice::Country(code) => q.countries.iter().any(|c| c.eq_ignore_ascii_case(code)),
         Choice::Region(region) => q.regions.contains(region),
         Choice::Modality(m) => q.modalities.contains(m),
+        Choice::MyLanguage => q.language.is_none(),
+        Choice::Language(language) => q.language == Some(*language),
         Choice::Status(status) => q.statuses.contains(status),
         Choice::Date(date) => q.date == Some(*date),
         Choice::CustomDate => matches!(q.date, Some(DateFilter::Custom { .. })),
@@ -274,6 +288,7 @@ pub fn active_in(group: Group, q: &FeedQuery) -> usize {
         Group::Technology => q.technologies.len(),
         Group::Place => q.cities.len() + q.countries.len() + q.regions.len(),
         Group::Modality => q.modalities.len() + usize::from(q.worldwide),
+        Group::Language => usize::from(q.language.is_some()),
         Group::Status => q.statuses.len(),
         Group::Date => usize::from(q.date.is_some()),
         Group::Source => q.source_names.len(),
@@ -294,6 +309,7 @@ fn clear_group(group: Group, q: &mut FeedQuery) {
             q.modalities.clear();
             q.worldwide = false;
         }
+        Group::Language => q.language = None,
         Group::Status => q.statuses.clear(),
         Group::Date => q.date = None,
         Group::Source => q.source_names.clear(),
@@ -357,6 +373,8 @@ fn apply(group: Group, choice: Choice, q: &mut FeedQuery) {
         }
         Choice::Region(region) => toggle(&mut q.regions, region),
         Choice::Modality(m) => toggle(&mut q.modalities, m),
+        Choice::MyLanguage => q.language = None,
+        Choice::Language(language) => q.language = Some(language),
         Choice::Status(status) => toggle(&mut q.statuses, status),
         Choice::Date(date) => {
             q.date = (q.date != Some(date)).then_some(date);
@@ -607,6 +625,27 @@ mod tests {
         assert_eq!(q.sort, SortOrder::Soonest);
         assert_eq!(q.limit, Some(500));
         assert_eq!(q.text, None);
+    }
+
+    #[test]
+    fn a_language_replaces_the_one_in_settings_until_cleared() {
+        let (mut p, mut q, ctx) = (FilterPanel::default(), FeedQuery::default(), ctx());
+        open_group(&mut p, Group::Language);
+        let labels: Vec<String> = p.rows(&q, &ctx).into_iter().map(|r| r.label).collect();
+        assert_eq!(
+            labels,
+            ["As in Settings", "Any language", "Spanish", "English"]
+        );
+        assert!(p.rows(&q, &ctx)[0].on);
+        p.row = 2;
+        p.on_key(key(KeyCode::Enter), &mut q, &ctx);
+        assert_eq!(q.language, Some(Language::Spanish));
+        assert!(any_active(&q));
+        p.row = 3;
+        p.on_key(key(KeyCode::Enter), &mut q, &ctx);
+        assert_eq!(q.language, Some(Language::English));
+        p.on_key(key(KeyCode::Char('c')), &mut q, &ctx);
+        assert_eq!(q.language, None);
     }
 
     #[test]

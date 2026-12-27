@@ -281,7 +281,7 @@ sentri backup ~/backups/sentri.db
 | `sentri edit ID` | Corrige o completa campos; `--set campo=valor` y `--reset campo`. |
 | `sentri feed --view …` | Feed filtrado por sección: `discover`, `news`, `jobs`, `courses`, `events`, `hackathons`, `scholarships`, `volunteering`, `open-source`, `travel`… |
 | `sentri search …` | Busca como en la TUI (`org:`, `place:`, `tag:`, `tech:`, frases) con los mismos filtros del feed. |
-| Filtros de `sentri feed …` | `--search`, `--technology`, `--country`, `--region`, `--city`, `--remote`, `--global`, `--modality remote\|hybrid\|onsite\|global`, `--category`, `--kind`, `--status new\|read\|saved\|…\|upcoming`, `--source <tipo o nombre>`, `--date`, `--from/--to AAAA-MM-DD`, `--sort relevance\|newest\|soonest\|deadline\|interests\|technology\|location\|category\|source`. Se combinan; un valor inválido muestra los válidos. |
+| Filtros de `sentri feed …` | `--search`, `--technology`, `--country`, `--region`, `--city`, `--remote`, `--global`, `--modality remote\|hybrid\|onsite\|global`, `--language spanish\|english\|any`, `--category`, `--kind`, `--status new\|read\|saved\|…\|upcoming`, `--source <tipo o nombre>`, `--date`, `--from/--to AAAA-MM-DD`, `--sort relevance\|newest\|soonest\|deadline\|interests\|technology\|location\|category\|source`. Se combinan; un valor inválido muestra los válidos. |
 | `sentri show ID` | Detalles y explicación de la relevancia. |
 | `sentri like/save/dismiss ID` | Alterna una interacción. |
 | `sentri mark/unmark ID FLAG` | Estado: `applied`, `enrolled`, `completed`, `interesting`… |
@@ -293,6 +293,7 @@ sentri backup ~/backups/sentri.db
 | `sentri terminal` | Muestra la terminal detectada, el protocolo gráfico, cómo se dibujan las imágenes y por qué. |
 | `sentri locate` | Sugiere dónde estás; `--city NOMBRE` o `--save` lo guardan. |
 | `sentri level NIVEL` | Define tu nivel como desarrollador (`trainee`, `junior`, `mid`, `senior`, `lead`) para ordenar los empleos. |
+| `sentri language IDIOMA` | Muestra solo `spanish` o solo `english` (`any` para ambos); `--language` lo hace para una sola lista. |
 | `sentri onboarding` | Vuelve a abrir el asistente en el próximo arranque de la TUI (conserva tus respuestas). |
 | `sentri config init/path/check` | Gestiona y valida la configuración. |
 | `sentri doctor` | Revisa la instalación: binario, PATH, otras copias, configuración y datos; indica cómo actualizar o desinstalar. |

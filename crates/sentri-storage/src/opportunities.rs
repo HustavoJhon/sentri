@@ -4,8 +4,8 @@
 use chrono::{DateTime, Utc};
 use futures_util::TryStreamExt;
 use sentri_core::{
-    DateRange, FeedItem, FeedQuery, FeedView, Flag, ItemStatus, Kind, Opportunity, OpportunityId,
-    PriceFilter, SortOrder,
+    DateRange, FeedItem, FeedQuery, FeedView, Flag, ItemStatus, Kind, Language, Opportunity,
+    OpportunityId, PriceFilter, SortOrder,
 };
 use sqlx::{AssertSqlSafe, QueryBuilder, Row, Sqlite, SqliteConnection};
 
@@ -143,10 +143,10 @@ impl Store {
             QueryBuilder::<Sqlite>::new(format!("SELECT {FEED_COLUMNS}{FEED_FROM} WHERE 1 = 1"));
         push_filters(&mut qb, query, now);
         push_order(&mut qb, query, now);
-        // Countries, regions and published candidate locations are read in
-        // Rust (see `sentri_core::geo`), so the limit applies afterwards.
-        let geography = query.filters_geography();
-        if let Some(limit) = query.limit.filter(|_| !geography) {
+        // Languages, countries, regions and published candidate locations are
+        // read in Rust (see `sentri_core::{geo, language}`), so the limit applies afterwards.
+        let in_rust = query.filters_in_rust();
+        if let Some(limit) = query.limit.filter(|_| !in_rust) {
             qb.push(" LIMIT ").push_bind(i64::from(limit));
         }
         let mut left = query.limit.map_or(usize::MAX, |limit| limit as usize);
@@ -155,7 +155,7 @@ impl Store {
             && let Some(row) = rows.try_next().await?
         {
             let item = feed_item(&row)?;
-            if geography && !query.geo_matches(&item.opportunity) {
+            if in_rust && !query.matches_text_and_place(&item.opportunity) {
                 continue;
             }
             left -= 1;
@@ -188,9 +188,15 @@ impl Store {
     ) -> Result<Vec<usize>, StorageError> {
         let mut counts = vec![0; queries.len()];
         // Places are read in Rust (see `list`): those are counted by listing.
-        let (in_sql, in_rust): (Vec<_>, Vec<_>) = queries
+        // A language alone needs only the text of each item, once for all.
+        let (by_language, others): (Vec<_>, Vec<_>) = queries
             .iter()
             .enumerate()
+            .partition(|(_, q)| q.required_language().is_some() && !q.filters_geography());
+        self.count_by_language(&by_language, now, &mut counts)
+            .await?;
+        let (in_sql, in_rust): (Vec<_>, Vec<_>) = others
+            .into_iter()
             .partition(|(_, q)| !q.filters_geography());
         if !in_sql.is_empty() {
             let mut qb = QueryBuilder::<Sqlite>::new("SELECT ");
@@ -217,6 +223,44 @@ impl Store {
             counts[slot] = self.list(&unlimited, now).await?.len();
         }
         Ok(counts)
+    }
+
+    /// Counts queries that ask for a language: one pass over the table, with
+    /// the rest of each filter in SQL.
+    async fn count_by_language(
+        &self,
+        queries: &[(usize, &FeedQuery)],
+        now: DateTime<Utc>,
+        counts: &mut [usize],
+    ) -> Result<(), StorageError> {
+        if queries.is_empty() {
+            return Ok(());
+        }
+        let mut qb = QueryBuilder::<Sqlite>::new("SELECT o.title, o.summary");
+        for (_, query) in queries {
+            qb.push(", CASE WHEN 1 = 1");
+            push_filters(&mut qb, query, now);
+            qb.push(" THEN 1 ELSE 0 END");
+        }
+        qb.push(FEED_FROM);
+        let mut rows = qb.build().fetch(&self.pool);
+        while let Some(row) = rows.try_next().await? {
+            // Detected once, and only for rows some query wants.
+            let mut detected = None;
+            for (column, (slot, query)) in queries.iter().enumerate() {
+                if row.try_get::<i64, _>(column + 2)? == 0 {
+                    continue;
+                }
+                let found = if let Some(found) = detected {
+                    found
+                } else {
+                    let summary: Option<&str> = row.try_get("summary")?;
+                    *detected.insert(Language::detect(row.try_get("title")?, summary))
+                };
+                counts[*slot] += usize::from(found.is_none() || found == query.required_language());
+            }
+        }
+        Ok(())
     }
 
     /// Number of stored opportunities.

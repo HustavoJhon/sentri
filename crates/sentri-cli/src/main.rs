@@ -76,6 +76,10 @@ async fn main() -> Result<()> {
             init_logging(LogTarget::Stderr);
             locate::level(&config_path, level)
         }
+        Some(Command::Language { language }) => {
+            init_logging(LogTarget::Stderr);
+            locate::language(&config_path, language)
+        }
         Some(command) => {
             init_logging(LogTarget::Stderr);
             let app = open(&config_path).await?;
@@ -204,15 +208,7 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
         Command::Sync => calendar::sync(app).await?,
         Command::CalendarDoctor => calendar_doctor(app).await?,
         Command::ReclassifyNews { apply, undo } => reclassify(app, apply, undo).await?,
-        Command::Fields => {
-            for field in Field::ALL {
-                let kind = match field.kind() {
-                    FieldKind::Choice(options) => options.join("|"),
-                    other => format!("{other:?}").to_lowercase(),
-                };
-                println!("{:<16} {:<16} {kind}", field.as_str(), field.label());
-            }
-        }
+        Command::Fields => print_fields(),
         Command::Search { words, filters } => {
             let mut query = feed_query(FeedView::All, &filters)?;
             // Words and --search add up.
@@ -269,6 +265,7 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
         | Command::Onboarding
         | Command::Locate { .. }
         | Command::Level { .. }
+        | Command::Language { .. }
         | Command::Doctor
         | Command::Clean { .. }
         | Command::Update { .. } => {
@@ -276,6 +273,17 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// The fields `edit` accepts, with the values each one takes.
+fn print_fields() {
+    for field in Field::ALL {
+        let kind = match field.kind() {
+            FieldKind::Choice(options) => options.join("|"),
+            other => format!("{other:?}").to_lowercase(),
+        };
+        println!("{:<16} {:<16} {kind}", field.as_str(), field.label());
+    }
 }
 
 fn overrides(fields: FieldArgs) -> LinkOverrides {
@@ -527,6 +535,7 @@ fn feed_query(view: FeedView, f: &FeedArgs) -> Result<FeedQuery> {
         sources,
         categories: f.category.clone(),
         modalities,
+        language: f.language,
         location: f.location.clone(),
         cities: f.city.clone(),
         countries: f.country.clone(),
@@ -779,6 +788,9 @@ mod tests {
         let q = query(&["--global"]).unwrap();
         assert!(q.worldwide && q.modalities.is_empty());
         assert_eq!(query(&[]).unwrap().text, None);
+        assert_eq!(query(&[]).unwrap().language, None, "as in the profile");
+        let q = query(&["--lang", "es"]).unwrap();
+        assert_eq!(q.language, Some(sentri_core::Language::Spanish));
     }
 
     #[test]
@@ -789,6 +801,7 @@ mod tests {
         assert!(err(&["--from", "2026-12-31", "--to", "2026-12-01"]).contains("before"));
         assert!(err(&["--date", "week", "--from", "2026-12-01"]).contains("not both"));
         assert!(err(&["--modality", "teleport"]).contains("remote, hybrid, onsite, global"));
+        assert!(err(&["--language", "klingon"]).contains("spanish"));
         assert!(err(&["--status", "maybe"]).contains("read"));
         assert!(err(&["--category", "pets"]).contains("hackathon"));
         assert!(err(&["--source", "no way!"]).contains("sentri sources"));

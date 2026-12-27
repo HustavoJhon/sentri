@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Category, Level, Modality};
+use crate::{Category, Language, Level, Modality};
 
 /// How much an interest matters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -68,6 +68,9 @@ pub struct Profile {
     pub region: Option<String>,
     /// Your level as a developer; jobs that ask for it rank higher.
     pub level: Level,
+    /// Language to read: items clearly written in the other one are left out
+    /// of the feeds (never out of what you saved).
+    pub language: Language,
     /// IANA time zone (e.g. "America/Lima"), optional.
     pub timezone: Option<String>,
     /// Extra names that refer to the home city or country (e.g. "Perú").

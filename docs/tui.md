@@ -235,6 +235,7 @@ derecha, sus opciones:
 | Tech | las tecnologías de tu perfil de GitHub, luego otras comunes, y «Other…» para escribir cualquiera |
 | Place | tu ciudad, tu país, Latinoamérica, Estados Unidos, Europa, Asia, África, Oceanía |
 | Modality | remoto, presencial, híbrido, desconocida, global (abierta a candidatos de cualquier país) |
+| Language | el de Settings, cualquiera, español, inglés |
 | Status | nuevo (nunca abierto), leído, guardado, favorito, descartado, postulado, agendado |
 | Date | hoy, próximos 7 días, próximos 30 días, próximamente, personalizado (`2026-12-01 2026-12-31`) |
 | Source | cada fuente habilitada, por nombre |

@@ -95,6 +95,16 @@ pub fn level(config: &Path, level: Option<String>) -> Result<()> {
     Ok(())
 }
 
+pub fn language(config: &Path, language: Option<String>) -> Result<()> {
+    let Some(language) = language else {
+        println!("{}", Config::load(config)?.profile.language.as_str());
+        return Ok(());
+    };
+    settings::save(config, &[("profile.language".into(), language.clone())])?;
+    println!("Language saved: {language}.");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +139,7 @@ mod tests {
         )
         .unwrap();
         level(&path, Some("junior".into())).unwrap();
+        language(&path, Some("spanish".into())).unwrap();
         let place = Place {
             city: Some("Cusco".into()),
             country: Some("PE"),
@@ -137,6 +148,7 @@ mod tests {
         settings::save(&path, &changes(&place)).unwrap();
         let profile = Config::load(&path).unwrap().profile;
         assert_eq!(profile.level, sentri_core::Level::Junior);
+        assert_eq!(profile.language, sentri_core::Language::Spanish);
         assert_eq!(profile.home_city.as_deref(), Some("Cusco"));
         assert_ne!(profile.region.as_deref(), Some("Lima"));
         assert_eq!(profile.home_code(), Some("PE"));
