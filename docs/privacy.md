@@ -95,3 +95,9 @@ escribiste en tu perfil público de GitHub y la zona horaria del sistema.
 
 La ciudad estimada por IP suele ser la de tu proveedor de Internet (en Perú,
 casi siempre Lima), así que nunca reemplaza una ciudad que ya escribiste.
+
+## Búsquedas de empleo
+
+Las fuentes de Himalayas envían en la búsqueda el país, el nivel y, con
+`query = "@github"`, los nombres de hasta cuatro de tus tecnologías (por
+ejemplo `Rust`). Nunca tu usuario ni los nombres de tus proyectos.
