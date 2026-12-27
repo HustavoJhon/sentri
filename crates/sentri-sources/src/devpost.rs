@@ -3,8 +3,8 @@
 //!
 //! It is not a documented public API: it may change without notice. It is
 //! allowed by Devpost's `robots.txt` and its Terms of Service do not forbid
-//! it (checked 2026-11-16). One request per run; opt-in in the default
-//! configuration.
+//! it (checked 2026-11-16). One request per run, newest hackathons first:
+//! sorting by deadline would fill it with the ones about to close.
 
 use chrono::{DateTime, NaiveDate, Utc};
 use sentri_core::{Author, CanonicalUrl, Category, Modality, Opportunity, SourceKind, dates};
@@ -16,6 +16,8 @@ use crate::connector::{SourceError, SourceSpec};
 use crate::metadata::html_to_text;
 
 const API: &str = "https://devpost.com/api/hackathons";
+/// Largest page the endpoint serves (observed 2026-12-26).
+const MAX_PER_PAGE: usize = 40;
 
 #[derive(Debug, Clone)]
 pub struct Devpost {
@@ -28,11 +30,11 @@ impl Devpost {
         let mut url = Url::parse(spec.url.as_deref().unwrap_or(API))
             .map_err(|e| SourceError::Config(e.to_string()))?;
         if url.query().is_none() {
-            let per_page = spec.max_items.clamp(1, 50).to_string();
+            let per_page = spec.max_items.clamp(1, MAX_PER_PAGE).to_string();
             url.query_pairs_mut()
                 .append_pair("status[]", "upcoming")
                 .append_pair("status[]", "open")
-                .append_pair("order_by", "deadline")
+                .append_pair("order_by", "recently-added")
                 .append_pair("per_page", &per_page);
             if let Some(q) = spec.query.as_deref().filter(|q| !q.trim().is_empty()) {
                 url.query_pairs_mut().append_pair("search", q);

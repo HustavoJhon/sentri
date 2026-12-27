@@ -59,6 +59,7 @@ pub enum SourceKind {
     #[serde(rename = "getonboard")]
     GetOnBoard,
     Remotive,
+    Himalayas,
     Indeed,
     Glassdoor,
     Wellfound,
@@ -66,7 +67,7 @@ pub enum SourceKind {
 }
 
 impl SourceKind {
-    pub const ALL: [Self; 33] = [
+    pub const ALL: [Self; 34] = [
         Self::Manual,
         Self::Rss,
         Self::ICal,
@@ -96,6 +97,7 @@ impl SourceKind {
         Self::DevEvents,
         Self::GetOnBoard,
         Self::Remotive,
+        Self::Himalayas,
         Self::Indeed,
         Self::Glassdoor,
         Self::Wellfound,
@@ -133,6 +135,7 @@ impl SourceKind {
             Self::DevEvents => "devevents",
             Self::GetOnBoard => "getonboard",
             Self::Remotive => "remotive",
+            Self::Himalayas => "himalayas",
             Self::Indeed => "indeed",
             Self::Glassdoor => "glassdoor",
             Self::Wellfound => "wellfound",
@@ -171,6 +174,7 @@ impl SourceKind {
             Self::DevEvents => "dev.events",
             Self::GetOnBoard => "Get on Board",
             Self::Remotive => "Remotive",
+            Self::Himalayas => "Himalayas",
             Self::Indeed => "Indeed",
             Self::Glassdoor => "Glassdoor",
             Self::Wellfound => "Wellfound",
@@ -210,6 +214,7 @@ impl SourceKind {
             Self::DevEvents => "DE",
             Self::GetOnBoard => "GB",
             Self::Remotive => "RM",
+            Self::Himalayas => "HM",
             Self::Indeed => "ID",
             Self::Glassdoor => "GD",
             Self::Wellfound => "WF",
@@ -271,6 +276,8 @@ impl SourceKind {
             Self::GetOnBoard
         } else if matches("remotive.com") {
             Self::Remotive
+        } else if matches("himalayas.app") {
+            Self::Himalayas
         } else if matches("indeed.com") || host.starts_with("indeed.") {
             Self::Indeed
         } else if matches("glassdoor.com") || host.starts_with("glassdoor.") {

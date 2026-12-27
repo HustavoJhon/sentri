@@ -111,6 +111,8 @@ const SOURCE: &[&str] = &[
     "hack0",
     "devevents",
     "getonboard",
+    "remotive",
+    "himalayas",
 ];
 
 fields! {

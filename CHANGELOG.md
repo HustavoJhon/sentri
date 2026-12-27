@@ -12,8 +12,19 @@ The first published release is `v0.10.0`.
 
 ## [Unreleased]
 
+### Added
+
+- Himalayas connector (`kind = "himalayas"`): remote jobs filtered by country
+  and seniority. New configurations include entry-level software and data
+  jobs, and internships, open to Peru.
+
 ### Changed
 
+- The Devpost source is on in new configurations and asks for the newest
+  hackathons instead of the ones about to close. In an existing `config.toml`,
+  remove its `enabled = false`.
+- Job cards name the first countries an offer is open to and sum up the rest;
+  the details still list all of them.
 - Release binaries are about a quarter smaller (26.1 → 19.8 MB on x86_64
   Linux) with the same speed: size-optimized except for the ranking, storage
   and search code.

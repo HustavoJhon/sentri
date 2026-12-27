@@ -156,7 +156,7 @@ impl Theme {
                 self.p.blue
             }
             K::GitHub | K::X | K::Threads | K::TikTok | K::Web => self.p.fg4,
-            K::Luma | K::Kaggle | K::DevEvents | K::Remotive => self.p.aqua,
+            K::Luma | K::Kaggle | K::DevEvents | K::Remotive | K::Himalayas => self.p.aqua,
             K::Gdg | K::GoogleNews | K::GetOnBoard | K::Glassdoor | K::Jooble => self.p.green,
             K::Rss | K::ICal | K::Hack0 | K::Wellfound => self.p.yellow,
             K::Manual | K::Instagram | K::Mastodon | K::Peruanos => self.p.purple,

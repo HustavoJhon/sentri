@@ -187,7 +187,8 @@ la muestra.
 
 `++` manual · `RS` RSS · `IC` iCal · `GH` GitHub · `HN` Hacker News ·
 `r/` Reddit · `in` LinkedIn · `X` X · `LU` Luma · `GDG` GDG · `DP` Devpost ·
-`MU` Meetup · `EB` Eventbrite · `KG` Kaggle · `MS` Microsoft Learn · `WW` web.
+`MU` Meetup · `EB` Eventbrite · `KG` Kaggle · `MS` Microsoft Learn · `RM` Remotive ·
+`HM` Himalayas · `WW` web.
 
 ## Atajos personalizables y ASCII
 
