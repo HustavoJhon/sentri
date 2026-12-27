@@ -296,6 +296,7 @@ fn location(w: &Onboarding, theme: &Theme) -> Vec<Line<'static>> {
             Field::City => "e.g. Cusco",
             Field::Region => "optional",
             Field::Timezone => "e.g. America/Lima",
+            Field::Level => "any",
         };
         let mut spans = vec![
             Span::styled(if focused { "› " } else { "  " }, theme.accent()),
@@ -318,10 +319,24 @@ fn location(w: &Onboarding, theme: &Theme) -> Vec<Line<'static>> {
             Field::Timezone if focused => {
                 spans.push(Span::styled("  ←/→ suggestions", theme.muted()));
             }
+            Field::Level if focused => {
+                spans.push(Span::styled(
+                    "  ←/→ any, trainee, junior, mid, senior, lead",
+                    theme.muted(),
+                ));
+            }
             _ => {}
         }
         lines.push(Line::from(spans));
     }
+    lines.push(Line::default());
+    lines.push(match &w.place_note {
+        Some(note) => Line::styled(note.clone(), Style::new().fg(theme.p.yellow)),
+        None => Line::styled(
+            "Ctrl-L suggests where you are (get.geojs.io will see your IP address).",
+            theme.dim(),
+        ),
+    });
     lines
 }
 
@@ -371,6 +386,7 @@ fn review(w: &Onboarding, theme: &Theme) -> Vec<Line<'static>> {
         row("City", w.value(Field::City)),
         row("Region", w.value(Field::Region)),
         row("Time zone", w.value(Field::Timezone)),
+        row("Level", w.value(Field::Level)),
         row("Look for", scopes.join(", ")),
         row("Interests", topics.join(", ")),
     ]);
@@ -453,7 +469,7 @@ fn hints(page: Page) -> &'static str {
     match page {
         Page::Welcome => "Enter begin · Esc skip for now",
         Page::GitHub => "type · Enter continue (empty skips) · Esc back",
-        Page::Location => "↑↓/Tab field · Enter continue · Esc back",
+        Page::Location => "↑↓/Tab field · Ctrl-L detect · Enter continue · Esc back",
         Page::Discovery | Page::Interests => {
             "↑↓ move · Space toggle · a all · Enter continue · Esc back"
         }

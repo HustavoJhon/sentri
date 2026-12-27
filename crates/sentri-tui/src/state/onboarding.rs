@@ -5,8 +5,8 @@
 //! halfway loses nothing. Esc goes back a page and never writes.
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use sentri_app::{Config, Lookup};
-use sentri_core::{Modality, Topic, country};
+use sentri_app::{Basis, Clues, Config, Lookup};
+use sentri_core::{Level, Modality, Topic, country};
 
 use crate::input::LineInput;
 
@@ -54,10 +54,17 @@ pub enum Field {
     City,
     Region,
     Timezone,
+    Level,
 }
 
 impl Field {
-    pub const ALL: [Self; 4] = [Self::Country, Self::City, Self::Region, Self::Timezone];
+    pub const ALL: [Self; 5] = [
+        Self::Country,
+        Self::City,
+        Self::Region,
+        Self::Timezone,
+        Self::Level,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -65,6 +72,7 @@ impl Field {
             Self::City => "City",
             Self::Region => "Region / state",
             Self::Timezone => "Time zone",
+            Self::Level => "Developer level",
         }
     }
 }
@@ -98,6 +106,8 @@ pub enum Request {
         finish: bool,
     },
     CheckGitHub(String),
+    /// Suggest where this computer is (Ctrl-L, never on its own).
+    Locate,
     /// Close for this session without writing (it opens again next start).
     Close,
 }
@@ -107,8 +117,11 @@ pub struct Onboarding {
     pub page: Page,
     pub github: LineInput,
     pub check: GitHubCheck,
-    pub fields: [LineInput; 4],
+    pub fields: [LineInput; 5],
     pub field: usize,
+    pub locating: bool,
+    /// What the suggested location is based on.
+    pub place_note: Option<String>,
     /// local, national, international, remote, hybrid, in person.
     pub scopes: [bool; 6],
     pub scope_cursor: usize,
@@ -160,8 +173,11 @@ impl Onboarding {
                 LineInput::with_value(&opt(p.home_city.as_ref())),
                 LineInput::with_value(&opt(p.region.as_ref())),
                 LineInput::with_value(&zone),
+                LineInput::with_value(p.level.as_str()),
             ],
             field: 0,
+            locating: false,
+            place_note: None,
             scopes: [
                 d.local,
                 d.national,
@@ -252,6 +268,7 @@ impl Onboarding {
                     pair("profile.home_city", self.value(Field::City)),
                     pair("profile.region", self.value(Field::Region)),
                     pair("profile.timezone", zone),
+                    pair("profile.level", self.value(Field::Level)),
                 ]
             }
             Page::Discovery => vec![
@@ -346,7 +363,17 @@ impl Onboarding {
                     self.error = None;
                 }
             }
-            Page::Location => self.location_key(key),
+            Page::Location => {
+                if key.code == KeyCode::Char('l') && key.modifiers.contains(KeyModifiers::CONTROL) {
+                    if self.locating {
+                        return Vec::new();
+                    }
+                    self.locating = true;
+                    self.place_note = Some("Looking up where you are…".into());
+                    return vec![Request::Locate];
+                }
+                self.location_key(key);
+            }
             Page::Discovery => toggle_key(key, &mut self.scopes, &mut self.scope_cursor),
             Page::Interests => toggle_key(key, &mut self.topics, &mut self.topic_cursor),
         }
@@ -364,6 +391,11 @@ impl Onboarding {
             KeyCode::Left | KeyCode::Right if Field::ALL[self.field] == Field::Timezone => {
                 self.cycle_zone(key.code == KeyCode::Right);
             }
+            KeyCode::Left | KeyCode::Right if Field::ALL[self.field] == Field::Level => {
+                self.cycle_level(key.code == KeyCode::Right);
+            }
+            // Chosen from a list, not typed.
+            _ if Field::ALL[self.field] == Field::Level => {}
             _ => {
                 if self.fields[self.field].handle(key) {
                     self.error = None;
@@ -382,6 +414,43 @@ impl Onboarding {
             None => 0,
         };
         self.fields[3] = LineInput::with_value(list[next]);
+    }
+
+    fn cycle_level(&mut self, forward: bool) {
+        let list = Level::NAMES;
+        let current = self.value(Field::Level);
+        let i = list.iter().position(|l| *l == current).unwrap_or(0);
+        let step = if forward { 1 } else { list.len() - 1 };
+        self.fields[4] = LineInput::with_value(list[(i + step) % list.len()]);
+    }
+
+    /// Fills the page with the suggested place, for the user to correct.
+    /// Nothing is written until Continue.
+    pub fn located(&mut self, clues: &Clues) {
+        self.locating = false;
+        let (place, basis) = clues.suggestion();
+        if let Some(code) = place.country {
+            self.fields[0] = LineInput::with_value(code);
+        }
+        // An estimated city never replaces one already written.
+        if place.city.is_some() && (basis == Basis::GitHub || self.fields[1].value().is_empty()) {
+            self.fields[1] = LineInput::with_value(place.city.as_deref().unwrap_or_default());
+            self.fields[2] = LineInput::with_value(place.region.as_deref().unwrap_or_default());
+        }
+        if let Some(zone) = &place.timezone {
+            self.fields[3] = LineInput::with_value(zone);
+        }
+        self.place_note = Some(match basis {
+            Basis::GitHub => "City from your GitHub profile; correct it if you moved.".into(),
+            Basis::Network => format!(
+                "Your connection appears in {}: it may be your provider's city, check it.",
+                place.label()
+            ),
+            Basis::TimeZone => {
+                "Only the country is known, from your time zone: type your city.".into()
+            }
+            Basis::Nothing => "Could not tell where you are: type it.".into(),
+        });
     }
 
     /// The final save failed: let the user try again.
@@ -479,6 +548,7 @@ mod tests {
             "America/Lima",
             "detected default"
         );
+        assert_eq!(get(&c, "profile.level"), "any");
         assert_eq!(get(&c, "onboarding.step"), "3");
 
         // International off, in person on.
@@ -568,6 +638,52 @@ mod tests {
         w.on_key(key(KeyCode::Left));
         assert_eq!(w.value(Field::Timezone), "Australia/Sydney");
         assert_ne!(w.on_key(key(KeyCode::Enter)), Vec::<Request>::new());
+    }
+
+    #[test]
+    fn detecting_fills_the_page_but_keeps_a_written_city() {
+        let place = |city: &str| sentri_app::Place {
+            city: Some(city.into()),
+            country: Some("PE"),
+            timezone: Some("America/Lima".into()),
+            ..sentri_app::Place::default()
+        };
+        let network = Clues {
+            network: Some(place("Lima")),
+            ..Clues::default()
+        };
+        let ctrl_l = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
+        let mut w = fresh();
+        w.page = Page::Location;
+        assert_eq!(w.on_key(ctrl_l), vec![Request::Locate]);
+        assert_eq!(w.on_key(ctrl_l), Vec::new(), "one lookup at a time");
+        w.located(&network);
+        assert_eq!(w.value(Field::Country), "PE");
+        assert_eq!(w.value(Field::City), "Lima");
+        assert!(w.place_note.as_deref().unwrap().contains("provider"));
+
+        w.fields[1] = LineInput::with_value("Cusco");
+        w.located(&network);
+        assert_eq!(w.value(Field::City), "Cusco", "an estimate never wins");
+        w.located(&Clues {
+            github: Some(place("Arequipa")),
+            ..network
+        });
+        assert_eq!(w.value(Field::City), "Arequipa");
+    }
+
+    #[test]
+    fn the_level_is_chosen_with_the_arrows() {
+        let mut w = fresh();
+        w.page = Page::Location;
+        w.field = 4;
+        typed(&mut w, "zzz");
+        w.on_key(key(KeyCode::Right));
+        w.on_key(key(KeyCode::Right));
+        assert_eq!(w.value(Field::Level), "junior");
+        w.on_key(key(KeyCode::Left));
+        let c = saved(&w.on_key(key(KeyCode::Enter)));
+        assert_eq!(get(&c, "profile.level"), "trainee");
     }
 
     #[test]
