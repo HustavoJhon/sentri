@@ -25,6 +25,10 @@ The first published release is `v0.10.0`.
   your GitHub profile, the connection and the time zone. Nothing is looked up
   or saved unless you ask.
 - hack0.dev listing for Cusco.
+- Environmental hackathons: an "Environment" interest, two Devpost searches
+  (sustainability and climate) and two Google News searches for hackathons
+  announced in Cusco and Peru. New configurations include them; in an existing
+  `config.toml`, copy those blocks from the default template.
 
 ### Changed
 

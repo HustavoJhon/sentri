@@ -64,6 +64,12 @@ keywords = ["gdg", "meetup", "community", "comunidad", "devfest", "conference"]
 categories = ["meetup", "conference", "workshop"]
 priority = "medium"
 
+[[profile.interests]]
+name = "Environment"
+keywords = ["environment", "environmental", "sustainability", "sustainable", "climate", "renewable energy", "recycling", "circular economy", "biodiversity", "medio ambiente", "ambiental", "sostenibilidad", "sostenible", "cambio climático", "residuos", "reciclaje", "economía circular", "energías renovables", "biodiversidad"]
+categories = ["hackathon", "competition", "call"]
+priority = "high"
+
 # How far from home opportunities may be. SENTRI shows the whole world:
 # these only decide which places earn a relevance bonus, from closest to
 # farthest (city > country > region > remote open to you > abroad). Turning
@@ -349,6 +355,40 @@ max_items = 20
 name = "devpost"
 kind = "devpost"
 max_items = 40
+
+# Hackathons about the environment. The newest-first list above can miss them,
+# so these two search Devpost by topic (it also matches descriptions).
+[[sources]]
+name = "devpost-sustainability"
+kind = "devpost"
+query = "sustainability"
+tags = ["sustainability"]
+max_items = 40
+
+[[sources]]
+name = "devpost-climate"
+kind = "devpost"
+query = "climate"
+tags = ["climate"]
+max_items = 40
+
+# In-person hackathons in Cusco and Peru are rarely on Devpost: they are
+# announced in the press. These are articles, so the date shown is the
+# article's; check the deadline inside. Same terms as Google News below:
+# personal, non-commercial reading only.
+[[sources]]
+name = "google-news-hackathons-cusco"
+kind = "googlenews"
+category = "hackathon"
+url = "https://news.google.com/rss/search?q=(hackathon+OR+hackat%C3%B3n)+Cusco+when:60d&hl=es-419&gl=PE&ceid=PE:es-419"
+max_items = 15
+
+[[sources]]
+name = "google-news-hackathons-peru"
+kind = "googlenews"
+category = "hackathon"
+url = "https://news.google.com/rss/search?q=(hackathon+OR+hackat%C3%B3n)+Per%C3%BA+(convocatoria+OR+inscripciones+OR+inscribirse)+when:30d&hl=es-419&gl=PE&ceid=PE:es-419"
+max_items = 15
 
 # Kaggle: official API, needs credentials. Put "username:key" (kaggle.json)
 # or an API token in the variable below (e.g. in ~/.config/sentri/env).
