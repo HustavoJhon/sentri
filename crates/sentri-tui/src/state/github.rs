@@ -1,5 +1,6 @@
-//! GitHub section: My Projects (repositories, stack, insights), Open
-//! Source and Contributions (see [`super::github_oss`]).
+//! GitHub section: My Projects (repositories, stack, insights), Explore
+//! (see [`super::github_explore`]), Open Source and Contributions (see
+//! [`super::github_oss`]).
 //!
 //! Everything shown comes from views read from SQLite; the network is only
 //! used by syncs the runtime runs in the background (`r`, or automatically
@@ -10,6 +11,7 @@ use sentri_app::ProjectsView;
 use sentri_app::keys::KeyAction;
 use sentri_core::github::{Activity, Project, RepoFilter, RepoSort, SearchLink, filter};
 
+use super::github_explore::ExploreTab;
 use super::github_oss::{self, OssTabs};
 use crate::input::LineInput;
 
@@ -19,15 +21,17 @@ pub enum Tab {
     Repos,
     Stack,
     Insights,
+    Explore,
     OpenSource,
     Contributions,
 }
 
 impl Tab {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Repos,
         Self::Stack,
         Self::Insights,
+        Self::Explore,
         Self::OpenSource,
         Self::Contributions,
     ];
@@ -37,12 +41,13 @@ impl Tab {
             Self::Repos => "Repos",
             Self::Stack => "Stack",
             Self::Insights => "Insights",
+            Self::Explore => "Explore",
             Self::OpenSource => "Open Source",
             Self::Contributions => "Contributions",
         }
     }
 
-    /// Tabs of My Projects (the others are Open Source and Contributions).
+    /// Tabs of My Projects (the others look at projects of other people).
     pub const fn my_projects(self) -> bool {
         matches!(self, Self::Repos | Self::Stack | Self::Insights)
     }
@@ -63,7 +68,7 @@ pub enum Request {
     /// Run a search in Discover (from an insight or `Tab` in the search bar).
     Search(SearchLink),
     Message(String),
-    /// From the Open Source and Contributions tabs.
+    /// From the Explore, Open Source and Contributions tabs.
     Oss(github_oss::Request),
     /// An Open Source tab opened for the first time this session: sync
     /// what is due.
@@ -108,8 +113,9 @@ pub struct GitHubState {
     pub text: String,
     /// The search bar while typing.
     pub input: Option<LineInput>,
-    /// Open Source and Contributions.
+    /// Open Source and Contributions, and the data of the three tabs.
     pub oss: OssTabs,
+    pub explore: ExploreTab,
 }
 
 impl GitHubState {
@@ -210,6 +216,17 @@ impl GitHubState {
             .min(self.stack_rows().len().saturating_sub(1));
     }
 
+    /// New data of Explore, Open Source and Contributions.
+    pub fn oss_loaded(&mut self, view: sentri_app::OpenSourceView) {
+        let before = self
+            .explore
+            .selected(self.oss.view.as_deref())
+            .map(|p| p.repo.repo.full_name.clone());
+        self.oss.loaded(view);
+        self.explore
+            .keep(before.as_deref(), self.oss.view.as_deref());
+    }
+
     fn rows(&self) -> usize {
         match self.tab {
             Tab::Repos => self.visible().len(),
@@ -298,11 +315,16 @@ impl GitHubState {
         if let Some(input) = self.input.take() {
             return Some(self.on_input(input, key));
         }
-        let typing = self.oss.input.is_some() || self.oss.note.is_some();
+        let typing =
+            self.oss.input.is_some() || self.oss.note.is_some() || self.explore.input.is_some();
         match key.code {
             KeyCode::Char('t') if !typing => return Some(self.switch_tab(1)),
             KeyCode::Char('T') if !typing => return Some(self.switch_tab(-1)),
             _ => {}
+        }
+        if self.tab == Tab::Explore {
+            let requests = self.explore.on_key(self.oss.view.as_deref(), key, action)?;
+            return Some(requests.into_iter().map(Request::Oss).collect());
         }
         if !self.tab.my_projects() {
             let projects = self.tab == Tab::OpenSource;
@@ -375,6 +397,7 @@ impl GitHubState {
     fn switch_tab(&mut self, delta: isize) -> Vec<Request> {
         self.tab = self.tab.step(delta);
         self.oss.detail_scroll = 0;
+        self.explore.detail_scroll = 0;
         if !self.tab.my_projects() && !self.oss.auto_checked {
             self.oss.auto_checked = true;
             return vec![Request::OssAutoSync];

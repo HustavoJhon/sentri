@@ -718,7 +718,7 @@ async fn sync_github(app: &Sentri, tx: &UnboundedSender<Msg>) {
     let _ = tx.send(Msg::GitHubSynced(result));
 }
 
-/// GitHub › Open Source and Contributions: SQLite reads, background syncs
+/// GitHub › Explore, Open Source and Contributions: SQLite reads, background syncs
 /// (one scope at a time, never during rendering) and local choices.
 fn execute_open_source(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
     use crate::state::github_oss::Change;
@@ -733,8 +733,13 @@ fn execute_open_source(app: Sentri, effect: Effect, tx: UnboundedSender<Msg>) {
                 let _ = tx.send(msg);
             }
             Effect::AutoSyncOpenSource => {
-                // Stars first: issue search reads the projects they list.
-                for scope in [OssScope::Projects, OssScope::Contributions] {
+                // Explore is what a new account can use at once. Stars before
+                // issues: issue search reads the projects they list.
+                for scope in [
+                    OssScope::Explore,
+                    OssScope::Projects,
+                    OssScope::Contributions,
+                ] {
                     if app.open_source_due(scope).await.unwrap_or(false) {
                         let _ = tx.send(Msg::OssSyncing(scope));
                         sync_open_source(&app, scope, &tx).await;

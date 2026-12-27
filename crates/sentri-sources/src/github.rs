@@ -1,16 +1,20 @@
-//! GitHub REST search connector (repositories or issues).
+//! GitHub REST search connector (repositories or issues), and the projects
+//! that gained most stars this week or month (`target = "trending"`, see
+//! [`crate::github_api`] for where that list comes from).
 //!
 //! Unauthenticated search allows 10 requests/minute; a token (read from the
 //! environment variable named in `token_env`) raises it to 30. Only public
 //! metadata is stored.
 
 use chrono::{DateTime, Utc};
+use sentri_core::github::{Period, Trend};
 use sentri_core::{CanonicalUrl, Category, Opportunity, SourceKind};
 use serde_json::Value;
 use url::Url;
 
 use crate::SafeClient;
 use crate::connector::{SourceError, SourceSpec};
+use crate::github_api::GitHubApi;
 
 const API: &str = "https://api.github.com";
 
@@ -19,6 +23,9 @@ const API: &str = "https://api.github.com";
 pub enum Target {
     Repositories,
     Issues,
+    /// GitHub Trending: `query` is `weekly` or `monthly`, optionally with a
+    /// language (`weekly rust`).
+    Trending,
 }
 
 /// A configured GitHub search.
@@ -34,9 +41,10 @@ impl GitHub {
         let target = match spec.target.as_deref() {
             None | Some("repositories") => Target::Repositories,
             Some("issues") => Target::Issues,
+            Some("trending") => Target::Trending,
             Some(other) => {
                 return Err(SourceError::Config(format!(
-                    "{}: target must be \"repositories\" or \"issues\", not {other:?}",
+                    "{}: target must be \"repositories\", \"issues\" or \"trending\", not {other:?}",
                     spec.name
                 )));
             }
@@ -46,6 +54,14 @@ impl GitHub {
                 "{}: `query` is required",
                 spec.name
             )));
+        }
+        if target == Target::Trending {
+            trending_query(spec.query.as_deref().unwrap_or_default()).ok_or_else(|| {
+                SourceError::Config(format!(
+                    "{}: query must be \"weekly\" or \"monthly\", with an optional language",
+                    spec.name
+                ))
+            })?;
         }
         // `url` may point to a GitHub Enterprise or test API base.
         let base = Url::parse(spec.url.as_deref().unwrap_or(API))
@@ -57,6 +73,8 @@ impl GitHub {
         let path = match self.target {
             Target::Repositories => "search/repositories",
             Target::Issues => "search/issues",
+            // Read from the raw host instead (see `fetch`).
+            Target::Trending => "",
         };
         let mut url = self.base.clone();
         url.set_path(&format!(
@@ -77,6 +95,20 @@ impl GitHub {
         http: &SafeClient,
         now: DateTime<Utc>,
     ) -> Result<Vec<Opportunity>, SourceError> {
+        if let Some((period, language)) =
+            trending_query(self.spec.query.as_deref().unwrap_or_default())
+                .filter(|_| self.target == Target::Trending)
+        {
+            // Public data: the token is not needed, so it is not used.
+            let trends = GitHubApi::new(http.clone(), None)
+                .trending(period, language, now)
+                .await?;
+            return Ok(trends
+                .iter()
+                .take(self.spec.max_items)
+                .filter_map(|t| trend(t, &self.spec.name, now))
+                .collect());
+        }
         let mut headers = vec![
             ("accept", "application/vnd.github+json".to_owned()),
             ("x-github-api-version", "2022-11-28".to_owned()),
@@ -89,6 +121,51 @@ impl GitHub {
             serde_json::from_slice(&page.body).map_err(|e| SourceError::Parse(e.to_string()))?;
         parse(&json, self.target, &self.spec.name, now)
     }
+}
+
+/// The period and language of a trending `query`.
+fn trending_query(query: &str) -> Option<(Period, Option<&str>)> {
+    let query = query.trim();
+    let (period, language) = query
+        .split_once(char::is_whitespace)
+        .map_or((query, None), |(p, l)| (p, Some(l.trim())));
+    let period = match period {
+        "weekly" => Period::Week,
+        "monthly" => Period::Month,
+        _ => return None,
+    };
+    Some((period, language))
+}
+
+/// A trending project as an opportunity.
+fn trend(t: &Trend, source_name: &str, now: DateTime<Utc>) -> Option<Opportunity> {
+    let repo = &t.repo;
+    let canonical = CanonicalUrl::parse(&repo.html_url).ok()?;
+    let mut o = Opportunity::new(
+        SourceKind::GitHub,
+        source_name,
+        &repo.html_url,
+        &canonical,
+        &repo.full_name,
+        now,
+    );
+    o.category = Category::OpenSource;
+    let mut facts = vec![
+        format!("+{} stars {}", t.gained, t.period.label()),
+        format!("★ {}", repo.stars),
+    ];
+    facts.extend(repo.language.clone());
+    o.summary = Some(format!(
+        "{} — {}",
+        repo.description.as_deref().unwrap_or_default(),
+        facts.join(" · ")
+    ));
+    o.modality = sentri_core::Modality::Online;
+    o.cost = sentri_core::Cost::Free;
+    o.tags = vec!["trending".into()];
+    o.tags
+        .extend(repo.language.as_ref().map(|l| l.to_lowercase()));
+    Some(o)
 }
 
 fn s<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
@@ -117,6 +194,7 @@ pub fn parse(
         .filter_map(|item| match target {
             Target::Repositories => repository(item, SourceKind::GitHub, source_name, now),
             Target::Issues => issue(item, source_name, now),
+            Target::Trending => None,
         })
         .collect())
 }
@@ -234,6 +312,37 @@ mod tests {
             content: sentri_core::ContentKind::Opportunity,
             stance: None,
         }
+    }
+
+    #[test]
+    fn trending_projects_say_the_stars_they_gained() {
+        assert_eq!(trending_query("weekly"), Some((Period::Week, None)));
+        assert_eq!(
+            trending_query(" monthly  rust "),
+            Some((Period::Month, Some("rust")))
+        );
+        assert!(GitHub::new(spec(Some("trending"), Some("weekly rust"))).is_ok());
+        assert!(GitHub::new(spec(Some("trending"), Some("daily"))).is_err());
+        let t = Trend {
+            repo: sentri_core::github::Repo {
+                full_name: "a/tool".into(),
+                html_url: "https://github.com/a/tool".into(),
+                description: Some("A tool".into()),
+                language: Some("Rust".into()),
+                stars: 900,
+                ..sentri_core::github::Repo::default()
+            },
+            period: Period::Week,
+            gained: 300,
+        };
+        let o = trend(&t, "gh", Utc::now()).unwrap();
+        assert_eq!(o.title, "a/tool");
+        assert_eq!(o.category, Category::OpenSource);
+        assert_eq!(
+            o.summary.as_deref(),
+            Some("A tool — +300 stars this week · ★ 900 · Rust")
+        );
+        assert_eq!(o.tags, ["trending", "rust"]);
     }
 
     #[test]

@@ -6,11 +6,12 @@
 //! ([`tech`]), activity states and growth ([`activity`], [`oss`]), the
 //! technology profile ([`stack`]) and what the feed matches from it
 //! ([`matching`]), recommendations ([`insights`],
-//! [`oss::suggest`]), issue matching ([`contrib`]) and list filtering
+//! [`oss::suggest`]), projects to discover ([`explore`]), issue matching ([`contrib`]) and list filtering
 //! ([`filter`], [`qualifiers`]). Nothing here talks to GitHub.
 
 pub mod activity;
 pub mod contrib;
+pub mod explore;
 pub mod filter;
 pub mod insights;
 pub mod matching;
@@ -25,6 +26,7 @@ pub use contrib::{
     ContribFilter, ContribSort, Contribution, Issue, IssueMark, LabelKind, Mark, Match,
     MatchProfile, Relation,
 };
+pub use explore::{Found, Period, Pick, Trend};
 pub use filter::{RepoFilter, RepoSort};
 pub use insights::{Recommendation, Rule, SearchLink};
 pub use matching::{Exclusions, ProfileTech, TechProfile, Tier};

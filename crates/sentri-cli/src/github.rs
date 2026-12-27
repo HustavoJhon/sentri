@@ -1,4 +1,4 @@
-//! `sentri github …`: My Projects, Open Source and Contributions from the
+//! `sentri github …`: My Projects, Explore, Open Source and Contributions from the
 //! command line. Only `sync` and `auth` (when verifying) touch the
 //! network, with `GET` requests; the rest reads or writes SQLite. Nothing
 //! is ever written to GitHub.
@@ -7,6 +7,7 @@ use anyhow::{Result, bail};
 use sentri_app::secrets::{StoreStatus, Token};
 use sentri_app::{OssScope, Sentri, SyncMode};
 use sentri_core::github::contrib::{self, ContribFilter, ContribSort};
+use sentri_core::github::explore::{self, List};
 use sentri_core::github::oss::{self, OssFilter, OssSort};
 use sentri_core::github::{Activity, Confidence, Mark, RepoFilter, Track, activity, filter};
 
@@ -22,6 +23,9 @@ pub async fn run(app: &Sentri, command: GithubCommand) -> Result<()> {
         GithubCommand::Include { kind, name } => exclude(app, kind.into(), &name, false).await?,
         GithubCommand::Exclusions => exclusions(app).await?,
         GithubCommand::Insights => insights(app).await?,
+        GithubCommand::Explore { list, limit, query } => {
+            explore(app, list.into(), limit, &query.join(" ")).await?;
+        }
         GithubCommand::OpenSource { sort, query } => {
             open_source(app, sort.into(), &query.join(" ")).await?;
         }
@@ -66,6 +70,7 @@ async fn sync(app: &Sentri, list_only: bool, scope: SyncScopeArg) -> Result<()> 
         }
     }
     for (wanted, oss_scope, name) in [
+        (SyncScopeArg::Explore, OssScope::Explore, "Explore"),
         (SyncScopeArg::OpenSource, OssScope::Projects, "Open Source"),
         (
             SyncScopeArg::Contributions,
@@ -179,6 +184,47 @@ async fn auth_status(app: &Sentri, check: bool) -> Result<()> {
                 );
             }
         }
+    }
+    Ok(())
+}
+
+async fn explore(app: &Sentri, list: List, limit: usize, query: &str) -> Result<()> {
+    let view = app.open_source().await?;
+    if view.account.is_none() {
+        println!("No [github] username configured (sentri config path shows the file).");
+        return Ok(());
+    }
+    if view.explore_sync.synced_at.is_none() {
+        println!("Not synced yet: run `sentri github sync --scope explore`.");
+        return Ok(());
+    }
+    let parsed = OssFilter::parse(query);
+    let picks: Vec<_> = explore::list(&view.picks, list)
+        .into_iter()
+        .filter(|p| parsed.matches(&p.repo, view.now))
+        .collect();
+    println!("{} · {} · {}", list.label(), list.order(), picks.len());
+    for p in picks.into_iter().take(limit) {
+        let repo = &p.repo.repo;
+        let mark = if p.repo.following() { "●" } else { " " };
+        println!(
+            "{mark} {:<36} ★{:<7} {:<11} {}",
+            repo.full_name,
+            repo.stars,
+            repo.language.as_deref().unwrap_or("-"),
+            explore::gains(p)
+        );
+        if let Some(description) = &repo.description {
+            println!("    {description}");
+        }
+        if list == List::ForYou {
+            for f in &p.score.factors {
+                println!("    {:+} {}", f.points, f.text);
+            }
+        } else if let Some(s) = &p.similar {
+            println!("    like your {}: {}", s.project, s.shared.join(", "));
+        }
+        println!("    {}", repo.html_url);
     }
     Ok(())
 }

@@ -1,10 +1,14 @@
-//! GitHub › Open Source and Contributions: synchronization, the offline
+//! GitHub › Explore, Open Source and Contributions: synchronization, the offline
 //! view and your local choices (follow, ignore, notes, saved issues).
 //!
 //! [`Sentri::open_source`] reads only SQLite. [`Sentri::sync_open_source`]
-//! talks to GitHub with `GET` requests only, in two scopes with their own
+//! talks to GitHub with `GET` requests only, in three scopes with their own
 //! frequency, back-off and quota:
 //!
+//! - **Explore** (every [`EXPLORE_REFRESH_HOURS`]): the weekly and monthly
+//!   GitHub Trending lists, for every language and your main ones (raw
+//!   files, no quota), then at most [`explore::MAX_QUERIES`] repository
+//!   searches for projects like yours (search quota).
 //! - **Projects** (every [`STARS_REFRESH_HOURS`] when the tab opens):
 //!   public stars with conditional requests per page, then the activity of
 //!   followed projects (daily) and other starred ones (weekly, or as soon
@@ -16,13 +20,16 @@
 //!   apart), then saved issues refreshed one by one (daily) and metadata
 //!   of the repositories found (core quota).
 //!
-//! A rate limit is never retried before GitHub's reset time, even with a
+//! Explore and Contributions share GitHub's search quota, which renews every
+//! minute: when it is short they wait for it, at most
+//! [`SEARCH_WAIT_SECONDS`] in all. A rate limit is never retried before GitHub's reset time, even with a
 //! manual sync. Stars on GitHub are only read, never changed.
 
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Duration, Utc};
 use sentri_core::github::contrib::{self, Match, MatchProfile, Relation};
+use sentri_core::github::explore::{self, Found, Period, Pick, Trend};
 use sentri_core::github::oss::{self, OssContext, RECENT_DAYS};
 use sentri_core::github::{Contribution, Mark, OssRepo, Recommendation, Repo, RepoActivity, Track};
 use sentri_sources::github_api::{Answer, PER_PAGE};
@@ -36,6 +43,10 @@ use crate::{AppError, Sentri};
 pub const STARS_REFRESH_HOURS: i64 = 12;
 /// Issue search runs again after this many hours.
 pub const ISSUES_REFRESH_HOURS: i64 = 6;
+/// Trending and similar projects are read again after this many hours.
+pub const EXPLORE_REFRESH_HOURS: i64 = 12;
+/// How long a sync waits for the search quota, which renews every minute.
+pub const SEARCH_WAIT_SECONDS: i64 = 65;
 /// Followed projects: activity checked again after this many hours.
 pub const FOLLOWED_ACTIVITY_HOURS: i64 = 24;
 /// Other starred projects: after this many days (or a new push).
@@ -68,6 +79,8 @@ pub const ISSUE_RETENTION_DAYS: i64 = 30;
 /// What a sync covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OssScope {
+    /// GitHub Trending and projects similar to yours.
+    Explore,
     /// Stars and project activity.
     Projects,
     /// Issue search, saved issues and repository metadata.
@@ -77,6 +90,7 @@ pub enum OssScope {
 impl OssScope {
     pub const fn resource(self) -> &'static str {
         match self {
+            Self::Explore => resource::EXPLORE,
             Self::Projects => resource::STARS,
             Self::Contributions => resource::ISSUES,
         }
@@ -84,6 +98,7 @@ impl OssScope {
 
     pub const fn refresh_hours(self) -> i64 {
         match self {
+            Self::Explore => EXPLORE_REFRESH_HOURS,
             Self::Projects => STARS_REFRESH_HOURS,
             Self::Contributions => ISSUES_REFRESH_HOURS,
         }
@@ -93,6 +108,9 @@ impl OssScope {
 /// What a sync did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct OssSyncReport {
+    /// Projects of the trending lists, and found by similarity searches.
+    pub trending: usize,
+    pub similar_found: usize,
     pub starred: usize,
     /// GitHub confirmed the star list had not changed.
     pub stars_unchanged: bool,
@@ -121,6 +139,10 @@ impl OssSyncReport {
     pub fn summary(&self, scope: OssScope) -> String {
         let mut parts = Vec::new();
         match scope {
+            OssScope::Explore => parts.push(format!(
+                "{} trending · {} found in {} searches",
+                self.trending, self.similar_found, self.searches
+            )),
             OssScope::Projects => {
                 parts.push(if self.stars_unchanged {
                     format!("{} starred, unchanged", self.starred)
@@ -179,6 +201,9 @@ pub struct OpenSourceView {
     /// Open issues found recently plus everything you marked, scored.
     pub contributions: Vec<Scored>,
     pub suggestions: Vec<Recommendation>,
+    /// Explore: trending projects and projects like yours, scored.
+    pub picks: Vec<Pick>,
+    pub explore_sync: ResourceSync,
     /// What the scores compare against (from My Projects).
     pub profile: MatchProfile,
     /// Your relation to each listed project, by lowercase `owner/name`.
@@ -324,7 +349,19 @@ impl Sentri {
                 discovered: &discovered,
             },
         );
+        let picks = explore::picks(&explore::Inputs {
+            account: &account,
+            trends: &store.github_trends(&account).await?,
+            found: &store.github_found(&account).await?,
+            known: &repos,
+            projects: &projects,
+            profile: &profile,
+            interests: &self.config().profile.interests,
+            now,
+        });
         Ok(OpenSourceView {
+            picks,
+            explore_sync: store.github_resource(&account, resource::EXPLORE).await?,
             stars_sync: store.github_resource(&account, resource::STARS).await?,
             core: store.github_sync(&account).await?,
             account: Some(account),
@@ -409,7 +446,11 @@ impl Sentri {
             }),
         };
         let mut report = OssSyncReport::default();
+        if scope != OssScope::Projects {
+            report.search = self.search_quota(&account, now).await?;
+        }
         let result = match scope {
+            OssScope::Explore => self.sync_explore(api, &account, now, &mut report).await,
             OssScope::Projects => {
                 self.sync_projects(api, &account, now, &mut quota, &mut report)
                     .await
@@ -500,6 +541,151 @@ impl Sentri {
         sync.rate_reset_at = Some(q.reset);
         self.store().save_github_sync(&sync).await?;
         Ok(())
+    }
+
+    /// The search quota last seen by any scope, while still valid.
+    async fn search_quota(
+        &self,
+        account: &str,
+        now: DateTime<Utc>,
+    ) -> Result<Option<RateLimit>, AppError> {
+        let mut last: Option<RateLimit> = None;
+        for resource in [resource::EXPLORE, resource::ISSUES] {
+            let sync = self.store().github_resource(account, resource).await?;
+            let (Some(limit), Some(remaining), Some(reset)) =
+                (sync.rate_limit, sync.rate_remaining, sync.rate_reset_at)
+            else {
+                continue;
+            };
+            let quota = RateLimit {
+                limit,
+                remaining,
+                reset,
+                resource: sentri_sources::QuotaResource::Search,
+            };
+            if reset > now && last.is_none_or(|l| (reset, -remaining) > (l.reset, -l.remaining)) {
+                last = Some(quota);
+            }
+        }
+        Ok(last)
+    }
+
+    async fn sync_explore(
+        &self,
+        api: &GitHubApi,
+        account: &str,
+        now: DateTime<Utc>,
+        report: &mut OssSyncReport,
+    ) -> Result<(), AppError> {
+        let exclusions = self.store().github_exclusions(account).await?;
+        let (projects, stack) = crate::github::analysis_input(
+            self.store().github_projects(account).await?,
+            &exclusions,
+            now,
+        );
+        let profile = MatchProfile::build(&stack, &projects);
+        let trending = self
+            .sync_trending(api, account, &profile, now, report)
+            .await;
+        // A problem with one source does not stop the other.
+        self.sync_similar(api, account, &explore::seeds(&projects, now), now, report)
+            .await?;
+        trending
+    }
+
+    /// The lists of every language decide the result; the ones of your main
+    /// languages add to them.
+    async fn sync_trending(
+        &self,
+        api: &GitHubApi,
+        account: &str,
+        profile: &MatchProfile,
+        now: DateTime<Utc>,
+        report: &mut OssSyncReport,
+    ) -> Result<(), AppError> {
+        let mut trends: Vec<Trend> = Vec::new();
+        for period in Period::ALL {
+            trends.extend(api.trending(period, None, now).await?);
+            for language in profile.search_languages() {
+                match api.trending(period, Some(language), now).await {
+                    Ok(list) => trends.extend(list),
+                    Err(e) => report
+                        .failed
+                        .push(format!("trending {language} {}: {e}", period.label())),
+                }
+            }
+        }
+        report.trending = trends
+            .iter()
+            .map(|t| t.repo.full_name.to_lowercase())
+            .collect::<BTreeSet<_>>()
+            .len();
+        Ok(self
+            .store()
+            .save_github_trends(account, &trends, now)
+            .await?)
+    }
+
+    async fn sync_similar(
+        &self,
+        api: &GitHubApi,
+        account: &str,
+        seeds: &[explore::Seed],
+        now: DateTime<Utc>,
+        report: &mut OssSyncReport,
+    ) -> Result<(), AppError> {
+        let queries = explore::plan(seeds, now);
+        if queries.is_empty() {
+            report.stopped =
+                Some("nothing to compare yet: sync My Projects to find similar ones".into());
+            return Ok(());
+        }
+        let mut found: Vec<Found> = Vec::new();
+        let mut limited = None;
+        let mut waited = false;
+        for query in &queries {
+            if !search_allowed(report, &mut waited).await {
+                break;
+            }
+            match api.search_repos(query, explore::RESULTS_PER_QUERY).await {
+                Ok(answer) => {
+                    if answer.rate_limit.is_some() {
+                        report.search = answer.rate_limit;
+                    }
+                    report.searches += 1;
+                    found.extend(
+                        answer
+                            .value
+                            .into_iter()
+                            .map(|repo| Found { repo, seen_at: now }),
+                    );
+                }
+                Err(FetchError::RateLimited { status, retry_at }) => {
+                    let reset = retry_at.unwrap_or(now + Duration::minutes(1));
+                    report.search_reset = Some(reset);
+                    limited = Some(FetchError::RateLimited {
+                        status,
+                        retry_at: Some(reset),
+                    });
+                    break;
+                }
+                Err(e) => report.failed.push(format!("search: {e}")),
+            }
+        }
+        let mut seen = BTreeSet::new();
+        found.retain(|f| seen.insert(f.repo.id));
+        report.similar_found = found.len();
+        // Searches that did not run this time keep their last results.
+        found.extend(
+            self.store()
+                .github_found(account)
+                .await?
+                .into_iter()
+                .filter(|f| now - f.seen_at <= Duration::days(explore::FOUND_DAYS))
+                .filter(|f| seen.insert(f.repo.id)),
+        );
+        self.store().save_github_found(account, &found, now).await?;
+        limited.map_or(Ok(()), |e| Err(e.into()))
     }
 
     async fn sync_projects(
@@ -735,9 +921,9 @@ impl Sentri {
             report.stopped =
                 Some("nothing to search yet: sync My Projects or star projects".into());
         }
+        let mut waited = false;
         for query in &queries {
-            if report.search.is_some_and(|q| q.remaining <= SEARCH_RESERVE) {
-                report.stopped = Some("stopped to keep search quota".into());
+            if !search_allowed(report, &mut waited).await {
                 break;
             }
             // Search results change with every update: no validators, the
@@ -910,9 +1096,17 @@ impl Sentri {
         Ok(answer.value)
     }
 
-    /// Follows, ignores or clears a project, only in SENTRI.
+    /// Follows, ignores or clears a project, only in SENTRI. A trending
+    /// project (without id) is looked up on GitHub first.
     pub async fn track_repo(&self, repo: &Repo, track: Option<Track>) -> Result<(), AppError> {
         let now = Utc::now();
+        let looked_up;
+        let repo = if repo.id == 0 {
+            looked_up = self.find_oss_repo(&repo.full_name).await?;
+            &looked_up
+        } else {
+            repo
+        };
         self.store().save_oss_repo_if_missing(repo, now).await?;
         Ok(self.store().set_github_tracking(repo, track, now).await?)
     }
@@ -936,6 +1130,23 @@ impl Sentri {
             .set_github_issue_note(issue_id, note, Utc::now())
             .await?)
     }
+}
+
+/// Whether another search fits in the quota, waiting once for the next
+/// minute when it is about to renew.
+async fn search_allowed(report: &mut OssSyncReport, waited: &mut bool) -> bool {
+    let Some(quota) = report.search.filter(|q| q.remaining <= SEARCH_RESERVE) else {
+        return true;
+    };
+    let wait = quota.reset - Utc::now() + Duration::seconds(1);
+    if *waited || wait > Duration::seconds(SEARCH_WAIT_SECONDS) {
+        report.stopped = Some("stopped to keep search quota".into());
+        return false;
+    }
+    *waited = true;
+    tokio::time::sleep(wait.to_std().unwrap_or_default()).await;
+    report.search = None;
+    true
 }
 
 fn rate_limited(reset: DateTime<Utc>) -> AppError {

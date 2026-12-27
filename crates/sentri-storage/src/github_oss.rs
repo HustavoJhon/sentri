@@ -1,4 +1,4 @@
-//! GitHub "Open Source" and "Contributions" (migration 0010): projects you
+//! GitHub "Explore" (migration 0013), "Open Source" and "Contributions" (0010): projects you
 //! star or follow, their activity, issues for contributors, your choices
 //! and notes, and per-resource sync state.
 //!
@@ -7,7 +7,8 @@
 
 use chrono::{DateTime, Utc};
 use sentri_core::github::{
-    Contribution, Issue, IssueMark, Mark, OssRepo, Repo, RepoActivity, Track, Tracking,
+    Contribution, Found, Issue, IssueMark, Mark, OssRepo, Repo, RepoActivity, Track, Tracking,
+    Trend,
 };
 use sqlx::Row;
 
@@ -20,6 +21,7 @@ pub mod resource {
     pub const STARS: &str = "stars";
     pub const ACTIVITY: &str = "activity";
     pub const ISSUES: &str = "issues";
+    pub const EXPLORE: &str = "explore";
 }
 
 /// Sync state of one resource.
@@ -462,6 +464,72 @@ impl Store {
         .execute(&self.pool)
         .await?;
         Ok(done.rows_affected())
+    }
+
+    /// Replaces the GitHub Trending lists of `account`.
+    pub async fn save_github_trends(
+        &self,
+        account: &str,
+        trends: &[Trend],
+        now: DateTime<Utc>,
+    ) -> Result<(), StorageError> {
+        self.save_explore(account, "trending", &trends, now).await
+    }
+
+    /// Replaces the projects found by searches for `account`.
+    pub async fn save_github_found(
+        &self,
+        account: &str,
+        found: &[Found],
+        now: DateTime<Utc>,
+    ) -> Result<(), StorageError> {
+        self.save_explore(account, "found", &found, now).await
+    }
+
+    pub async fn github_trends(&self, account: &str) -> Result<Vec<Trend>, StorageError> {
+        self.explore(account, "trending").await
+    }
+
+    pub async fn github_found(&self, account: &str) -> Result<Vec<Found>, StorageError> {
+        self.explore(account, "found").await
+    }
+
+    async fn save_explore<T: serde::Serialize>(
+        &self,
+        account: &str,
+        list: &str,
+        payload: &T,
+        now: DateTime<Utc>,
+    ) -> Result<(), StorageError> {
+        sqlx::query(
+            "INSERT OR REPLACE INTO github_explore (account, list, payload, fetched_at)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(account.to_ascii_lowercase())
+        .bind(list)
+        .bind(to_json(payload))
+        .bind(to_db(now))
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// A cached list; empty before the first sync, or if another version
+    /// wrote one this version cannot read (the next sync replaces it).
+    async fn explore<T: serde::de::DeserializeOwned>(
+        &self,
+        account: &str,
+        list: &str,
+    ) -> Result<Vec<T>, StorageError> {
+        let payload: Option<String> =
+            sqlx::query_scalar("SELECT payload FROM github_explore WHERE account = ? AND list = ?")
+                .bind(account.to_ascii_lowercase())
+                .bind(list)
+                .fetch_optional(&self.pool)
+                .await?;
+        Ok(payload
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .unwrap_or_default())
     }
 
     pub async fn github_resource(

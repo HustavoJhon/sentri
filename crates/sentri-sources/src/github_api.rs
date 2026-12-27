@@ -20,15 +20,22 @@
 //! - `GET /repos/{repo}/issues?state=all&since=…` — recent issues and pull
 //!   requests, counted;
 //! - `GET /search/issues` — issues labeled for contributors (search quota);
+//! - `GET /search/repositories` — projects similar to yours (search quota);
 //! - `GET /repos/{repo}/issues/{n}` — one issue, to refresh saved ones;
 //! - `GET /user` and `GET /rate_limit` (free) — to check a token.
+//!
+//! The API does not say how many stars a project gained, and GitHub's
+//! `robots.txt` closes the weekly and monthly pages of Trending to programs.
+//! Those lists are read from the JSON files that
+//! [`github-trending-api`](https://github.com/isboyjc/github-trending-api)
+//! (MIT) publishes every day, on the same raw host as the manifests.
 //!
 //! The token is sent only to the configured API and raw hosts, never
 //! logged and never stored by this module.
 
 use chrono::{DateTime, Utc};
 use sentri_core::github::oss::{RecentActivity, plain_summary};
-use sentri_core::github::{Issue, Release, Repo};
+use sentri_core::github::{Issue, Period, Release, Repo, Trend};
 use serde_json::Value;
 use url::Url;
 
@@ -40,6 +47,12 @@ pub const RAW: &str = "https://raw.githubusercontent.com/";
 pub const PER_PAGE: usize = 100;
 /// Releases kept per repository.
 pub const RELEASES: usize = 5;
+/// The repository that publishes GitHub Trending as JSON, and its branch.
+pub const TRENDING_REPO: &str = "isboyjc/github-trending-api";
+const TRENDING_BRANCH: &str = "main";
+const TRENDING_MAX_BYTES: usize = 1024 * 1024;
+/// A trending list older than this is refused: the publisher stopped.
+pub const TRENDING_MAX_AGE_DAYS: i64 = 7;
 
 /// Which listing to request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -533,6 +546,75 @@ pub fn count_recent(items: &[Value], since: DateTime<Utc>, days: u32) -> RecentA
     recent
 }
 
+/// Where a trending list lives in [`TRENDING_REPO`]: all languages, or one
+/// as GitHub names it in URLs (`C++` is `c++`, `Jupyter Notebook` is
+/// `jupyter-notebook`).
+pub fn trending_path(period: Period, language: Option<&str>) -> String {
+    let folder = match period {
+        Period::Week => "weekly",
+        Period::Month => "monthly",
+    };
+    let name = language.map_or_else(
+        || "all".to_owned(),
+        |l| l.trim().to_lowercase().replace([' ', '/'], "-"),
+    );
+    format!("data/{folder}/{name}.json")
+}
+
+/// "7,764" as a number.
+fn grouped(v: &Value, key: &str) -> Option<u64> {
+    match v.get(key)? {
+        Value::Number(n) => n.as_u64(),
+        Value::String(s) => s.replace([',', ' '], "").parse().ok(),
+        _ => None,
+    }
+}
+
+/// A trending list. Items without a repository URL or the stars gained are
+/// dropped; a list too old to be "this week" is an error.
+pub fn parse_trending(
+    body: &str,
+    period: Period,
+    now: DateTime<Utc>,
+) -> Result<Vec<Trend>, FetchError> {
+    let v = json(body.as_bytes())?;
+    let published = v
+        .get("pubDate")
+        .and_then(Value::as_str)
+        .and_then(|d| DateTime::parse_from_rfc2822(d).ok())
+        .ok_or_else(|| parse_error("trending list without a date"))?;
+    if now - published.to_utc() > chrono::Duration::days(TRENDING_MAX_AGE_DAYS) {
+        return Err(parse_error(format!(
+            "the trending list stopped at {}",
+            published.format("%Y-%m-%d")
+        )));
+    }
+    let items = v
+        .get("items")
+        .and_then(Value::as_array)
+        .ok_or_else(|| parse_error("expected trending repositories"))?;
+    Ok(items
+        .iter()
+        .filter_map(|item| {
+            let full_name = repo_of(item.get("url")?.as_str()?)?;
+            Some(Trend {
+                repo: Repo {
+                    name: full_name.split('/').nth(1)?.to_owned(),
+                    html_url: format!("https://github.com/{full_name}"),
+                    full_name,
+                    description: text(item, "description", 300),
+                    language: text(item, "language", 40),
+                    stars: grouped(item, "stars").unwrap_or(0),
+                    forks: grouped(item, "forks").unwrap_or(0),
+                    ..Repo::default()
+                },
+                period,
+                gained: grouped(item, "addStars")?,
+            })
+        })
+        .collect())
+}
+
 fn parse_release(r: &Value) -> Option<Release> {
     if r.get("draft").and_then(Value::as_bool).unwrap_or(false) {
         return None;
@@ -747,6 +829,65 @@ impl GitHubApi {
         })
     }
 
+    /// GitHub Trending of a period, for every language or one. Costs no API
+    /// quota. A language without a list is empty.
+    pub async fn trending(
+        &self,
+        period: Period,
+        language: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Trend>, FetchError> {
+        let path = trending_path(period, language);
+        match self
+            .raw_file(
+                TRENDING_REPO,
+                TRENDING_BRANCH,
+                &path,
+                false,
+                TRENDING_MAX_BYTES,
+            )
+            .await
+        {
+            Ok(Some(body)) => parse_trending(&body, period, now),
+            Ok(None) => Err(parse_error("trending list too large or not text")),
+            Err(FetchError::Status(404)) if language.is_some() => Ok(Vec::new()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// One page of repository search, most stars first. Counts against the
+    /// search quota.
+    pub async fn search_repos(
+        &self,
+        query: &str,
+        per_page: usize,
+    ) -> Result<Answer<Vec<Repo>>, FetchError> {
+        let url = self.url(
+            &["search", "repositories"],
+            &[
+                ("q", query),
+                ("sort", "stars"),
+                ("order", "desc"),
+                ("per_page", &per_page.clamp(1, PER_PAGE).to_string()),
+            ],
+        );
+        let answer = self.get(&url, &Validators::default()).await?;
+        let items = answer
+            .value
+            .get("items")
+            .and_then(Value::as_array)
+            .ok_or_else(|| parse_error("expected search results"))?;
+        Ok(Answer {
+            value: items
+                .iter()
+                .filter_map(parse_repo)
+                .filter(|r| !r.private)
+                .collect(),
+            validators: answer.validators,
+            rate_limit: answer.rate_limit,
+        })
+    }
+
     pub fn issue_url(&self, repo: &str, number: u64) -> Url {
         self.url(&["repos", repo, "issues", &number.to_string()], &[])
     }
@@ -832,6 +973,37 @@ mod tests {
             .is_none()
         );
         assert!(parse_repo(&json!({"name": "x"})).is_none());
+    }
+
+    #[test]
+    fn trending_lists_say_the_stars_gained_and_refuse_old_data() {
+        let now = DateTime::parse_from_rfc3339("2026-12-27T20:00:00Z")
+            .unwrap()
+            .to_utc();
+        let body = json!({
+            "pubDate": "Sun, 27 Dec 2026 18:23:25 GMT",
+            "items": [
+                {"title": "google/GNM", "url": "https://github.com/google/GNM",
+                 "description": "Human models", "language": "Python",
+                 "stars": "10,480", "forks": "972", "addStars": "7,764"},
+                {"title": "x", "url": "https://evil.example/a/b", "addStars": "9"},
+                {"title": "a/b", "url": "https://github.com/a/b", "addStars": ""}
+            ]
+        })
+        .to_string();
+        let list = parse_trending(&body, Period::Week, now).unwrap();
+        assert_eq!(list.len(), 1);
+        assert_eq!(list[0].repo.full_name, "google/GNM");
+        assert_eq!(list[0].repo.html_url, "https://github.com/google/GNM");
+        assert_eq!((list[0].repo.stars, list[0].gained), (10_480, 7_764));
+        let later = now + chrono::Duration::days(TRENDING_MAX_AGE_DAYS + 1);
+        let error = parse_trending(&body, Period::Week, later).unwrap_err();
+        assert!(error.to_string().contains("2026-12-27"), "{error}");
+        assert_eq!(
+            trending_path(Period::Month, Some("Jupyter Notebook")),
+            "data/monthly/jupyter-notebook.json"
+        );
+        assert_eq!(trending_path(Period::Week, None), "data/weekly/all.json");
     }
 
     #[test]

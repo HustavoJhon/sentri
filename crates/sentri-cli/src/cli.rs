@@ -225,6 +225,17 @@ pub enum GithubCommand {
     /// The GitHub token: system keyring or `token_env` (never printed).
     #[command(subcommand)]
     Auth(AuthCommand),
+    /// Projects to discover: for you, trending this week or month (by stars
+    /// gained) and similar to your repositories (no network; `sync --scope
+    /// explore` reads them). Search syntax as in `open-source`.
+    Explore {
+        #[arg(long, value_enum, default_value_t = ExploreListArg::ForYou)]
+        list: ExploreListArg,
+        /// How many to show.
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        query: Vec<String>,
+    },
     /// Starred and followed projects (no network). Search syntax:
     /// `is:following`, `is:active`, `is:quiet`, `lang:rust`, `owner:x`…
     #[command(alias = "oss")]
@@ -286,6 +297,29 @@ pub enum GithubCommand {
     Exclusions,
     /// Rule-based recommendations with their evidence (no network).
     Insights,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ExploreListArg {
+    /// What fits your repositories, technologies and interests.
+    ForYou,
+    /// Most stars gained this week (GitHub Trending).
+    Week,
+    /// Most stars gained this month (GitHub Trending).
+    Month,
+    /// Most in common with one of your repositories.
+    Similar,
+}
+
+impl From<ExploreListArg> for sentri_core::github::explore::List {
+    fn from(l: ExploreListArg) -> Self {
+        match l {
+            ExploreListArg::ForYou => Self::ForYou,
+            ExploreListArg::Week => Self::Week,
+            ExploreListArg::Month => Self::Month,
+            ExploreListArg::Similar => Self::Similar,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -451,6 +485,8 @@ pub enum AuthCommand {
 pub enum SyncScopeArg {
     /// Your repositories (My Projects).
     Mine,
+    /// Trending projects and projects similar to yours.
+    Explore,
     /// Stars and the activity of starred and followed projects.
     OpenSource,
     /// Issue search, saved issues and their repositories.

@@ -14,6 +14,11 @@ The first published release is `v0.10.0`.
 
 ### Added
 
+- GitHub › Explore: open source projects to discover. For you (with the
+  reasons), most stars gained this week or this month (GitHub Trending, also
+  for your main languages) and similar to each of your repositories. Also
+  `sentri github explore`. New configurations include the weekly list in the
+  Open Source view (`github` source, `target = "trending"`).
 - Automatic updates for installations built from a checkout
   (`[updates] auto = true`, off by default): opening SENTRI fetches the
   branch, installs new commits in the background and uses them from the next

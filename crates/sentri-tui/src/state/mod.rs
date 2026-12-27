@@ -25,6 +25,7 @@ pub mod collect;
 pub mod editor;
 pub mod filters;
 pub mod github;
+pub mod github_explore;
 pub mod github_oss;
 pub mod history;
 pub mod onboarding;
@@ -978,6 +979,7 @@ impl State {
             github_oss::Request::Sync(scope) => {
                 let oss = &mut self.github.oss;
                 let running = match scope {
+                    sentri_app::OssScope::Explore => &mut self.github.explore.syncing,
                     sentri_app::OssScope::Projects => &mut oss.syncing_projects,
                     sentri_app::OssScope::Contributions => &mut oss.syncing_issues,
                 };
@@ -987,7 +989,7 @@ impl State {
                 }
                 if self.overview.config.github.username.is_none() {
                     self.info(
-                        "Set your GitHub username in Settings to read your stars",
+                        "Set your GitHub username in Settings to see projects for you",
                         Level::Info,
                     );
                     return Vec::new();
@@ -1072,13 +1074,15 @@ impl State {
                 }
                 return Ok(vec![Effect::LoadGitHub]);
             }
-            Msg::OpenSource(view) => self.github.oss.loaded(*view),
+            Msg::OpenSource(view) => self.github.oss_loaded(*view),
             Msg::OssSyncing(scope) => match scope {
+                sentri_app::OssScope::Explore => self.github.explore.syncing = true,
                 sentri_app::OssScope::Projects => self.github.oss.syncing_projects = true,
                 sentri_app::OssScope::Contributions => self.github.oss.syncing_issues = true,
             },
             Msg::OssSynced(scope, result) => {
                 let (flag, name) = match scope {
+                    sentri_app::OssScope::Explore => (&mut self.github.explore.syncing, "Explore"),
                     sentri_app::OssScope::Projects => {
                         (&mut self.github.oss.syncing_projects, "Open Source")
                     }
@@ -3007,6 +3011,14 @@ mod tests {
             s.on_key(key(KeyCode::Char('r'))),
             vec![Effect::SyncOpenSource(OssScope::Projects)]
         );
+        s.on_key(key(KeyCode::Char('T')));
+        assert_eq!(
+            s.on_key(key(KeyCode::Char('r'))),
+            vec![Effect::SyncOpenSource(OssScope::Explore)]
+        );
+        assert!(s.github.explore.syncing);
+        s.on_msg(Msg::OssSynced(OssScope::Explore, Ok("9 trending".into())));
+        assert!(!s.github.explore.syncing);
         assert_eq!(
             s.on_msg(Msg::OssSaved(Ok("Following".into()))),
             vec![Effect::LoadOpenSource]

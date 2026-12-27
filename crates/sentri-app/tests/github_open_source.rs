@@ -1,4 +1,4 @@
-//! GitHub › Open Source and Contributions against a mock GitHub: stars and
+//! GitHub › Explore, Open Source and Contributions against a mock GitHub: stars and
 //! activity, conditional requests, issue search and scoring, local choices,
 //! the separate search quota, rate limits and offline reading. No real
 //! account or network is used.
@@ -432,4 +432,200 @@ async fn nothing_is_requested_without_a_username() {
     let view = app.open_source().await.unwrap();
     assert!(view.account.is_none() && view.repos.is_empty());
     assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+fn trending(items: &[(&str, &str, &str)]) -> String {
+    let items: Vec<String> = items
+        .iter()
+        .map(|(name, language, gained)| {
+            format!(
+                r#"{{"url": "https://github.com/{name}", "language": "{language}",
+                "description": "A tool", "stars": "9,000", "addStars": "{gained}"}}"#
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"pubDate": "{}", "items": [{}]}}"#,
+        Utc::now().to_rfc2822(),
+        items.join(",")
+    )
+}
+
+async fn mount_trending(server: &MockServer) {
+    let base = "/raw/isboyjc/github-trending-api/main/data";
+    for (file, items) in [
+        ("weekly/all", &[("a/hot", "Go", "7,764")][..]),
+        ("monthly/all", &[("a/hot", "Go", "9,000")][..]),
+        ("weekly/rust", &[("a/crab", "Rust", "120")][..]),
+    ] {
+        Mock::given(path(format!("{base}/{file}.json")))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_raw(trending(items).into_bytes(), "text/plain; charset=utf-8"),
+            )
+            .mount(server)
+            .await;
+    }
+}
+
+/// `me/radar`, a terminal application, so there is something to compare.
+async fn seed_radar(app: &Sentri) {
+    let now = Utc::now();
+    let repo = Repo {
+        id: 5,
+        name: "radar".into(),
+        full_name: "me/radar".into(),
+        html_url: "https://github.com/me/radar".into(),
+        language: Some("Rust".into()),
+        topics: vec!["tui".into(), "ratatui".into()],
+        pushed_at: Some(now),
+        ..Repo::default()
+    };
+    app.store()
+        .save_github_repos("me", std::slice::from_ref(&repo), now)
+        .await
+        .unwrap();
+    let analysis = Analysis {
+        analyzed_at: Some(now),
+        languages: vec![("Rust".into(), 1000)],
+        ..Analysis::default()
+    };
+    app.store()
+        .save_github_analysis(5, &analysis, now)
+        .await
+        .unwrap();
+}
+
+fn search_result() -> String {
+    format!(
+        r#"{{"total_count": 1, "incomplete_results": false, "items": [
+        {{"id": 77, "name": "monitor", "full_name": "a/monitor",
+          "html_url": "https://github.com/a/monitor", "language": "Rust",
+          "topics": ["tui", "ratatui"], "stargazers_count": 400, "pushed_at": "{}"}}]}}"#,
+        days_ago(2)
+    )
+}
+
+#[tokio::test]
+async fn explore_reads_trending_and_similar_projects_then_works_offline() {
+    use sentri_core::github::explore::{List, list};
+    let server = MockServer::start().await;
+    mount_trending(&server).await;
+    Mock::given(path("/search/repositories"))
+        .and(query_param("sort", "stars"))
+        .respond_with(json(&search_result(), 9))
+        .mount(&server)
+        .await;
+    // Following a trending project asks GitHub for its id, once.
+    Mock::given(path("/repos/a/hot"))
+        .respond_with(json(
+            r#"{"id": 88, "name": "hot", "full_name": "a/hot",
+                "html_url": "https://github.com/a/hot", "language": "Go"}"#,
+            40,
+        ))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let app = app().await;
+    seed_radar(&app).await;
+    let api = api(&app, &server);
+    assert!(app.open_source_due(OssScope::Explore).await.unwrap());
+    let report = app
+        .sync_open_source_with(&api, OssScope::Explore)
+        .await
+        .unwrap();
+    assert_eq!(report.trending, 2);
+    assert_eq!(report.similar_found, 1);
+    assert!(report.searches >= 1);
+    assert_eq!(
+        report.failed,
+        Vec::<String>::new(),
+        "a missing language is empty"
+    );
+    assert!(!app.open_source_due(OssScope::Explore).await.unwrap());
+    let asked = server.received_requests().await.unwrap();
+    assert!(
+        asked
+            .iter()
+            .all(|r| !r.headers.contains_key("authorization")),
+        "no token is sent"
+    );
+
+    let view = app.open_source().await.unwrap();
+    let names = |which| -> Vec<String> {
+        list(&view.picks, which)
+            .iter()
+            .map(|p| p.repo.repo.full_name.clone())
+            .collect()
+    };
+    assert_eq!(names(List::Week), ["a/hot", "a/crab"]);
+    assert_eq!(names(List::Month), ["a/hot"]);
+    assert_eq!(names(List::Similar), ["a/monitor"]);
+    assert_eq!(names(List::ForYou), ["a/monitor", "a/crab"]);
+    assert!(view.repos.is_empty(), "Open Source lists only yours");
+
+    let hot = api
+        .repo("a/hot", &sentri_sources::Validators::default())
+        .await
+        .unwrap()
+        .value;
+    app.track_repo(&hot, Some(Track::Ignored)).await.unwrap();
+    let view = app.open_source().await.unwrap();
+    assert!(view.picks.iter().all(|p| p.repo.repo.full_name != "a/hot"));
+}
+
+#[tokio::test]
+async fn explore_keeps_the_last_lists_when_a_source_fails() {
+    let server = MockServer::start().await;
+    mount_trending(&server).await;
+    Mock::given(path("/search/repositories"))
+        .respond_with(json(&search_result(), 9))
+        .mount(&server)
+        .await;
+    let app = app().await;
+    seed_radar(&app).await;
+    app.sync_open_source_with(&api(&app, &server), OssScope::Explore)
+        .await
+        .unwrap();
+    // The publisher is gone; searches still answer.
+    let server = MockServer::start().await;
+    Mock::given(path("/search/repositories"))
+        .respond_with(json(&search_result(), 9))
+        .mount(&server)
+        .await;
+    assert!(
+        app.sync_open_source_with(&api(&app, &server), OssScope::Explore)
+            .await
+            .is_err()
+    );
+    let view = app.open_source().await.unwrap();
+    assert_eq!(view.picks.len(), 3);
+    assert!(view.explore_sync.last_error.is_some());
+}
+
+#[tokio::test]
+async fn explore_stops_before_spending_the_search_quota() {
+    let server = MockServer::start().await;
+    mount_trending(&server).await;
+    // The mock quota renews far in the future: waiting makes no sense.
+    Mock::given(path("/search/repositories"))
+        .respond_with(json(&search_result(), 1))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let app = app().await;
+    seed_radar(&app).await;
+    let api = api(&app, &server);
+    for _ in 0..2 {
+        let report = app
+            .sync_open_source_with(&api, OssScope::Explore)
+            .await
+            .unwrap();
+        assert_eq!(report.trending, 2, "trending costs no quota");
+    }
+    let view = app.open_source().await.unwrap();
+    assert!(
+        view.picks.iter().any(|p| p.similar.is_some()),
+        "results of the previous searches are kept"
+    );
 }

@@ -15,6 +15,7 @@ mod editor;
 mod feed;
 mod filters;
 mod github;
+mod github_explore;
 mod github_oss;
 mod highlight;
 mod history;
@@ -414,6 +415,23 @@ pub(super) fn key_of(state: &State, action: KeyAction) -> String {
         )
 }
 
+fn explore_hints(state: &State) -> Vec<(String, &'static str)> {
+    let mut keys = vec![("t".to_owned(), "tab"), ("j/k".to_owned(), "move")];
+    keys.extend(
+        [
+            (KeyAction::Filters, "list"),
+            (KeyAction::Open, "open"),
+            (KeyAction::Save, "follow"),
+            (KeyAction::Dismiss, "hide"),
+            (KeyAction::Search, "search"),
+            (KeyAction::Reload, "sync"),
+        ]
+        .into_iter()
+        .map(|(a, w)| (key_of(state, a), w)),
+    );
+    keys
+}
+
 /// Status bar hints for the current section.
 fn hints(state: &State) -> Vec<(String, &'static str)> {
     let fixed = |pairs: &[(&str, &'static str)]| -> Vec<(String, &'static str)> {
@@ -435,6 +453,9 @@ fn hints(state: &State) -> Vec<(String, &'static str)> {
             ("+", "new"),
         ]),
         Section::Settings => fixed(&[("Enter", "edit"), ("ctrl-s", "save")]),
+        Section::GitHub if state.github.tab == crate::state::github::Tab::Explore => {
+            explore_hints(state)
+        }
         Section::GitHub if !state.github.tab.my_projects() => {
             let projects = state.github.tab == crate::state::github::Tab::OpenSource;
             let mut keys = fixed(&[("t", "tab"), ("j/k", "move")]);
@@ -686,6 +707,62 @@ mod tests {
         assert!(screen.contains("predominant"), "{screen}");
         assert!(screen.contains("never experience"));
         assert!(screen.contains("Language of sentri"));
+        for (w, h) in [(40, 10), (20, 5), (80, 24)] {
+            render(w, h, &mut state);
+        }
+    }
+
+    #[test]
+    fn explore_shows_the_lists_and_why_each_project_fits() {
+        use sentri_core::github::contrib::{Factor, Match};
+        use sentri_core::github::explore::{Pick, Similar};
+        use sentri_core::github::{OssRepo, Repo};
+        let mut state = State {
+            section: Section::ALL
+                .iter()
+                .position(|s| *s == Section::GitHub)
+                .unwrap(),
+            ..State::default()
+        };
+        state.on_msg(Msg::OpenSource(Box::new(sentri_app::OpenSourceView {
+            account: Some("me".into()),
+            picks: vec![Pick {
+                repo: OssRepo {
+                    repo: Repo {
+                        full_name: "a/monitor".into(),
+                        ..Repo::default()
+                    },
+                    ..OssRepo::default()
+                },
+                week: Some(300),
+                similar: Some(Similar {
+                    project: "radar".into(),
+                    shared: vec!["tui".into()],
+                    weight: 10,
+                }),
+                score: Match {
+                    points: 25,
+                    factors: vec![Factor {
+                        points: 25,
+                        text: "written in Rust".into(),
+                    }],
+                    tech_match: true,
+                    ..Match::default()
+                },
+                ..Pick::default()
+            }],
+            now: chrono::Utc::now(),
+            ..sentri_app::OpenSourceView::default()
+        })));
+        state.github.tab = crate::state::github::Tab::Explore;
+        let screen = render(160, 45, &mut state);
+        assert!(screen.contains("a/monitor"), "{screen}");
+        assert!(screen.contains("+300 this week"), "{screen}");
+        assert!(screen.contains("In common with your radar"), "{screen}");
+        assert!(screen.contains("+25 written in Rust"), "{screen}");
+        state.github.explore.list = sentri_core::github::explore::List::Month;
+        let screen = render(160, 45, &mut state);
+        assert!(screen.contains("Nothing read yet"), "{screen}");
         for (w, h) in [(40, 10), (20, 5), (80, 24)] {
             render(w, h, &mut state);
         }

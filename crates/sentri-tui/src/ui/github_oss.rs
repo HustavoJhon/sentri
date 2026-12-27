@@ -43,15 +43,7 @@ pub fn render(
     );
     let body = body.inner(ratatui::layout::Margin::new(0, 1));
     if view.account.is_none() {
-        let text = vec![
-            Line::styled("No GitHub username configured.", theme.title()),
-            Line::styled(
-                "Set it in Settings to read the projects you star (public data, \
-                 read-only). Nothing is requested until you do.",
-                theme.muted(),
-            ),
-        ];
-        frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), body);
+        no_username(frame, body, theme);
         return;
     }
     let feed = state.ui.feed_width.clamp(30, 80);
@@ -95,7 +87,19 @@ pub fn render(
     }
 }
 
-fn sync_spans(
+pub(super) fn no_username(frame: &mut Frame, area: Rect, theme: &Theme) {
+    let text = vec![
+        Line::styled("No GitHub username configured.", theme.title()),
+        Line::styled(
+            "Set it in Settings to find projects for you and read the ones you star \
+             (public data, read-only). Nothing is requested until you do.",
+            theme.muted(),
+        ),
+    ];
+    frame.render_widget(Paragraph::new(text).wrap(Wrap { trim: true }), area);
+}
+
+pub(super) fn sync_spans(
     sync: &ResourceSync,
     running: bool,
     now: DateTime<Utc>,
@@ -236,7 +240,7 @@ fn search_title(tabs: &OssTabs, text: &str, title: &mut String) {
     }
 }
 
-fn empty(frame: &mut Frame, area: Rect, text: &str, theme: &Theme) {
+pub(super) fn empty(frame: &mut Frame, area: Rect, text: &str, theme: &Theme) {
     frame.render_widget(
         Paragraph::new(Span::styled(text.to_owned(), theme.muted())).wrap(Wrap { trim: true }),
         area,
@@ -301,7 +305,8 @@ fn repo_list(frame: &mut Frame, area: Rect, tabs: &OssTabs, view: &OpenSourceVie
     if visible.is_empty() {
         let text = if view.repos.is_empty() {
             "No starred project stored yet. Press r to read your public stars \
-             (read-only; your stars are never changed)."
+             (read-only; your stars are never changed). The Explore tab (T) finds \
+             projects for you."
         } else {
             "No project matches. f cycles presets, Esc clears the search."
         };
@@ -323,14 +328,14 @@ fn repo_list(frame: &mut Frame, area: Rect, tabs: &OssTabs, view: &OpenSourceVie
     );
 }
 
-fn field(label: &str, value: impl Into<String>, theme: &Theme) -> Line<'static> {
+pub(super) fn field(label: &str, value: impl Into<String>, theme: &Theme) -> Line<'static> {
     Line::from(vec![
         Span::styled(format!("{label:<11}"), theme.muted()),
         Span::raw(value.into()),
     ])
 }
 
-fn date(t: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
+pub(super) fn date(t: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
     t.map_or_else(
         || "—".into(),
         |t| format!("{} ({})", t.format("%Y-%m-%d"), oss::ago(t, now)),
