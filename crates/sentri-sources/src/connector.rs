@@ -21,6 +21,7 @@ use crate::http::Validators;
 use crate::ical::Calendar;
 use crate::kaggle::Kaggle;
 use crate::peruanos::Peruanos;
+use crate::platzi::Platzi;
 use crate::remotive::Remotive;
 use crate::rss::Feed;
 
@@ -90,6 +91,7 @@ pub enum Connector {
     Peruanos(Peruanos),
     Hack0(Hack0),
     DevEvents(DevEvents),
+    Platzi(Platzi),
     GetOnBoard(GetOnBoard),
     Remotive(Remotive),
     Himalayas(Himalayas),
@@ -113,6 +115,7 @@ impl Connector {
             SourceKind::Peruanos => Peruanos::new(spec).map(Self::Peruanos),
             SourceKind::Hack0 => Hack0::new(spec).map(Self::Hack0),
             SourceKind::DevEvents => DevEvents::new(spec).map(Self::DevEvents),
+            SourceKind::Platzi => Platzi::new(spec).map(Self::Platzi),
             SourceKind::GetOnBoard => GetOnBoard::new(spec).map(Self::GetOnBoard),
             SourceKind::Remotive => Remotive::new(spec).map(Self::Remotive),
             SourceKind::Himalayas => Himalayas::new(spec).map(Self::Himalayas),
@@ -139,6 +142,7 @@ impl Connector {
             Self::Peruanos(c) => &c.spec,
             Self::Hack0(c) => &c.spec,
             Self::DevEvents(c) => &c.spec,
+            Self::Platzi(c) => &c.spec,
             Self::GetOnBoard(c) => &c.spec,
             Self::Remotive(c) => &c.spec,
             Self::Himalayas(c) => &c.spec,
@@ -226,6 +230,7 @@ impl Connector {
             Self::Peruanos(c) => c.fetch(http, now).await?,
             Self::Hack0(c) => c.fetch(http, now).await?,
             Self::DevEvents(c) => c.fetch(http, now).await?,
+            Self::Platzi(c) => c.fetch(http, now).await?,
             Self::GetOnBoard(c) => c.fetch(http, now).await?,
             Self::Remotive(c) => c.fetch(http, now).await?,
             Self::Himalayas(c) => c.fetch(http, now).await?,
@@ -300,6 +305,16 @@ mod tests {
         assert!(!recent(&o, Some(30), now));
         assert!(recent(&o, Some(31), now));
         assert!(recent(&o, None, now));
+    }
+
+    #[test]
+    fn title_keywords_keep_only_matching_items() {
+        let words = ["gratis".to_owned(), " Platzi Day ".to_owned()];
+        assert!(title_matches("Todos los cursos GRATIS hasta hoy", &words));
+        assert!(title_matches("Vuelve Platzi Day", &words));
+        assert!(!title_matches("Agratis", &words), "whole words");
+        assert!(!title_matches("Qué pasó con la IA", &words));
+        assert!(title_matches("Qué pasó con la IA", &[]));
     }
 
     #[test]

@@ -110,6 +110,7 @@ const SOURCE: &[&str] = &[
     "peruanos",
     "hack0",
     "devevents",
+    "platzi",
     "getonboard",
     "remotive",
     "himalayas",
