@@ -330,12 +330,12 @@ url = "https://www.meetup.com/REPLACE-ME/events/ical/"
 max_items = 20
 
 # Devpost: undocumented JSON endpoint used by devpost.com (allowed by
-# robots.txt; may change without notice). Opt-in.
+# robots.txt; may change without notice). Newest open and upcoming hackathons,
+# most of them online; at most 40 per request. `query` narrows the search.
 [[sources]]
 name = "devpost"
 kind = "devpost"
-enabled = false
-max_items = 30
+max_items = 40
 
 # Kaggle: official API, needs credentials. Put "username:key" (kaggle.json)
 # or an API token in the variable below (e.g. in ~/.config/sentri/env).
