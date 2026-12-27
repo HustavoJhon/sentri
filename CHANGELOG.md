@@ -29,6 +29,11 @@ The first published release is `v0.10.0`.
   wizard or Settings): show only Spanish or only English. The language is
   read from the text of each item; unclear ones and what you saved always
   stay. The filter panel and `--language` change it for one list.
+- Free weeks, free courses and events of course platforms: the agenda of
+  Platzi (new connector, `kind = "platzi"`), announcements on the YouTube
+  channels of Platzi, EDteam, Código Facilito, Coderhouse, Alura Latam and
+  DataCamp, two Google News searches and a "Course platforms" interest. New configurations include them; in
+  an existing `config.toml`, copy those blocks from the default template.
 - `title_keywords` in a source keeps only the items whose title has one of
   those words.
 - "Gratis hasta el 27 de diciembre" in a title is read as the deadline.
