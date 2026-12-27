@@ -120,6 +120,7 @@ postulado/inscrito +3, descartado −3.
 | `category` | Categoría por defecto de los ítems. |
 | `tags` | Etiquetas añadidas a cada ítem. |
 | `max_items` | 1–500 (50 por defecto). |
+| `max_age_days` | Opcional: descarta lo publicado hace más de estos días. Útil en búsquedas que mezclan notas nuevas y antiguas. |
 | `token_env` | **Nombre** de la variable de entorno con el token. Nunca el token. |
 
 ## `[ui]`

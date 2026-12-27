@@ -420,7 +420,11 @@ SENTRI **no verifica hechos** y por eso no existe la etiqueta "verificada":
 |---|---|---|
 | Devpost, `query = "sustainability"` y `"climate"` | Hackathons abiertos o próximos, casi todos en línea | Busca también en la descripción, así que incluye algunos generales. |
 | Google News: hackathon + Cusco (60 días) y Perú + convocatoria (30 días) | Convocatorias presenciales que solo salen en prensa | Son artículos: la fecha es la de la nota, puede tratarse de un evento ya pasado y el plazo hay que leerlo en el enlace. |
-| Universidad Continental, UNSAAC, Senaju | Convocan u organizan en Cusco | Su RSS (`/feed/`) mezcla todas las noticias; no se activa. |
+| UNSAAC y Universidad Continental, RSS de búsqueda (`/?s=hackaton&feed=rss2`) | Notas propias que mencionan un hackathon (90 días) | Su RSS general mezcla todas las noticias; por eso se usa el de búsqueda. |
+| Google News dentro de Universidad Andina del Cusco, UNSAAC, SENATI y Tecsup | Sus páginas no tienen RSS; así apareció «Hackaton Cusco 2026 - SUNAT» | Solo lo que Google indexa. `robots.txt` de la Andina no permite usar su buscador. |
+| Google News: hackathon + bancos, cajas y fintech; y + universidades e institutos | Convocatorias de todo Perú | También trae notas de resultados y alguna de otro país. |
+| Calendarios de Luma: Impact Startup Competition, Spin Out y FLIT | Talleres, retos y hackathons del sur del Perú con fecha y lugar reales | Vacíos entre ediciones. |
+| Caja Cusco, BCP, Interbank, BBVA, BCRP | — | Sin RSS ni resultados propios recientes en Google News; los cubre la búsqueda de bancos. |
 
 Agregadores de terceros en GitHub (`open-hackathons-api`, `hackradar-api`):
 descartados. Reúnen Devpost, que SENTRI ya lee directamente, y no se encontró

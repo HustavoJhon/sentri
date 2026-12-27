@@ -397,6 +397,73 @@ category = "hackathon"
 url = "https://news.google.com/rss/search?q=(hackathon+OR+hackat%C3%B3n)+Per%C3%BA+(convocatoria+OR+inscripciones+OR+inscribirse)+when:30d&hl=es-419&gl=PE&ceid=PE:es-419"
 max_items = 15
 
+# Universities, institutes and banks. UNSAAC and Universidad Continental (it
+# has a campus in Cusco) let their news be searched by feed; the rest have
+# none, so Google News looks inside their sites. `max_age_days` leaves out
+# notes about hackathons long finished.
+[[sources]]
+name = "unsaac-hackathons"
+kind = "rss"
+category = "hackathon"
+url = "https://www.unsaac.edu.pe/?s=hackaton&feed=rss2"
+tags = ["unsaac"]
+max_items = 10
+max_age_days = 90
+
+[[sources]]
+name = "ucontinental-hackathons"
+kind = "rss"
+category = "hackathon"
+url = "https://ucontinental.edu.pe/?s=hackaton&feed=rss2"
+tags = ["universidad-continental"]
+max_items = 10
+max_age_days = 90
+
+# Universidad Andina del Cusco, UNSAAC, SENATI and Tecsup.
+[[sources]]
+name = "google-news-hackathons-institutions"
+kind = "googlenews"
+category = "hackathon"
+url = "https://news.google.com/rss/search?q=(hackaton+OR+hackathon)+(site:uandina.edu.pe+OR+site:unsaac.edu.pe+OR+site:senati.edu.pe+OR+site:tecsup.edu.pe)+when:90d&hl=es-419&gl=PE&ceid=PE:es-419"
+max_items = 15
+max_age_days = 90
+
+[[sources]]
+name = "google-news-hackathons-banks"
+kind = "googlenews"
+category = "hackathon"
+url = "https://news.google.com/rss/search?q=intitle:hackathon+(banco+OR+caja+OR+financiera+OR+fintech)+Per%C3%BA+when:60d&hl=es-419&gl=PE&ceid=PE:es-419"
+max_items = 10
+max_age_days = 60
+
+[[sources]]
+name = "google-news-hackathons-universities"
+kind = "googlenews"
+category = "hackathon"
+url = "https://news.google.com/rss/search?q=intitle:hackathon+(universidad+OR+instituto)+Per%C3%BA+when:45d&hl=es-419&gl=PE&ceid=PE:es-419"
+max_items = 15
+max_age_days = 45
+
+# Public Luma calendars of organizers in the south of Peru. These carry the
+# real date and place, and only bring upcoming events.
+[[sources]]
+name = "luma-impact-startup-competition"   # workshops with UNSAAC and others
+kind = "luma"
+url = "https://api.lu.ma/ics/get?entity=calendar&id=cal-MgMExdwKJsNv1Zs"
+max_items = 20
+
+[[sources]]
+name = "luma-spinout"                      # regional challenges and fellowships
+kind = "luma"
+url = "https://api.lu.ma/ics/get?entity=calendar&id=cal-erBTHR3GTdcFj9y"
+max_items = 20
+
+[[sources]]
+name = "luma-flit"                         # FLIT festival and hackathon, Arequipa
+kind = "luma"
+url = "https://api.lu.ma/ics/get?entity=calendar&id=cal-bNk2zfu3F4QK6Oc"
+max_items = 20
+
 # Kaggle: official API, needs credentials. Put "username:key" (kaggle.json)
 # or an API token in the variable below (e.g. in ~/.config/sentri/env).
 [[sources]]

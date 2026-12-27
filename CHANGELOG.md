@@ -32,6 +32,12 @@ The first published release is `v0.10.0`.
   your GitHub profile, the connection and the time zone. Nothing is looked up
   or saved unless you ask.
 - hack0.dev listing for Cusco.
+- Hackathons from universities, institutes and banks: searches in UNSAAC,
+  Universidad Continental, Universidad Andina del Cusco, SENATI and Tecsup,
+  two for banks and universities in Peru, and three Luma calendars from the
+  south of the country.
+- Events that state no place but name your city in the title count as local.
+- `max_age_days` in a source skips items published longer ago.
 - Environmental hackathons: an "Environment" interest, two Devpost searches
   (sustainability and climate) and two Google News searches for hackathons
   announced in Cusco and Peru. New configurations include them; in an existing
