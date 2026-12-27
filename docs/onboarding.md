@@ -150,3 +150,10 @@ recommendation** (y en `sentri show`):
   `event`, `conference`, `workshop` y `meetup`; *Tech News* son las noticias.
 
 La privacidad de estos datos se describe en [privacy.md](privacy.md).
+
+### Ubicación y nivel
+
+En la página **Location**, Ctrl-L sugiere dónde estás a partir de tu perfil de
+GitHub, la conexión y la zona horaria (ver [privacy.md](privacy.md#ubicación));
+corrige lo que haga falta antes de continuar. En **Developer level**, `←`/`→`
+eligen tu nivel, que ordena los empleos.

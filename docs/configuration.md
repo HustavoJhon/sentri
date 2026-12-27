@@ -32,6 +32,7 @@ sin tocar tus respuestas. Detalle en [onboarding.md](onboarding.md).
 | `country` | País de participación (elegibilidad). El onboarding lo rellena a partir de `country_code`. |
 | `country_code` | Código ISO 3166-1 alfa-2 (`PE`, `MX`, `ES`…). Añade el nombre en inglés y el local del país a la comparación de lugares. |
 | `region` | Región o estado (opcional); cuenta como tu país. |
+| `level` | Tu nivel como desarrollador: `any` (por defecto), `trainee`, `junior`, `mid`, `senior` o `lead`. Los empleos de tu nivel suben, los de un nivel contiguo no cambian y los más lejanos bajan. También con `sentri level junior`. |
 | `timezone` | Zona IANA (`America/Lima`). Vacío: la del sistema. Hoy se guarda y se muestra; las fechas siguen la hora local del sistema. |
 | `location_aliases` | Otros nombres que cuentan como "tu país/región". |
 | `preferred_modalities` | `online`, `in_person`, `hybrid`. |
@@ -81,10 +82,13 @@ oferta sin ubicación no se asume remota ni abierta. Remoto, híbrido y presenci
 
 Pesos de cada regla (valores por defecto entre paréntesis):
 `interest_keyword` (6, por coincidencia, máx. 3, × prioridad),
-`interest_category` (4 × prioridad), `home_city` (15), `home_country` (8),
+`interest_category` (4 × prioridad), `home_city` (45), `home_country` (8),
 `preferred_modality` (5), `eligible` (8), `not_eligible` (-30), `free` (4),
 `certificate` (4), `prizes` (5), `travel` (12), `deadline_soon` (10),
-`deadline_passed` (-40), `avoid_keyword` (-20), `affinity_unit` (3),
+`deadline_passed` (-40), `event_passed` (-100, eventos ya celebrados),
+`in_person_far` (-20, presencial fuera de tu región del mundo y sin viaje
+cubierto), `level_match` (30) y `level_far` (-80, a dos niveles o más del
+tuyo; solo empleos), `avoid_keyword` (-20), `affinity_unit` (3),
 `affinity_cap` (24), `deadline_soon_days` (14), `topic` (8, interés elegido
 en `[discovery]`), `international` (4), `home_region` (6), `remote_open`
 (5), `preferred_country` (6), `preferred_region` (4).
@@ -92,7 +96,8 @@ en `[discovery]`), `international` (4), `home_region` (6), `remote_open`
 Coincidencias con tu perfil de GitHub ([github.md](github.md#matching-de-oportunidades)):
 `stack_predominant` (12), `stack_recurrent` (8), `stack_detected` (4, en un
 solo proyecto), `stack_mentioned` (2), `stack_topic` (3), `stack_active`
-(+2 si tiene push en 30 días), `stack_cap` (24, máximo de las 3 mejores).
+(+2 si tiene push en 30 días), `stack_cap` (24, máximo de las 3 mejores), `stack_jobs` (2: en los empleos tu
+stack cuenta el doble).
 
 La afinidad aprendida suma señales de tus interacciones por categoría,
 etiqueta y "ofrece viaje": like +2, guardado +3, interesante +1,
