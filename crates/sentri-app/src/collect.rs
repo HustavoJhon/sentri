@@ -102,8 +102,8 @@ impl Sentri {
     /// URL and its format before saving it. Returns how many items it has.
     pub async fn test_source(&self, source: &SourceConfig) -> Result<usize, String> {
         let url = source.url.as_deref().unwrap_or_default().trim();
-        // Peruanos.dev, hack0.dev, dev.events, Get on Board and Remotive have
-        // public defaults; a URL is optional.
+        // Peruanos.dev, hack0.dev, dev.events, Get on Board, Remotive and
+        // Himalayas have public defaults; a URL is optional.
         if !url.is_empty()
             || !matches!(
                 source.kind,
@@ -112,6 +112,7 @@ impl Sentri {
                     | SourceKind::DevEvents
                     | SourceKind::GetOnBoard
                     | SourceKind::Remotive
+                    | SourceKind::Himalayas
             )
         {
             let normalized = url

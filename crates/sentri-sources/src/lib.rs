@@ -13,6 +13,7 @@ pub mod github_api;
 pub mod google;
 pub mod hack0;
 pub mod hackernews;
+pub mod himalayas;
 pub mod http;
 pub mod ical;
 pub mod kaggle;

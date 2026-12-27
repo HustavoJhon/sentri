@@ -15,6 +15,7 @@ use crate::getonboard::GetOnBoard;
 use crate::github::GitHub;
 use crate::hack0::Hack0;
 use crate::hackernews::HackerNews;
+use crate::himalayas::Himalayas;
 use crate::http::FetchError;
 use crate::http::Validators;
 use crate::ical::Calendar;
@@ -86,6 +87,7 @@ pub enum Connector {
     DevEvents(DevEvents),
     GetOnBoard(GetOnBoard),
     Remotive(Remotive),
+    Himalayas(Himalayas),
 }
 
 impl Connector {
@@ -108,6 +110,7 @@ impl Connector {
             SourceKind::DevEvents => DevEvents::new(spec).map(Self::DevEvents),
             SourceKind::GetOnBoard => GetOnBoard::new(spec).map(Self::GetOnBoard),
             SourceKind::Remotive => Remotive::new(spec).map(Self::Remotive),
+            SourceKind::Himalayas => Himalayas::new(spec).map(Self::Himalayas),
             // Calendar feeds (`.ics`, `webcal://`).
             SourceKind::ICal | SourceKind::Luma | SourceKind::Meetup => {
                 Calendar::new(spec).map(Self::Calendar)
@@ -133,6 +136,7 @@ impl Connector {
             Self::DevEvents(c) => &c.spec,
             Self::GetOnBoard(c) => &c.spec,
             Self::Remotive(c) => &c.spec,
+            Self::Himalayas(c) => &c.spec,
         }
     }
 
@@ -217,6 +221,7 @@ impl Connector {
             Self::DevEvents(c) => c.fetch(http, now).await?,
             Self::GetOnBoard(c) => c.fetch(http, now).await?,
             Self::Remotive(c) => c.fetch(http, now).await?,
+            Self::Himalayas(c) => c.fetch(http, now).await?,
         };
         Ok(self.finish_all(items))
     }
@@ -280,6 +285,7 @@ mod tests {
         for kind in [
             SourceKind::GetOnBoard,
             SourceKind::Remotive,
+            SourceKind::Himalayas,
             SourceKind::Peruanos,
             SourceKind::HackerNews,
         ] {

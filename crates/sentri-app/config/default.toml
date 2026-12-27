@@ -285,6 +285,34 @@ name = "remotive"
 kind = "remotive"
 max_items = 50
 
+# Himalayas: public remote-jobs API (no key), filtered by country and level.
+# Its terms ask to open the job on Himalayas and name it as the source (SENTRI
+# does both) and not to forward jobs to other job sites. A country filter
+# includes jobs open to the whole world. `target` is the level (Entry-level,
+# Mid-level, Senior…; several separated by commas) and `query` the search
+# terms. Gigs training AI models are left out. See docs/sources.md.
+[[sources]]
+name = "himalayas-software-junior"
+kind = "himalayas"
+url = "https://himalayas.app/jobs/api/search?country=PE"
+target = "Entry-level"
+query = "software developer"
+max_items = 40
+
+[[sources]]
+name = "himalayas-data-junior"
+kind = "himalayas"
+url = "https://himalayas.app/jobs/api/search?country=PE"
+target = "Entry-level"
+query = "data"
+max_items = 20
+
+[[sources]]
+name = "himalayas-internships"
+kind = "himalayas"
+url = "https://himalayas.app/jobs/api/search?country=PE&employment_type=Intern"
+max_items = 40
+
 # Luma: copy "Add iCal Subscription" from any public Luma calendar page.
 [[sources]]
 name = "luma-example"
