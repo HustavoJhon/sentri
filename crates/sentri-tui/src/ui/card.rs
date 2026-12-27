@@ -321,6 +321,9 @@ pub fn salary(o: &Opportunity) -> Option<Cow<'_, str>> {
         .then_some(Cow::Borrowed(text))
 }
 
+/// Places a card names before summing up the rest.
+const MAX_PLACES: usize = 4;
+
 /// Where candidates may apply from, as published: `open to LATAM, Canada`.
 /// Time-zone notes are kept out of the short form.
 pub fn open_to(o: &Opportunity) -> Option<String> {
@@ -330,7 +333,19 @@ pub fn open_to(o: &Opportunity) -> Option<String> {
         .map(String::as_str)
         .filter(|p| !sentri_core::Reach::parse([*p]).is_empty())
         .collect();
-    (!places.is_empty()).then(|| format!("open to {}", places.join(", ")))
+    // Some platforms list every country of a region: the detail view has all.
+    let shown = if places.len() > MAX_PLACES + 1 {
+        MAX_PLACES
+    } else {
+        places.len()
+    };
+    let hidden = places.len() - shown;
+    let more = if hidden > 0 {
+        format!(" +{hidden} more")
+    } else {
+        String::new()
+    };
+    (shown > 0).then(|| format!("open to {}{more}", places[..shown].join(", ")))
 }
 
 pub const fn modality(m: Modality) -> &'static str {
@@ -1148,6 +1163,29 @@ mod tests {
             prefs: &PREFS,
             highlight: &[],
         }
+    }
+
+    #[test]
+    fn long_country_lists_are_summed_up() {
+        let mut o = ranked("Rust Engineer", Category::Job).item.opportunity;
+        let all = [
+            "Argentina",
+            "Bolivia",
+            "Chile",
+            "Colombia",
+            "Ecuador",
+            "Peru",
+        ];
+        o.work_from = all[..5].iter().map(|c| (*c).into()).collect();
+        assert_eq!(
+            open_to(&o).as_deref(),
+            Some("open to Argentina, Bolivia, Chile, Colombia, Ecuador")
+        );
+        o.work_from = all.iter().map(|c| (*c).into()).collect();
+        assert_eq!(
+            open_to(&o).as_deref(),
+            Some("open to Argentina, Bolivia, Chile, Colombia +2 more")
+        );
     }
 
     #[test]
