@@ -414,6 +414,18 @@ SENTRI **no verifica hechos** y por eso no existe la etiqueta "verificada":
 | **Kaggle** | API oficial `GET /api/v1/competitions/list` (401 sin credenciales). | Sí: `username:key` de `kaggle.json` o token de API | 🟡 `kind = "kaggle"` con `token_env`; probado con servidor simulado, **no contra la API real** (sin credenciales). |
 | **Eventbrite** | La búsqueda pública de la API se retiró (`/v3/events/search/` → 404, comprobado). `robots.txt` bloquea `/rss/` y `/atom/`. La API solo lista eventos de organizadores con token privado. | Sí | ❌ Sin conector; `sentri add` con la URL del evento. |
 
+### Hackathons ambientales y presenciales en Cusco (probado el 2026-12-27)
+
+| Fuente | Qué aporta | Límites |
+|---|---|---|
+| Devpost, `query = "sustainability"` y `"climate"` | Hackathons abiertos o próximos, casi todos en línea | Busca también en la descripción, así que incluye algunos generales. |
+| Google News: hackathon + Cusco (60 días) y Perú + convocatoria (30 días) | Convocatorias presenciales que solo salen en prensa | Son artículos: la fecha es la de la nota, puede tratarse de un evento ya pasado y el plazo hay que leerlo en el enlace. |
+| Universidad Continental, UNSAAC, Senaju | Convocan u organizan en Cusco | Su RSS (`/feed/`) mezcla todas las noticias; no se activa. |
+
+Agregadores de terceros en GitHub (`open-hackathons-api`, `hackradar-api`):
+descartados. Reúnen Devpost, que SENTRI ya lee directamente, y no se encontró
+que cubran Perú; HackRadar no recibe cambios desde julio de 2025.
+
 ### iCal genérico
 
 `kind = "ical"` acepta cualquier `.ics` o `webcal://` (universidades, comunidades,
