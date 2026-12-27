@@ -122,6 +122,7 @@ postulado/inscrito +3, descartado −3.
 | `tags` | Etiquetas añadidas a cada ítem. |
 | `max_items` | 1–500 (50 por defecto). |
 | `max_age_days` | Opcional: descarta lo publicado hace más de estos días. Útil en búsquedas que mezclan notas nuevas y antiguas. |
+| `title_keywords` | Opcional: solo conserva los ítems cuyo título contiene alguna de estas palabras o frases (palabra completa, sin distinguir mayúsculas). Útil en canales que publican mucho más que anuncios. |
 | `token_env` | **Nombre** de la variable de entorno con el token. Nunca el token. |
 
 ## `[ui]`

@@ -29,6 +29,8 @@ The first published release is `v0.10.0`.
   wizard or Settings): show only Spanish or only English. The language is
   read from the text of each item; unclear ones and what you saved always
   stay. The filter panel and `--language` change it for one list.
+- `title_keywords` in a source keeps only the items whose title has one of
+  those words.
 - Developer level (`profile.level`, `sentri level`, the setup wizard or
   Settings): jobs for your level rank higher, distant ones lower, and
   Himalayas searches follow it.

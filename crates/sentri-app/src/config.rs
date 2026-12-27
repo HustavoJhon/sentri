@@ -431,6 +431,10 @@ pub struct SourceConfig {
     /// new announcements with old ones).
     #[serde(default)]
     pub max_age_days: Option<u32>,
+    /// Keep only items whose title has one of these words or phrases (for
+    /// channels that publish much more than announcements).
+    #[serde(default)]
+    pub title_keywords: Vec<String>,
     /// Name of the environment variable holding a token, never the token.
     #[serde(default)]
     pub token_env: Option<String>,
@@ -701,6 +705,11 @@ impl Config {
             if source.max_items == 0 || source.max_items > 500 {
                 return Err(ConfigError::Invalid(format!(
                     "source {name:?}: max_items must be between 1 and 500"
+                )));
+            }
+            if source.title_keywords.iter().any(|k| k.trim().is_empty()) {
+                return Err(ConfigError::Invalid(format!(
+                    "source {name:?}: title_keywords cannot have an empty word"
                 )));
             }
             if source.max_age_days == Some(0) {

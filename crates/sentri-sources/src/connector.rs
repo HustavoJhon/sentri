@@ -39,6 +39,9 @@ pub struct SourceSpec {
     pub max_items: usize,
     /// Items published longer ago than this are skipped.
     pub max_age_days: Option<u32>,
+    /// Only items whose title has one of these words or phrases (empty:
+    /// every item).
+    pub title_keywords: Vec<String>,
     /// Secret token, already read from the environment. Never logged.
     pub token: Option<String>,
     /// Whether the source publishes opportunities or news.
@@ -199,6 +202,7 @@ impl Connector {
         items
             .into_iter()
             .filter(|o| recent(o, spec.max_age_days, now))
+            .filter(|o| title_matches(&o.title, &spec.title_keywords))
             .take(spec.max_items)
             .map(|o| finish(o, spec))
             .collect()
@@ -238,6 +242,15 @@ fn recent(o: &Opportunity, max_age_days: Option<u32>, now: DateTime<Utc>) -> boo
     }
 }
 
+/// Whether a title has one of `keywords` as whole words, ignoring case.
+fn title_matches(title: &str, keywords: &[String]) -> bool {
+    let title = title.to_lowercase();
+    keywords.is_empty()
+        || keywords
+            .iter()
+            .any(|k| sentri_core::profile::contains_term(&title, &k.trim().to_lowercase()))
+}
+
 /// Applies source defaults and classification, then sanitizes.
 fn finish(mut o: Opportunity, spec: &SourceSpec) -> Opportunity {
     o.tags.extend(spec.tags.iter().cloned());
@@ -270,6 +283,7 @@ mod tests {
             tags: Vec::new(),
             max_items: 10,
             max_age_days: None,
+            title_keywords: Vec::new(),
             token: None,
             content: ContentKind::Opportunity,
             stance: None,
