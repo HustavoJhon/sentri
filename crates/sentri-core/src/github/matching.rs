@@ -202,6 +202,29 @@ fn short(full_name: &str) -> String {
 }
 
 impl TechProfile {
+    /// Names to search jobs with: your strongest languages, runtimes,
+    /// frameworks and libraries. Markup, styles, tools and technologies seen
+    /// in a single project say little about the work you look for.
+    pub fn job_terms(&self, limit: usize) -> Vec<String> {
+        self.techs
+            .iter()
+            .filter(|t| matches!(t.tier, Tier::Predominant | Tier::Recurrent))
+            .filter(|t| {
+                matches!(
+                    t.kind,
+                    Some(
+                        TechKind::Language
+                            | TechKind::Runtime
+                            | TechKind::Framework
+                            | TechKind::Library
+                    )
+                ) && !matches!(t.id.as_str(), "html" | "css" | "shell" | "tailwind")
+            })
+            .take(limit)
+            .map(|t| t.name.clone())
+            .collect()
+    }
+
     /// The profile of your own repositories, minus what you excluded.
     pub fn build(projects: &[Project], exclusions: &Exclusions, now: DateTime<Utc>) -> Self {
         let projects = exclusions.projects(

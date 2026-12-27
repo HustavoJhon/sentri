@@ -16,7 +16,8 @@
 //!   `https://himalayas.app/jobs/api/search?country=PE&employment_type=Intern`.
 //!   Without it, jobs open to Peru. A `country` filter includes jobs open to
 //!   the whole world.
-//! - `query`: optional search terms, sent as `q`.
+//! - `query`: optional search terms, sent as `q`. Several separated by `|`
+//!   are searched one by one (at most four, one page each).
 //! - `target`: optional seniority levels, comma separated (`Entry-level`,
 //!   `Mid-level`, `Senior`, `Manager`, `Director`, `Executive`).
 //!
@@ -41,6 +42,8 @@ const DEFAULT_COUNTRY: &str = "PE";
 const PAGE_SIZE: usize = 20;
 /// Most pages read in one run, whatever `max_items` says.
 const MAX_PAGES: usize = 3;
+/// Most searches in one run.
+pub const MAX_QUERIES: usize = 4;
 const SENIORITIES: [&str; 6] = [
     "Entry-level",
     "Mid-level",
@@ -53,7 +56,8 @@ const SENIORITIES: [&str; 6] = [
 #[derive(Debug, Clone)]
 pub struct Himalayas {
     pub(crate) spec: SourceSpec,
-    endpoint: Url,
+    /// One per search; never empty.
+    endpoints: Vec<Url>,
 }
 
 /// Validates a comma-separated list of seniority levels.
@@ -105,19 +109,33 @@ impl Himalayas {
             let levels = seniorities(&levels).map_err(config)?;
             endpoint.query_pairs_mut().append_pair("seniority", &levels);
         }
-        if let Some(search) = set(&spec.query) {
-            endpoint.query_pairs_mut().append_pair("q", &search);
-        }
         if !endpoint.query_pairs().any(|(k, _)| k == "ai_training") {
             endpoint
                 .query_pairs_mut()
                 .append_pair("ai_training", "hide");
         }
-        Ok(Self { spec, endpoint })
+        let mut endpoints: Vec<Url> = spec
+            .query
+            .as_deref()
+            .unwrap_or_default()
+            .split('|')
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .take(MAX_QUERIES)
+            .map(|search| {
+                let mut url = endpoint.clone();
+                url.query_pairs_mut().append_pair("q", search);
+                url
+            })
+            .collect();
+        if endpoints.is_empty() {
+            endpoints.push(endpoint);
+        }
+        Ok(Self { spec, endpoints })
     }
 
-    pub fn endpoint(&self) -> &Url {
-        &self.endpoint
+    pub fn endpoints(&self) -> &[Url] {
+        &self.endpoints
     }
 
     pub async fn fetch(
@@ -125,23 +143,31 @@ impl Himalayas {
         http: &SafeClient,
         now: DateTime<Utc>,
     ) -> Result<Vec<Opportunity>, SourceError> {
-        let pages = self.spec.max_items.div_ceil(PAGE_SIZE).clamp(1, MAX_PAGES);
+        let pages = if self.endpoints.len() > 1 {
+            1
+        } else {
+            self.spec.max_items.div_ceil(PAGE_SIZE).clamp(1, MAX_PAGES)
+        };
+        let requests = self
+            .endpoints
+            .iter()
+            .flat_map(|url| (1..=pages).map(move |page| (url, page)));
         let mut jobs: Vec<Opportunity> = Vec::new();
-        for page in 1..=pages {
-            let mut url = self.endpoint.clone();
+        for (i, (url, page)) in requests.enumerate() {
+            let mut url = url.clone();
             if page > 1 {
                 url.query_pairs_mut().append_pair("page", &page.to_string());
             }
             let body = match http.get(&url).await {
                 Ok(response) => response.body,
                 // Keep what the first pages gave; the next run tries again.
-                Err(_) if page > 1 => break,
+                Err(_) if i > 0 => break,
                 Err(e) => return Err(e.into()),
             };
             let json: Value =
                 serde_json::from_slice(&body).map_err(|e| SourceError::Parse(e.to_string()))?;
             let found = parse_jobs(&json, &self.spec.name, now)?;
-            if found.is_empty() {
+            if found.is_empty() && pages > 1 {
                 break;
             }
             // Results can shift between pages.
@@ -332,7 +358,10 @@ mod tests {
     #[test]
     fn builds_the_endpoint_from_configuration() {
         let c = Himalayas::new(spec(None, None, None)).unwrap();
-        assert_eq!(c.endpoint().query(), Some("country=PE&ai_training=hide"));
+        assert_eq!(
+            c.endpoints()[0].query(),
+            Some("country=PE&ai_training=hide")
+        );
         let c = Himalayas::new(spec(
             Some("https://himalayas.app/jobs/api/search?country=MX&ai_training=show"),
             Some("entry-level, Mid-level"),
@@ -340,9 +369,12 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            c.endpoint().query(),
+            c.endpoints()[0].query(),
             Some("country=MX&ai_training=show&seniority=Entry-level%2CMid-level&q=rust")
         );
+        let c = Himalayas::new(spec(None, None, Some("Rust | Node.js||a|b|c"))).unwrap();
+        assert_eq!(c.endpoints().len(), MAX_QUERIES);
+        assert!(c.endpoints()[1].query().unwrap().ends_with("q=Node.js"));
     }
 
     #[test]
