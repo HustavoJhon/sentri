@@ -205,6 +205,15 @@ públicas. Si falla, se muestran tus iniciales.
 
 `interval_minutes` (≥ 15).
 
+## `[updates]`
+
+| Clave | Descripción |
+|---|---|
+| `auto` | Al abrir la interfaz busca commits nuevos y los instala en segundo plano (por defecto `false`; solo si compilaste desde un clon). También en Settings. |
+| `max_build_gb` | `sentri clean` y las actualizaciones automáticas borran los archivos de compilación del clon (`target/`) cuando pasan de este tamaño (5). |
+
+Detalle en [installation.md](installation.md#actualización-automática).
+
 ## Fuentes de noticias
 
 En `[[sources]]`, `content = "news"` envía los ítems a **Tech News** y

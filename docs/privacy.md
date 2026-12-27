@@ -101,3 +101,9 @@ casi siempre Lima), así que nunca reemplaza una ciudad que ya escribiste.
 Las fuentes de Himalayas envían en la búsqueda el país, el nivel y, con
 `query = "@github"`, los nombres de hasta cuatro de tus tecnologías (por
 ejemplo `Rust`). Nunca tu usuario ni los nombres de tus proyectos.
+
+## Actualizaciones
+
+Con `[updates] auto = true` (desactivado por defecto), abrir SENTRI ejecuta
+`git fetch` contra el repositorio del que lo instalaste. No envía datos tuyos;
+GitHub ve tu IP, como en cualquier `git pull`.
