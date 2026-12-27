@@ -30,7 +30,7 @@ pub use calendar::{CalendarData, EventForm};
 pub use collect::{CollectReport, draft_config};
 pub use config::{
     CardsConfig, ColorMode, Config, ConfigError, DaemonConfig, DashboardConfig, GitHubConfig,
-    HttpConfig, ImageMode, OnboardingConfig, SourceConfig, UiConfig,
+    HttpConfig, ImageMode, OnboardingConfig, SourceConfig, UiConfig, UpdatesConfig,
 };
 pub use daemon::DaemonError;
 pub use gcal::{Connection, GoogleStatus, GoogleSyncReport, Published, SyncTrigger};

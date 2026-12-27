@@ -101,6 +101,13 @@ max_redirects = 5
 [daemon]
 interval_minutes = 120
 
+# When SENTRI was built from a checkout: `auto` fetches the branch each time
+# the interface opens and installs new commits in the background, ready for
+# the next start. Local changes are never touched.
+[updates]
+auto = false
+max_build_gb = 5          # build files are deleted above this size
+
 # GitHub: your profile card and the GitHub › My Projects section
 # (repositories, detected technologies, recommendations). Read-only: SENTRI
 # never writes to GitHub. Without a token only public data is read, at 60

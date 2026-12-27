@@ -323,7 +323,7 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-fn human_bytes(n: u64) -> String {
+pub fn human_bytes(n: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
     let f = n as f64;
     if n >= 1 << 20 {

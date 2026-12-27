@@ -1,6 +1,7 @@
 //! `sentri` binary entry point.
 
 mod calendar;
+mod clean;
 mod cli;
 mod doctor;
 mod github;
@@ -41,6 +42,10 @@ async fn main() -> Result<()> {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Some(Command::Clean { check, all }) => {
+            init_logging(LogTarget::Stderr);
+            clean::run(&config_path, check, all)
         }
         Some(Command::Update { check, no_pull }) => {
             init_logging(LogTarget::Stderr);
@@ -251,6 +256,7 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
         | Command::Locate { .. }
         | Command::Level { .. }
         | Command::Doctor
+        | Command::Clean { .. }
         | Command::Update { .. } => {
             unreachable!("handled before opening the database")
         }

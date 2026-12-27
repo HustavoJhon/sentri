@@ -81,6 +81,17 @@ pub enum Command {
         #[arg(long)]
         no_pull: bool,
     },
+    /// Free disk space: build files over `updates.max_build_gb`, old cached
+    /// images, old copies of the configuration and a large log. Your data
+    /// is never touched.
+    Clean {
+        /// Only show what would be removed.
+        #[arg(long)]
+        check: bool,
+        /// Remove all build files, whatever their size.
+        #[arg(long)]
+        all: bool,
+    },
     /// Open the setup wizard again the next time the interface starts.
     /// Saved answers are kept and prefilled.
     Onboarding,
