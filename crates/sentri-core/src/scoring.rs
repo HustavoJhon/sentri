@@ -550,7 +550,16 @@ impl Prepared<'_> {
             .to_lowercase();
         let home = self.home;
         let here = self.located(o);
-        let in_city = self.city_names.iter().any(|c| contains_term(&place, c));
+        // Announcements without a place often name the city in the title.
+        let title = if place.is_empty() && o.category.is_dated_event() {
+            o.title.to_lowercase()
+        } else {
+            String::new()
+        };
+        let in_city = self
+            .city_names
+            .iter()
+            .any(|c| contains_term(&place, c) || contains_term(&title, c));
         let in_country = in_city
             || self.location_terms.iter().any(|t| contains_term(&place, t))
             || home.is_some_and(|h| here.countries.contains(&h));
@@ -1383,6 +1392,31 @@ mod tests {
         assert!(cusco.score > lima.score + 30);
         assert!(lima.score > berlin.score);
         assert!(berlin.reasons.iter().any(|r| r.points == -20));
+    }
+
+    #[test]
+    fn an_event_without_a_place_may_name_your_city_in_the_title() {
+        let points = |title: &str, category, location: Option<&str>| {
+            let mut o = opp(title, category);
+            o.location = location.map(str::to_owned);
+            score(&o, &Affinity::default()).score
+        };
+        let named = points("Hackaton Cusco 2026", Category::Hackathon, None);
+        assert_eq!(
+            named - points("Hackaton 2026", Category::Hackathon, None),
+            45
+        );
+        // A stated place wins, and only events count.
+        let elsewhere = points(
+            "Hackaton Cusco 2026",
+            Category::Hackathon,
+            Some("Lima, Peru"),
+        );
+        assert!(elsewhere < named);
+        assert_eq!(
+            points("Cusco stack developer", Category::Job, None),
+            points("Stack developer", Category::Job, None)
+        );
     }
 
     #[test]
