@@ -278,6 +278,8 @@ sentri backup ~/backups/sentri.db
 | `sentri collect` | Collects now from the enabled sources. |
 | `sentri daemon` | Collects in the background (made for systemd). |
 | `sentri terminal` | Shows the detected terminal, graphics protocol, image renderer and why. |
+| `sentri locate` | Suggests where you are; `--city NAME` or `--save` stores it. |
+| `sentri level LEVEL` | Sets your developer level (`trainee`, `junior`, `mid`, `senior`, `lead`), used to rank jobs. |
 | `sentri onboarding` | Opens the setup wizard again the next time the TUI starts (answers are kept). |
 | `sentri config init/path/check` | Manages and validates the configuration. |
 | `sentri doctor` | Checks the installation: binary, PATH, other copies, configuration and data; prints how to update or uninstall. |

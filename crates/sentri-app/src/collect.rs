@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use chrono::Utc;
-use sentri_core::SourceKind;
+use sentri_core::{Level, SourceKind};
 use sentri_sources::{Connector, SourceSpec};
 
 use crate::{Sentri, SourceConfig};
@@ -39,6 +39,23 @@ fn spec(config: &SourceConfig) -> SourceSpec {
         token,
         content: config.content,
         stance: config.stance,
+    }
+}
+
+/// A `query` that searches jobs with the technologies of your GitHub
+/// projects.
+pub const GITHUB_QUERY: &str = "@github";
+
+const NO_GITHUB: &str = "waiting for your GitHub technologies (run `sentri github sync`)";
+
+/// Himalayas seniority levels worth reading for someone at `level`.
+const fn himalayas_levels(level: Level) -> Option<&'static str> {
+    match level {
+        Level::Any => None,
+        Level::Trainee | Level::Junior => Some("Entry-level"),
+        Level::Mid => Some("Mid-level"),
+        Level::Senior => Some("Mid-level,Senior"),
+        Level::Lead => Some("Senior,Manager,Director"),
     }
 }
 
@@ -98,6 +115,34 @@ pub fn too_soon(
 }
 
 impl Sentri {
+    /// The connector spec with what depends on you: job sources without a
+    /// `target` follow your level, and `query = "@github"` becomes your main
+    /// technologies. `None` when there are no technologies to search yet.
+    async fn personal_spec(&self, source: &SourceConfig) -> Option<SourceSpec> {
+        let mut spec = spec(source);
+        if source.kind != SourceKind::Himalayas {
+            return Some(spec);
+        }
+        let own_level = spec
+            .url
+            .as_deref()
+            .is_some_and(|u| u.contains("seniority="));
+        if spec.target.is_none() && !own_level {
+            spec.target = himalayas_levels(self.config().profile.level).map(str::to_owned);
+        }
+        if spec.query.as_deref().map(str::trim) == Some(GITHUB_QUERY) {
+            let terms = self
+                .match_profile()
+                .await
+                .ok()
+                .flatten()
+                .map(|p| p.job_terms(sentri_sources::himalayas::MAX_QUERIES))
+                .filter(|t| !t.is_empty())?;
+            spec.query = Some(terms.join("|"));
+        }
+        Some(spec)
+    }
+
     /// Fetches and parses a source without storing anything, to validate a
     /// URL and its format before saving it. Returns how many items it has.
     pub async fn test_source(&self, source: &SourceConfig) -> Result<usize, String> {
@@ -120,7 +165,11 @@ impl Sentri {
                 .map_or_else(|| url.to_owned(), |r| format!("https://{r}"));
             sentri_core::CanonicalUrl::parse(&normalized).map_err(|e| e.to_string())?;
         }
-        let connector = Connector::from_spec(spec(source)).map_err(|e| e.to_string())?;
+        let spec = self
+            .personal_spec(source)
+            .await
+            .ok_or_else(|| NO_GITHUB.to_owned())?;
+        let connector = Connector::from_spec(spec).map_err(|e| e.to_string())?;
         let budget = Duration::from_secs(self.config().http.timeout_secs.saturating_mul(2));
         let items = tokio::time::timeout(budget, connector.fetch(self.http(), Utc::now()))
             .await
@@ -256,7 +305,10 @@ impl Sentri {
         source: &SourceConfig,
         state: &sentri_storage::SourceState,
     ) -> Result<((i64, i64), Option<String>), String> {
-        let connector = Connector::from_spec(spec(source)).map_err(|e| e.to_string())?;
+        let Some(spec) = self.personal_spec(source).await else {
+            return Ok(((0, 0), Some(NO_GITHUB.into())));
+        };
+        let connector = Connector::from_spec(spec).map_err(|e| e.to_string())?;
         // Generous bound on top of the per-request timeout, so a stuck source
         // can never block the others.
         let budget = Duration::from_secs(self.config().http.timeout_secs.saturating_mul(3));
@@ -296,5 +348,43 @@ impl Sentri {
             }
         }
         Ok(((i64::try_from(items.len()).unwrap_or(i64::MAX), new), None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn app(text: &str) -> Sentri {
+        let config = crate::Config::parse(text, std::path::Path::new("test")).unwrap();
+        let store = sentri_storage::Store::in_memory().await.unwrap();
+        Sentri::with_store(config, store, true).unwrap()
+    }
+
+    #[tokio::test]
+    async fn job_sources_follow_your_level_unless_they_set_one() {
+        let sources = "[[sources]]\nname = \"a\"\nkind = \"himalayas\"\n\
+            [[sources]]\nname = \"b\"\nkind = \"himalayas\"\ntarget = \"Senior\"\n\
+            [[sources]]\nname = \"c\"\nkind = \"himalayas\"\n\
+            url = \"https://himalayas.app/jobs/api/search?seniority=Manager\"\n";
+        let app = app(&format!("[profile]\nlevel = \"junior\"\n{sources}")).await;
+        let config = app.config();
+        let mut targets = Vec::new();
+        for s in &config.sources {
+            targets.push(app.personal_spec(s).await.unwrap().target);
+        }
+        assert_eq!(
+            targets,
+            [Some("Entry-level".into()), Some("Senior".into()), None]
+        );
+    }
+
+    #[tokio::test]
+    async fn github_searches_wait_until_there_are_technologies() {
+        let app =
+            app("[[sources]]\nname = \"g\"\nkind = \"himalayas\"\nquery = \"@github\"\n").await;
+        let report = app.collect(None).await.remove(0);
+        assert_eq!(report.result, Ok((0, 0)));
+        assert!(report.note.unwrap().contains("github sync"));
     }
 }

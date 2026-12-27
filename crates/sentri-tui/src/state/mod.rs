@@ -510,6 +510,8 @@ pub enum Effect {
     },
     /// Look up a GitHub username typed during onboarding.
     CheckGitHub(String),
+    /// Suggest where this computer is (asked with Ctrl-L in onboarding).
+    Locate,
     /// Read My Projects from the database (no network).
     LoadGitHub,
     /// Exclude (or include again) a repository or technology, then reload.
@@ -678,6 +680,7 @@ pub enum Msg {
     /// Onboarding was reset from Settings; the wizard opens.
     OnboardingRestarted(Box<sentri_app::settings::Saved>, Option<String>),
     GitHubChecked(String, sentri_app::Lookup),
+    Located(Box<sentri_app::Clues>),
     /// My Projects as stored.
     GitHub(Box<sentri_app::ProjectsView>),
     /// A My Projects sync started in the background.
@@ -2239,6 +2242,7 @@ impl State {
                     finish,
                 }),
                 onboarding::Request::CheckGitHub(name) => effects.push(Effect::CheckGitHub(name)),
+                onboarding::Request::Locate => effects.push(Effect::Locate),
                 onboarding::Request::Close => {
                     self.onboarding = None;
                     self.info(
@@ -2290,6 +2294,11 @@ impl State {
                     && w.check == onboarding::GitHubCheck::Checking(name.clone())
                 {
                     w.check = onboarding::GitHubCheck::Checked(name, lookup);
+                }
+            }
+            Msg::Located(clues) => {
+                if let Some(w) = &mut self.onboarding {
+                    w.located(&clues);
                 }
             }
             Msg::PersonalizationChanged => return Ok(self.refetch()),
@@ -2387,6 +2396,7 @@ impl State {
             | Msg::OnboardingSaved(..)
             | Msg::OnboardingRestarted(..)
             | Msg::GitHubChecked(..)
+            | Msg::Located(_)
             | Msg::GitHub(_)
             | Msg::GitHubExcluded(_)
             | Msg::GitHubSyncing

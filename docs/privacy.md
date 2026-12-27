@@ -83,3 +83,21 @@ SENTRI no usa IA al ejecutarse ni envía datos a servicios de IA
 - Google Calendar: `sentri calendar auth disconnect` revoca el acceso y borra
   el token; los eventos importados siguen en la base hasta que los borres
   (`x` › `l` en la TUI quita uno solo de SENTRI).
+
+## Ubicación
+
+SENTRI no averigua dónde estás por su cuenta. Solo si ejecutas `sentri locate`
+o pulsas Ctrl-L en el asistente consulta, sin enviar ningún dato,
+`get.geojs.io`, que ve tu dirección IP como cualquier web. SENTRI no lee ni
+guarda la IP ni las coordenadas: solo muestra ciudad, región, país y zona
+horaria, y no escribe nada hasta que confirmas. También usa la ubicación que
+escribiste en tu perfil público de GitHub y la zona horaria del sistema.
+
+La ciudad estimada por IP suele ser la de tu proveedor de Internet (en Perú,
+casi siempre Lima), así que nunca reemplaza una ciudad que ya escribiste.
+
+## Búsquedas de empleo
+
+Las fuentes de Himalayas envían en la búsqueda el país, el nivel y, con
+`query = "@github"`, los nombres de hasta cuatro de tus tecnologías (por
+ejemplo `Rust`). Nunca tu usuario ni los nombres de tus proyectos.

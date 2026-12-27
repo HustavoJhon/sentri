@@ -200,6 +200,9 @@ ej. `PE`), de modo que solo llegan trabajos remotos o presenciales abiertos a
 ese país. Mapea empresa (nombre, web y logo), modalidad (remoto, híbrido,
 presencial), salario publicado (USD/mes) y prácticas (`Internship`).
 
+La fuente `hack0-cusco` lee el listado por ciudad (`/ciudad/cusco`), porque los
+eventos de Cusco son pocos y pueden no aparecer en el general.
+
 ### Deduplicación entre fuentes
 
 El mismo evento puede llegar de Peruanos.dev, GDG, hack0.dev y dev.events. La
@@ -274,14 +277,21 @@ max_items = 50
 
 ```toml
 [[sources]]
-name = "himalayas-software-junior"
+name = "himalayas-github"
 kind = "himalayas"
 url = "https://himalayas.app/jobs/api/search?country=PE"
-target = "Entry-level"          # nivel; varios separados por comas (opcional)
-query = "software developer"    # búsqueda (opcional)
-max_items = 40
+query = "@github"               # o "software developer", o "rust|react" (opcional)
+# target = "Entry-level"        # fija el nivel; varios separados por comas (opcional)
+max_items = 60
 ```
 
+- **Tu nivel:** sin `target`, la búsqueda sigue `profile.level` (`junior` →
+  `Entry-level`, `mid` → `Mid-level`, `senior` → `Mid-level,Senior`…). Con
+  `any` llegan todos los niveles.
+- **Tus tecnologías:** `query = "@github"` busca, una por una, hasta cuatro
+  tecnologías predominantes o recurrentes de tus proyectos (lenguajes,
+  runtimes, frameworks y librerías; ver [github.md](github.md)). Hasta que haya
+  proyectos analizados no hace ninguna petición.
 - **Filtros:** `url` admite cualquier filtro documentado (`employment_type=Intern`,
   `exclude_worldwide`, `timezone`, `sort`…). `country` incluye también las
   ofertas abiertas a todo el mundo. Sin `url` se usa `country=PE`.

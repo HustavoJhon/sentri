@@ -481,6 +481,7 @@ fn execute(app: &Sentri, effect: Effect, config_path: &str, tx: &UnboundedSender
         }
         onboarding @ (Effect::SaveOnboarding { .. }
         | Effect::CheckGitHub(_)
+        | Effect::Locate
         | Effect::RestartOnboarding) => execute_onboarding(app, config_path, onboarding, tx),
     }
 }
@@ -508,6 +509,11 @@ fn execute_onboarding(app: Sentri, config_path: &str, effect: Effect, tx: Unboun
             tokio::spawn(async move {
                 let lookup = app.lookup_github(&name).await;
                 let _ = tx.send(Msg::GitHubChecked(name, lookup));
+            });
+        }
+        Effect::Locate => {
+            tokio::spawn(async move {
+                let _ = tx.send(Msg::Located(Box::new(app.locate().await)));
             });
         }
         Effect::RestartOnboarding => {

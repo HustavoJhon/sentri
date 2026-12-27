@@ -128,5 +128,7 @@ async fn cached_github_languages_favor_matching_open_source() {
         "{:?}",
         rust.2
     );
-    assert_eq!(list[0].0, "Contribute to a rust CLI");
+    // Only what happens in the home city ranks above it.
+    assert_eq!(list[0].0, "Community night");
+    assert_eq!(list[1].0, "Contribute to a rust CLI");
 }

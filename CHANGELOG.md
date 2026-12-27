@@ -15,11 +15,24 @@ The first published release is `v0.10.0`.
 ### Added
 
 - Himalayas connector (`kind = "himalayas"`): remote jobs filtered by country
-  and seniority. New configurations include entry-level software and data
-  jobs, and internships, open to Peru.
+  and seniority. New configurations search jobs open to Peru with the main
+  technologies of your GitHub projects (`query = "@github"`), software jobs
+  and internships.
+- Developer level (`profile.level`, `sentri level`, the setup wizard or
+  Settings): jobs for your level rank higher, distant ones lower, and
+  Himalayas searches follow it.
+- `sentri locate` and Ctrl-L in the setup wizard suggest where you are from
+  your GitHub profile, the connection and the time zone. Nothing is looked up
+  or saved unless you ask.
+- hack0.dev listing for Cusco.
 
 ### Changed
 
+- Events in your city weigh three times more (`scoring.home_city` 15 → 45),
+  "Cuzco" and "Cusco" are the same city, and in-person events outside your
+  region of the world lose points unless travel is covered.
+- Your GitHub technologies count twice in jobs (`scoring.stack_jobs`).
+- Events that already took place sink to the bottom (`scoring.event_passed`).
 - The Devpost source is on in new configurations and asks for the newest
   hackathons instead of the ones about to close. In an existing `config.toml`,
   remove its `enabled = false`.

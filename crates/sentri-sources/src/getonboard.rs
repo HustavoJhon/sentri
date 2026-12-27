@@ -162,6 +162,19 @@ fn monthly_usd(attributes: &Value) -> Option<Salary> {
     })
 }
 
+/// Level the job asks for, by the ids the API lists at `/seniorities`.
+fn seniority(attributes: &Value) -> Option<&'static str> {
+    let id = attributes.get("seniority")?.get("data")?.get("id")?;
+    Some(match id.as_u64()? {
+        1 => "entry-level",
+        2 => "junior",
+        3 => "semi-senior",
+        4 => "senior",
+        5 => "expert",
+        _ => return None,
+    })
+}
+
 fn job(
     item: &Value,
     source_name: &str,
@@ -259,6 +272,7 @@ fn job(
     if let Some(category) = text(a, "category_name") {
         o.tags.push(category.to_lowercase());
     }
+    o.tags.extend(seniority(a).map(str::to_owned));
     if countries
         .iter()
         .any(|c| c.eq_ignore_ascii_case("peru") || c.eq_ignore_ascii_case("perú"))
@@ -293,6 +307,16 @@ mod tests {
             content: sentri_core::ContentKind::Opportunity,
             stance: None,
         }
+    }
+
+    #[test]
+    fn reads_the_published_seniority() {
+        let level =
+            |id: u64| seniority(&json!({"seniority": {"data": {"id": id, "type": "seniority"}}}));
+        assert_eq!(level(2), Some("junior"));
+        assert_eq!(level(4), Some("senior"));
+        assert_eq!(level(99), None);
+        assert_eq!(seniority(&json!({})), None);
     }
 
     #[test]

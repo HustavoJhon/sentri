@@ -84,6 +84,22 @@ pub enum Command {
     /// Open the setup wizard again the next time the interface starts.
     /// Saved answers are kept and prefilled.
     Onboarding,
+    /// Suggest where you are, from your GitHub profile, the network and the
+    /// system time zone. Changes nothing without `--save` or `--city`.
+    /// Asks get.geojs.io, which sees your IP address like any site.
+    Locate {
+        /// Save the suggestion as your location.
+        #[arg(long)]
+        save: bool,
+        /// Save this city instead of the suggested one.
+        #[arg(long, value_name = "CITY")]
+        city: Option<String>,
+    },
+    /// Show or set your level as a developer, used to rank jobs.
+    Level {
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(sentri_core::Level::NAMES))]
+        level: Option<String>,
+    },
     /// Re-apply the current news stance rules to stored news (dry run by
     /// default). Manual edits, likes, saves and notes are never changed.
     ReclassifyNews {

@@ -20,6 +20,9 @@ home_city = "Cusco"
 country = "Peru"
 country_code = "PE"       # ISO 3166-1 alpha-2; adds "Peru" and "Perú" to matching
 # region = "Cusco"
+# Your level as a developer: any, trainee, junior, mid, senior or lead. Jobs
+# that ask for it rank higher and distant ones lower.
+level = "any"
 # timezone = "America/Lima"   # default: your system time zone
 location_aliases = ["Perú", "Cusco, Peru", "Lima"]  # Latin America is [discovery] regional
 preferred_modalities = ["online", "hybrid"]
@@ -82,7 +85,7 @@ topics = []
 # Rule weights (see docs/configuration.md). Omitted values use defaults.
 [scoring]
 # travel = 12
-# home_city = 15
+# home_city = 45
 
 [http]
 timeout_secs = 20
@@ -246,6 +249,15 @@ url = "https://hack0.dev/eventos"
 category = "event"
 max_items = 10
 
+# The same directory by city (/ciudad/<city>): events in Cusco are few, and
+# the general listing can miss them.
+[[sources]]
+name = "hack0-cusco"
+kind = "hack0"
+url = "https://hack0.dev/ciudad/cusco"
+category = "event"
+max_items = 10
+
 # dev.events lists meetups and conferences per country; robots.txt allows it
 # and each listing embeds schema.org events, so one request reads them all.
 # Use /conferences/SA/PE for conferences only.
@@ -288,29 +300,30 @@ max_items = 50
 # Himalayas: public remote-jobs API (no key), filtered by country and level.
 # Its terms ask to open the job on Himalayas and name it as the source (SENTRI
 # does both) and not to forward jobs to other job sites. A country filter
-# includes jobs open to the whole world. `target` is the level (Entry-level,
-# Mid-level, Senior…; several separated by commas) and `query` the search
-# terms. Gigs training AI models are left out. See docs/sources.md.
+# includes jobs open to the whole world. Without `target` it follows
+# `profile.level`; set it to fix the levels (Entry-level, Mid-level, Senior…,
+# separated by commas). `query` has the search terms (several separated by
+# `|`), or "@github" to search with the main technologies of your projects.
+# Gigs training AI models are left out. See docs/sources.md.
 [[sources]]
-name = "himalayas-software-junior"
+name = "himalayas-github"
 kind = "himalayas"
 url = "https://himalayas.app/jobs/api/search?country=PE"
-target = "Entry-level"
+query = "@github"
+max_items = 60
+
+[[sources]]
+name = "himalayas-software"
+kind = "himalayas"
+url = "https://himalayas.app/jobs/api/search?country=PE"
 query = "software developer"
 max_items = 40
 
 [[sources]]
-name = "himalayas-data-junior"
-kind = "himalayas"
-url = "https://himalayas.app/jobs/api/search?country=PE"
-target = "Entry-level"
-query = "data"
-max_items = 20
-
-[[sources]]
 name = "himalayas-internships"
 kind = "himalayas"
-url = "https://himalayas.app/jobs/api/search?country=PE&employment_type=Intern"
+url = "https://himalayas.app/jobs/api/search?country=PE&employment_type=Intern&seniority=Entry-level"
+query = "software|data"
 max_items = 40
 
 # Luma: copy "Add iCal Subscription" from any public Luma calendar page.
