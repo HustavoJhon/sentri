@@ -80,6 +80,10 @@ pub enum Command {
         /// Rebuild the checkout as it is, without `git pull`.
         #[arg(long)]
         no_pull: bool,
+        /// What `[updates] auto = true` runs when the interface opens: update
+        /// if there is something new, clean up, print nothing.
+        #[arg(long, hide = true, conflicts_with_all = ["check", "no_pull"])]
+        background: bool,
     },
     /// Free disk space: build files over `updates.max_build_gb`, old cached
     /// images, old copies of the configuration and a large log. Your data

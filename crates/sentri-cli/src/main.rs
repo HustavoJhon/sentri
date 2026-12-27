@@ -1,5 +1,6 @@
 //! `sentri` binary entry point.
 
+mod autoupdate;
 mod calendar;
 mod clean;
 mod cli;
@@ -43,11 +44,17 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some(Command::Update {
+            background: true, ..
+        }) => {
+            init_logging(LogTarget::File(paths::data_dir().join("sentri.log")));
+            autoupdate::background(&config_path)
+        }
         Some(Command::Clean { check, all }) => {
             init_logging(LogTarget::Stderr);
             clean::run(&config_path, check, all)
         }
-        Some(Command::Update { check, no_pull }) => {
+        Some(Command::Update { check, no_pull, .. }) => {
             init_logging(LogTarget::Stderr);
             update::run(&config_path, check, !no_pull)
         }
@@ -89,9 +96,16 @@ async fn main() -> Result<()> {
                 .map(|c| c.database_path().with_file_name("sentri.log"));
             init_logging(log.map_or(LogTarget::Discard, LogTarget::File));
             let app = open(&config_path).await?;
-            sentri_tui::run(app, config_path.display().to_string())
+            if app.config().updates.auto {
+                autoupdate::start(&config_path);
+            }
+            let result = sentri_tui::run(app, config_path.display().to_string())
                 .await
-                .context("TUI failed")
+                .context("TUI failed");
+            if let Some(message) = autoupdate::take_message() {
+                println!("{message}");
+            }
+            result
         }
     }
 }
