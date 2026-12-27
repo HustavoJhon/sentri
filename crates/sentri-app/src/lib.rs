@@ -16,6 +16,7 @@ pub mod image_source;
 pub mod images;
 pub mod keys;
 pub mod links;
+pub mod locate;
 pub mod opensource;
 pub mod paths;
 pub mod profile;
@@ -36,6 +37,7 @@ pub use gcal::{Connection, GoogleStatus, GoogleSyncReport, Published, SyncTrigge
 pub use github::{ProjectsView, SyncMode, SyncReport, TokenCheck, TokenStatus};
 pub use images::{ImageError, Thumbnail};
 pub use links::{AddLinkError, AddOutcome, LinkOverrides};
+pub use locate::{Basis, Clues, Place};
 pub use opensource::{OpenSourceView, OssScope, OssSyncReport, Scored};
 pub use profile::{GitHubProfile, GitHubSignals, Lookup};
 pub use ranking::{Ranked, rank};

@@ -84,6 +84,25 @@ fn android_property() -> Option<String> {
     valid(zone).then(|| zone.to_owned())
 }
 
+/// ISO code of the only country that uses `zone` as its main zone, from the
+/// system's own time zone table. `None` where there is no table (Windows).
+pub fn country(zone: &str) -> Option<&'static str> {
+    let table = std::fs::read_to_string("/usr/share/zoneinfo/zone.tab").ok()?;
+    country_in(&table, zone)
+}
+
+fn country_in(table: &str, zone: &str) -> Option<&'static str> {
+    table
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .find_map(|line| {
+            let mut columns = line.split('\t');
+            let code = columns.next()?;
+            (columns.nth(1)? == zone).then_some(code)
+        })
+        .and_then(sentri_core::country::normalize_code)
+}
+
 fn detect_from(tz: Option<&str>, localtime: &Path) -> Option<String> {
     let from_env = tz
         .map(|t| t.trim().trim_start_matches(':'))
@@ -100,6 +119,15 @@ fn detect_from(tz: Option<&str>, localtime: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_zone_tells_its_country() {
+        let table =
+            "# comment\nPE\t-1203-07703\tAmerica/Lima\nES\t+4024-00341\tEurope/Madrid\tmainland\n";
+        assert_eq!(country_in(table, "America/Lima"), Some("PE"));
+        assert_eq!(country_in(table, "Europe/Madrid"), Some("ES"));
+        assert_eq!(country_in(table, "UTC"), None);
+    }
 
     #[test]
     fn accepts_iana_shapes_only() {

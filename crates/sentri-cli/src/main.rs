@@ -4,6 +4,7 @@ mod calendar;
 mod cli;
 mod doctor;
 mod github;
+mod locate;
 mod output;
 mod update;
 
@@ -53,6 +54,15 @@ async fn main() -> Result<()> {
                 println!("Backup: {}", backup.display());
             }
             Ok(())
+        }
+        Some(Command::Locate { save, city }) => {
+            init_logging(LogTarget::Stderr);
+            let app = open(&config_path).await?;
+            locate::run(&app, &config_path, save, city).await
+        }
+        Some(Command::Level { level }) => {
+            init_logging(LogTarget::Stderr);
+            locate::level(&config_path, level)
         }
         Some(command) => {
             init_logging(LogTarget::Stderr);
@@ -238,6 +248,8 @@ async fn run(app: &Sentri, command: Command) -> Result<()> {
         Command::Config(_)
         | Command::Terminal
         | Command::Onboarding
+        | Command::Locate { .. }
+        | Command::Level { .. }
         | Command::Doctor
         | Command::Update { .. } => {
             unreachable!("handled before opening the database")
