@@ -80,7 +80,7 @@ Fuentes: [Firecrawl](https://www.firecrawl.dev/blog/google-search-json-api-alter
 | **RSS/Atom genérico** | RSS 2.0, Atom, JSON Feed | No | ✅ | Base para blogs, portales de becas (muchos son WordPress: `/feed`), universidades, comunidades. |
 | **GitHub** | REST v3 / GraphQL v4 | Opcional (token) | ✅ | Búsqueda de repos e issues `good first issue`. Sin token: 10 req/min en *search*; con token: 30 req/min. Guardar solo metadatos. |
 | **Hacker News** | API oficial Firebase + Algolia HN Search | No | ✅ | Hilos *Who is hiring?*, *Show HN*. Sin límites publicados; ser conservador. |
-| **Devpost** | Sin API pública documentada *(verificar)* | — | 🟡 | El listado de hackathons usa un endpoint JSON interno no documentado. Revisar robots/ToS antes de usarlo; si no está permitido, `sentri add`. |
+| **Devpost** | Sin API pública documentada *(verificar)* | — | ✅ | Endpoint JSON no documentado, permitido por `robots.txt`; ver *Eventos, hackathons y competiciones*. |
 | **Luma** | iCal por calendario; API oficial solo para organizadores con plan de pago *(verificar)* | No (iCal) | ✅ | Suscribirse a los `.ics` de calendarios públicos de comunidades. Requiere conector **iCalendar**. |
 | **GDG / Google Developer Groups** | Plataforma Bevy (gdg.community.dev); feeds/iCal por capítulo *(verificar)* | No | 🟡 | GDG Cusco: si el capítulo expone iCal, usar conector iCalendar; si no, `sentri add`. |
 | **Eventbrite** | API oficial con token; la búsqueda pública de eventos fue retirada (2020) | Sí | 🟡 | Solo eventos por organizador/venue conocido. |
@@ -226,6 +226,7 @@ bloqueos o límites.
 |---|---|---|---|---|---|---|
 | **Get on Board** | Latinoamérica; remoto o presencial abierto a un país (`country_code`) | API JSON pública sin clave | Ver sección Get on Board; `robots.txt`: `use=reference`, `ai-train=no` | Enlace a la oferta | Una categoría por fuente | ✅ Activa (`kind = "getonboard"`) |
 | **Remotive** | Remoto mundial; cada oferta publica dónde se puede residir | API JSON pública sin clave (`remotive.com/api/remote-jobs`) | README oficial y aviso legal en cada respuesta: el acceso existe "so that developers can share our jobs further"; máx. ~4 peticiones/día; no reenviar a otros portales (Jooble, Google Jobs, LinkedIn…); no usar las ofertas para captar registros | **Enlazar a la URL de Remotive y mencionar Remotive** (SENTRI abre esa URL y muestra la plataforma) | Retraso de 24 h; la API gratuita devolvió 16 ofertas e ignoró `limit` y `category` (2026-11-29); sin ubicación de oficina | ✅ Activa (`kind = "remotive"`), 1 petición cada 6 h como mínimo |
+| **Himalayas** | Remoto mundial, filtrable por país y nivel | API JSON pública sin clave (`himalayas.app/jobs/api/search`) | Documentación y términos leídos el 2026-12-26: mostrar las ofertas solo en apps propias, no reenviarlas a otros portales, no mostrar ofertas vencidas | **Enlazar a la oferta en Himalayas y nombrarla como fuente** (SENTRI abre `applicationLink` sin cambios y muestra la plataforma) | 20 ofertas por página; SENTRI lee 3 como máximo | ✅ Activa (`kind = "himalayas"`) |
 | **Arbeitnow** | Europa (sobre todo Alemania) | API JSON pública sin clave | Pide enlazar a Arbeitnow; uso comercial con tarifa. Sus términos generales licencian solo "transitory viewing" y prohíben copiar o espejar el contenido | Enlace a Arbeitnow | Ambigüedad sobre guardar ofertas localmente | 🟡 En evaluación: pendiente de confirmación escrita; no implementado |
 | **Jooble** | Por país (`pe.jooble.org`, …) | REST `POST jooble.org/api/{clave}`, clave por país, 100 peticiones/día gratis | Los *API Terms of Use* no están publicados donde se pudo leer; los términos del sitio prohíben bots y copiar para republicar | No documentada | Cobertura real de Perú sin confirmar | ⏸ Pendiente de autorización escrita (uso personal, almacenamiento local y visualización) |
 | **LinkedIn** | Mundial | Solo *Job Posting API* (para **publicar**, partners aprobados) | "We are currently not accepting new partnerships"; el User Agreement §8.2 prohíbe scraping y bots; `robots.txt` prohíbe el acceso automatizado sin permiso expreso | — | Sin API de lectura | ⏸ Pendiente de una vía oficial autorizada |
@@ -268,6 +269,30 @@ max_items = 50
 - **Elegibilidad:** "Americas, LATAM" está abierta a Perú; "USA" no (resta
   relevancia: "Only open to USA"); "Worldwide" está abierta a todos; una lista
   vacía queda desconocida.
+
+### Himalayas
+
+```toml
+[[sources]]
+name = "himalayas-software-junior"
+kind = "himalayas"
+url = "https://himalayas.app/jobs/api/search?country=PE"
+target = "Entry-level"          # nivel; varios separados por comas (opcional)
+query = "software developer"    # búsqueda (opcional)
+max_items = 40
+```
+
+- **Filtros:** `url` admite cualquier filtro documentado (`employment_type=Intern`,
+  `exclude_worldwide`, `timezone`, `sort`…). `country` incluye también las
+  ofertas abiertas a todo el mundo. Sin `url` se usa `country=PE`.
+- **Niveles:** `Entry-level`, `Mid-level`, `Senior`, `Manager`, `Director`,
+  `Executive`.
+- **Entrenamiento de IA:** las tareas de etiquetar o evaluar datos se excluyen
+  (`ai_training=hide`) salvo que la `url` fije otro valor.
+- **Mapeo:** `locationRestrictions` → `work_from` (lista vacía = todo el mundo),
+  salario y periodo publicados, `Intern` → prácticas, `Volunteer` →
+  voluntariado y `expiryDate` → fecha límite, para que las ofertas vencidas
+  bajen en el ranking.
 
 ### JobSpy — descartado
 
@@ -374,7 +399,7 @@ SENTRI **no verifica hechos** y por eso no existe la etiqueta "verificada":
 | **Luma** | iCal por calendario (`webcal://api.lu.ma/ics/get?entity=calendar&id=cal-…`, botón *Add iCal Subscription*). Endpoint no documentado oficialmente pero ofrecido por Luma para suscribirse. La API pública (`public-api.luma.com`) es solo para calendarios propios con Luma Plus. | No | ✅ `kind = "luma"` (probado: 190 eventos, 2 futuros). Páginas de evento con JSON-LD → `sentri add` funciona. |
 | **Meetup** | iCal por grupo `https://www.meetup.com/<grupo>/events/ical/`. La API GraphQL requiere OAuth y Meetup Pro. | No (iCal) | ✅ `kind = "meetup"` (probado con Rust NYC; zonas horarias con horario de verano resueltas). |
 | **GDG / Bevy** (`gdg.community.dev`) | Sin API pública ni feed; `robots.txt` prohíbe `/api/`. La página del capítulo enlaza eventos y cada página de evento publica JSON-LD `Event`. | No | ✅ `kind = "gdg"`: 1 página de capítulo + máx. 10 páginas de evento por ejecución. GDG Cusco probado (hoy solo tiene eventos pasados; se descartan). |
-| **Devpost** | `devpost.com/api/hackathons` (JSON usado por la propia web, **no documentado**). `robots.txt` lo permite y los Términos no prohíben el acceso automatizado (solo la automatización de votos). Los feeds `.atom`/`.rss` devuelven 406. | No | 🟡 `kind = "devpost"`, **desactivado por defecto**; probado (20 hackathons con plazo, premios, temas y organizador). Páginas de hackathon con JSON-LD `Hackathon` → `sentri add`. |
+| **Devpost** | `devpost.com/api/hackathons` (JSON usado por la propia web, **no documentado**). `robots.txt` lo permite y los Términos no prohíben el acceso automatizado (solo la automatización de votos). Los feeds `.atom`/`.rss` devuelven 406. | No | 🟡 `kind = "devpost"`, **activo por defecto** desde 2026-12-26; probado (40 hackathons con plazo, premios, temas y organizador; 40 es el máximo por petición, los más recientes primero). Páginas de hackathon con JSON-LD `Hackathon` → `sentri add`. |
 | **HackerRank** | `robots.txt` prohíbe `/rest/` y `/contests/` a bots. Sin API pública de concursos. | — | ❌ Solo `sentri add` (se guarda la URL; completar con `E`). |
 | **Kaggle** | API oficial `GET /api/v1/competitions/list` (401 sin credenciales). | Sí: `username:key` de `kaggle.json` o token de API | 🟡 `kind = "kaggle"` con `token_env`; probado con servidor simulado, **no contra la API real** (sin credenciales). |
 | **Eventbrite** | La búsqueda pública de la API se retiró (`/v3/events/search/` → 404, comprobado). `robots.txt` bloquea `/rss/` y `/atom/`. La API solo lista eventos de organizadores con token privado. | Sí | ❌ Sin conector; `sentri add` con la URL del evento. |
