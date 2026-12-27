@@ -31,6 +31,7 @@ The first published release is `v0.10.0`.
   stay. The filter panel and `--language` change it for one list.
 - `title_keywords` in a source keeps only the items whose title has one of
   those words.
+- "Gratis hasta el 27 de diciembre" in a title is read as the deadline.
 - Developer level (`profile.level`, `sentri level`, the setup wizard or
   Settings): jobs for your level rank higher, distant ones lower, and
   Himalayas searches follow it.
