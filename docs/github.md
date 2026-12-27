@@ -1,12 +1,15 @@
 # GitHub
 
-La sección **GitHub** de la TUI (y `sentri github …` en la CLI) tiene cinco
+La sección **GitHub** de la TUI (y `sentri github …` en la CLI) tiene seis
 pestañas:
 
 - **My Projects** — *Repos · Stack · Insights*: tus repositorios, las
   tecnologías detectadas, tu perfil técnico (lo que el feed usa para
   recomendarte oportunidades, ver [Matching](#matching-de-oportunidades)) y
   recomendaciones con evidencia.
+- **Explore**: proyectos por descubrir — para ti, los que más estrellas
+  ganaron esta semana o este mes, y los parecidos a tus repositorios
+  ([más abajo](#explore)).
 - **Open Source**: los proyectos que marcas con estrella o sigues en SENTRI,
   su actividad, sus releases y sugerencias ([más abajo](#open-source)).
 - **Contributions**: issues abiertos a contribuciones (*good first issue*,
@@ -323,7 +326,8 @@ El filtro usa la sintaxis de la búsqueda global: palabras (prefijo),
 `"frase exacta"`, `tech:docker`, `lang:rust`, `tag:cli`, `title:`, `desc:`, y
 `is:active|occasional|inactive|archived|fork|private|new|pending`.
 
-En **Open Source** y **Contributions** cambian algunas teclas (configurables
+En **Explore** las teclas están [más abajo](#explore). En **Open Source** y
+**Contributions** cambian algunas teclas (configurables
 como el resto, ver [tui.md](tui.md)):
 
 | Tecla | Open Source | Contributions |
@@ -345,6 +349,53 @@ Filtros de **Contributions**: `owner:`, `repo:`, `label:`, `lang:`, `tech:`,
 `title:`, `updated:7d`, `created:30d` e
 `is:unassigned|gfi|help-wanted|saved|dismissed|noted|match|following|starred`
 o la clase de actividad del proyecto.
+
+## Explore
+
+Cuatro listas; `f` pasa de una a otra (en la CLI, `--list`):
+
+| Lista | Qué muestra | Orden |
+|---|---|---|
+| **For you** | Lo que encaja con tus repositorios, tecnologías o intereses | Puntos, con sus motivos |
+| **This week** | GitHub Trending semanal, general y de tus 3 lenguajes principales | Estrellas ganadas en la semana |
+| **This month** | Igual, del mes | Estrellas ganadas en el mes |
+| **Like yours** | Proyectos parecidos a uno de tus repositorios, diciendo a cuál y en qué | El más parecido a cada repositorio tuyo, por turnos |
+
+`Enter` u `o` abren el proyecto, `s` lo sigue (pasa a Open Source, con su
+actividad y releases), `d` lo oculta, `/` filtra y `r` actualiza.
+
+**Parecidos.** De cada repositorio tuyo público, propio y con un push en el
+último año se toman sus *topics* y los frameworks, librerías y bases de datos
+detectados. Se descartan los genéricos (`open-source`, `learning`…) y pesan
+menos los que valen para cualquiera (`cli`, `web`) o que ya usas en 3 o más
+repositorios. Con ellos se hacen como mucho 8 búsquedas (`topic:tui
+topic:ratatui`, con 10 estrellas y un push en 180 días como mínimo). Los
+repositorios **privados o excluidos nunca se usan**: sus *topics* viajarían en
+la búsqueda. Si un repositorio tuyo no recibe parecidos, ponle *topics* en
+GitHub: es lo que más ayuda.
+
+**Puntos de For you:**
+
+| Motivo | Puntos |
+|---|---|
+| Parecido a un repositorio tuyo | según lo compartido, máx. 40 |
+| Escrito en uno de tus 3 lenguajes principales / en otro tuyo | 25 / 15 |
+| Usa una tecnología tuya (recurrente / nueva / otra) | 15 / 10 / 8, máx. 30 |
+| Nombra uno de tus intereses (`[[profile.interests]]`) | 10, máx. 20 |
+| Tiene *topics* que se repiten en 3 o más proyectos que marcaste con estrella o sigues | 5 cada uno, máx. 15 |
+| 1000 estrellas o más | 5 |
+| En tendencia esta semana / este mes | 10 / 5 |
+
+La popularidad suma, pero sola no basta: sin nada en común contigo un proyecto
+no sale en For you. Hay como mucho 3 proyectos por repositorio tuyo.
+
+**De dónde salen las estrellas ganadas.** La API de GitHub solo da el total, y
+su `robots.txt` cierra a los programas las páginas semanal y mensual de
+Trending. SENTRI lee los ficheros JSON que publica a diario
+[isboyjc/github-trending-api](https://github.com/isboyjc/github-trending-api)
+(MIT) en `raw.githubusercontent.com`. Es un proyecto de un tercero: si deja de
+actualizarse más de 7 días, SENTRI lo avisa en vez de mostrar datos viejos
+como actuales, y conserva lo último que leyó.
 
 ## Open Source
 
@@ -442,6 +493,8 @@ marcaste se borran a los 30 días sin volver a verse; tus marcas y notas no.
 
 | Qué | Frecuencia automática | Coste |
 |---|---|---|
+| Explore: tendencias | cada 12 h (al abrir una de las tres pestañas) | hasta 8 ficheros de `raw.githubusercontent.com`; sin cuota |
+| Explore: parecidos | cada 12 h | ≤ 8 búsquedas (cuota de búsqueda) |
 | Estrellas | cada 12 h (al abrir una pestaña Open Source) | 1 petición por 100, con `If-None-Match` (304 sin cambios) |
 | Actividad de proyectos seguidos | cada 24 h o tras un push | 3 peticiones (4 si no tiene estrella) |
 | Actividad del resto con estrella | cada 7 días o tras un push | 3 peticiones; como mucho 20 proyectos por sincronización |
@@ -453,7 +506,8 @@ marcaste se borran a los 30 días sin volver a verse; tus marcas y notas no.
 - Las peticiones van en serie (sin concurrencia), como pide GitHub.
 - La cuota *core* es compartida con My Projects: se para con una reserva de
   10 peticiones y lo pendiente sigue en la siguiente sincronización. La cuota
-  de búsqueda se registra aparte y se deja 1 de reserva.
+  de búsqueda se registra aparte y se deja 1 de reserva. Se renueva cada
+  minuto: si falta, Explore y Contributions esperan una vez a que lo haga.
 - Ante un límite (403/429 con `x-ratelimit-remaining: 0`, o `retry-after`) se
   respeta el momento indicado: hasta entonces ni la sincronización automática
   ni `r` vuelven a pedir, y la cabecera dice a qué hora se puede reintentar.
@@ -465,7 +519,7 @@ marcaste se borran a los 30 días sin volver a verse; tus marcas y notas no.
 ## CLI
 
 ```sh
-sentri github sync [--scope mine|open-source|contributions|all] [--list-only]
+sentri github sync [--scope mine|explore|open-source|contributions|all] [--list-only]
 sentri github auth status [--check] | set [--no-verify] | remove
 sentri github repos [--sort activity|pushed|stars|updated|created|name] [consulta…]
 sentri github stack                              # incluye los niveles del perfil
@@ -473,6 +527,7 @@ sentri github exclude|include repo <owner/name>
 sentri github exclude|include tech <nombre>
 sentri github exclusions
 sentri github insights
+sentri github explore [--list for-you|week|month|similar] [--limit N] [consulta…]
 sentri github open-source [--sort activity|release|starred|stars|name] [consulta…]   # alias: oss
 sentri github issues [--sort score|updated|created|repo] [consulta…]
 sentri github suggest
@@ -496,6 +551,9 @@ Migración 0010: `github_oss_repos` (proyectos de otros y su actividad),
 `github_stars`, `github_tracking` (seguir/ignorar/nota), `github_issues`
 (caché de búsqueda), `github_issue_marks` (guardado/descartado/nota) y
 `github_sync_resources` (estado por recurso y cuota de búsqueda).
+
+Migración 0013: `github_explore` (últimas tendencias y parecidos, en JSON;
+es una caché).
 
 Migración 0012: `github_exclusions` (repositorios y tecnologías excluidos
 por cuenta) y `github_match_profile` (el perfil por niveles en JSON).

@@ -12,7 +12,7 @@ queda en tu equipo.
 | Progreso del onboarding | `config.toml` (`[onboarding]`) | `completed`, `step` y `startup_animation`. |
 | Copias de seguridad | `config.toml.bak-AAAAMMDD-HHMMSS`, junto al original | Una antes del primer cambio de cada sesión del asistente y una por cada guardado en Settings. Bórralas cuando quieras. |
 | Perfil público de GitHub | `~/.cache/sentri/github-<usuario>.json` | Respuesta pública de `GET /users/<usuario>`, 24 h. |
-| Lenguajes, *topics* y tecnologías de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` y la tabla `github_match_profile` | Solo nombres, niveles y nombres de tus repositorios, para el ranking; se calcula en local y no se envía a ningún servicio. |
+| Lenguajes, *topics* y tecnologías de GitHub | `~/.cache/sentri/github-<usuario>-signals.json` y la tabla `github_match_profile` | Solo nombres, niveles y nombres de tus repositorios, para el ranking; se calcula en local. Para buscar issues y proyectos parecidos (GitHub › Contributions y Explore) se envían a la búsqueda de GitHub algunos lenguajes, tecnologías y *topics* de tus repositorios; Explore usa solo los de repositorios públicos y nunca envía sus nombres. |
 | Tus repositorios (GitHub › My Projects) | Base de datos, tablas `github_*` | Metadatos públicos (o privados, si lo autorizas), análisis, fotos diarias de estrellas/forks/issues, estado de sincronización y ETags. Ningún token. |
 | Proyectos con estrella, su actividad e issues para contribuir | Base de datos, tablas `github_*` (0010) | Datos públicos de GitHub y tus decisiones locales (seguir, ignorar, guardar, descartar, notas). Nada de esto se envía a GitHub. |
 | Token de GitHub (opcional) | Llavero del sistema (`sentri github auth set`) o la variable de entorno que nombra `token_env` | SENTRI no lo copia a ningún fichero, base de datos ni log, y no lo muestra. `sentri github auth remove` lo borra del llavero. |
@@ -36,7 +36,8 @@ Solo a **GitHub**, y solo si escribes un usuario:
   My Projects.
 - Al sincronizar My Projects, por cada repositorio que cambió: árbol de
   ficheros, lenguajes, releases, pull requests abiertos, actividad semanal y
-  hasta 8 manifiestos (`raw.githubusercontent.com`). Detalle en
+  hasta 8 manifiestos (`raw.githubusercontent.com`). Las listas de tendencias
+  se descargan de ahí mismo y tampoco llevan datos tuyos. Detalle en
   [github.md](github.md).
 - Al sincronizar Open Source: tu lista pública de estrellas
   (`/users/<usuario>/starred`) y, por proyecto, releases, actividad semanal e
@@ -44,6 +45,9 @@ Solo a **GitHub**, y solo si escribes un usuario:
 - Al sincronizar Contributions: hasta 8 búsquedas de issues con tus
   lenguajes y nombres de repositorios públicos (`/search/issues`); nunca tu
   ubicación ni tus intereses.
+- Al sincronizar Explore: hasta 8 búsquedas de proyectos con *topics*,
+  tecnologías y lenguajes de tus repositorios públicos
+  (`/search/repositories`); nunca sus nombres, los privados ni tus intereses.
 - La descarga del avatar desde el dominio de imágenes de GitHub.
 
 Sin token son peticiones anónimas a datos públicos: **sin token, sin

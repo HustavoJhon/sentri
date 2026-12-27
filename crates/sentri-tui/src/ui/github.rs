@@ -34,6 +34,10 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
     ])
     .areas(inner);
     frame.render_widget(Paragraph::new(tab_line(gh.tab, theme)), tabs);
+    if gh.tab == Tab::Explore {
+        super::github_explore::render(frame, overview, body, state, theme);
+        return;
+    }
     if !gh.tab.my_projects() {
         let projects = gh.tab == Tab::OpenSource;
         super::github_oss::render(frame, overview, body, state, projects, theme);
@@ -64,14 +68,14 @@ pub fn render(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
         Tab::Repos => repos(frame, body, state, view, theme),
         Tab::Stack => stack(frame, body, &state.github, view, theme),
         Tab::Insights => insights(frame, body, gh, view, theme),
-        Tab::OpenSource | Tab::Contributions => {}
+        Tab::Explore | Tab::OpenSource | Tab::Contributions => {}
     }
 }
 
 fn tab_line(current: Tab, theme: &Theme) -> Line<'static> {
     let mut spans = vec![Span::styled("My Projects ", theme.muted())];
     for tab in Tab::ALL {
-        if tab == Tab::OpenSource {
+        if tab == Tab::Explore {
             spans.push(Span::styled("│ ", theme.muted()));
         }
         let style = if tab == current {
