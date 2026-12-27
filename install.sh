@@ -1150,6 +1150,8 @@ build_from_source() {
         dir="$tmp_dir/src"
         install_source="$REPO_URL"
     fi
+    # Before building: the checkout may move on meanwhile.
+    install_commit=$(git -C "$dir" rev-parse HEAD 2>/dev/null) || install_commit=""
     row info "build" "cargo build --release --locked (Rust $rust_version) in $(tilde "$dir")"
     note "Cargo's own output follows; the first build takes a few minutes."
     test_hold building
@@ -1182,6 +1184,7 @@ write_receipt() {
         printf 'bin=%s\n' "$3"
         printf 'target=%s\n' "${target:-}"
         printf 'source=%s\n' "$install_source"
+        printf 'commit=%s\n' "$install_commit"
         printf 'path_files=%s\n' "$path_changed_files"
         printf 'installed_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     } >"$file.tmp" 2>/dev/null && mv "$file.tmp" "$file" 2>/dev/null
@@ -1190,6 +1193,7 @@ write_receipt() {
 run_install() {
     built_bin=""
     install_source=""
+    install_commit=""
 
     # ---- 2. system check
     stage "System check"

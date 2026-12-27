@@ -324,6 +324,7 @@ function Write-Receipt([string]$method, [string]$version, [string]$bin, [string]
         "bin=$bin",
         "target=$Target",
         "source=$source",
+        "commit=$script:InstallCommit",
         'path_files=',
         "path_user=$([int]$pathAdded)",
         "installed_at=$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))"
@@ -572,6 +573,14 @@ function Build-FromSource([string]$work) {
         if ($LASTEXITCODE -ne 0) { Fail $E_DOWNLOAD 'git clone failed' 'Check your connection and that the tag exists.' }
         $script:InstallSource = "https://github.com/$SentriRepo.git"
     }
+    # Before building: the checkout may move on meanwhile.
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $head = & {
+            $ErrorActionPreference = 'Continue' # not a repository: no commit, no error
+            & git -C $dir rev-parse HEAD 2>$null
+        }
+        if ($LASTEXITCODE -eq 0) { $script:InstallCommit = $head }
+    }
     Row info 'build' "cargo build --release --locked in $(Tilde $dir)"
     Note "Cargo's own output follows; the first build takes a few minutes."
     Push-Location -LiteralPath $dir
@@ -616,6 +625,7 @@ function Test-Runs([string]$exe) {
 
 function Invoke-Install {
     $script:InstallSource = ''
+    $script:InstallCommit = ''
     Stage 'System check'
     $arch = $env:PROCESSOR_ARCHITECTURE
     if ($env:PROCESSOR_ARCHITEW6432) { $arch = $env:PROCESSOR_ARCHITEW6432 }
