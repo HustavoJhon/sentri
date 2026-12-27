@@ -65,6 +65,8 @@ pub struct Receipt {
     /// Shell startup files the installer edited.
     pub path_files: Vec<PathBuf>,
     pub installed_at: String,
+    /// Commit it was built from, for checkouts.
+    pub commit: String,
 }
 
 impl Receipt {
@@ -90,6 +92,7 @@ impl Receipt {
                         .map(PathBuf::from)
                         .collect();
                 }
+                "commit" => value.clone_into(&mut r.commit),
                 "installed_at" => value.clone_into(&mut r.installed_at),
                 _ => {}
             }
@@ -323,7 +326,7 @@ fn shell_quote(s: &str) -> String {
     }
 }
 
-fn human_bytes(n: u64) -> String {
+pub fn human_bytes(n: u64) -> String {
     #[allow(clippy::cast_precision_loss)]
     let f = n as f64;
     if n >= 1 << 20 {

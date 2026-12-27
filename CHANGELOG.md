@@ -14,6 +14,13 @@ The first published release is `v0.10.0`.
 
 ### Added
 
+- Automatic updates for installations built from a checkout
+  (`[updates] auto = true`, off by default): opening SENTRI fetches the
+  branch, installs new commits in the background and uses them from the next
+  start. Uncommitted changes and diverged branches are never touched.
+- `sentri clean` frees the checkout's build files above
+  `updates.max_build_gb` (5), old cached images, old copies of the
+  configuration and a large log. Automatic updates run it too.
 - Himalayas connector (`kind = "himalayas"`): remote jobs filtered by country
   and seniority. New configurations search jobs open to Peru with the main
   technologies of your GitHub projects (`query = "@github"`), software jobs

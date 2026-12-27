@@ -284,6 +284,7 @@ sentri backup ~/backups/sentri.db
 | `sentri config init/path/check` | Manages and validates the configuration. |
 | `sentri doctor` | Checks the installation: binary, PATH, other copies, configuration and data; prints how to update or uninstall. |
 | `sentri update` | Updates SENTRI the way it was installed; keeps configuration, database and cache. |
+| `sentri clean` | Frees disk space (build files over 5 GB, old images and copies); `--check` only shows it. Your data is kept. |
 | `sentri backup FILE` | Consistent copy of the database. |
 
 </details>

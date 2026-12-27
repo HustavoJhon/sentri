@@ -382,6 +382,26 @@ impl Default for DaemonConfig {
     }
 }
 
+/// Automatic updates and cleaning.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct UpdatesConfig {
+    /// Look for a new version each time the interface opens and install it
+    /// in the background. Only for installations built from a checkout.
+    pub auto: bool,
+    /// The checkout's build files are deleted above this size.
+    pub max_build_gb: u64,
+}
+
+impl Default for UpdatesConfig {
+    fn default() -> Self {
+        Self {
+            auto: false,
+            max_build_gb: 5,
+        }
+    }
+}
+
 /// One configured source instance.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -437,6 +457,7 @@ pub struct Config {
     pub scoring: Weights,
     pub http: HttpConfig,
     pub daemon: DaemonConfig,
+    pub updates: UpdatesConfig,
     pub ui: UiConfig,
     pub github: GitHubConfig,
     pub calendar: CalendarConfig,

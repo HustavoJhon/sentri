@@ -370,6 +370,36 @@ Actualizar nunca toca la configuración, la base de datos, la caché ni las
 credenciales; las migraciones de la base de datos conservan tus datos. Las
 rutas de Linux son las mismas que en todas las versiones anteriores.
 
+### Actualización automática
+
+Con `auto = true` en `[updates]`, cada vez que abres SENTRI un proceso aparte
+hace `git fetch` de la rama actual del clon (sin pedir claves; los
+repositorios públicos de GitHub se leen por HTTPS), avanza solo con
+*fast-forward*, recompila con prioridad baja si hay un commit sin instalar y
+limpia. SENTRI abre sin esperar: la versión nueva se usa la próxima vez que lo
+abras, y al salir te avisa.
+
+- Si el clon tiene cambios sin commit, o commits propios que divergen de
+  GitHub, no toca nada y lo dice al salir.
+- Si un commit no compila, conservas la versión anterior y no se reintenta
+  hasta que haya otro. El detalle queda en `~/.local/share/sentri/update.log`.
+- Instala el código de esa rama sin revisión: actívalo solo si confías en
+  quien puede publicar en ella.
+
+### Limpiar espacio
+
+```sh
+sentri clean --check   # muestra qué borraría
+sentri clean           # lo borra
+sentri clean --all     # borra toda la compilación, pese lo que pese
+```
+
+Borra `target/` del clon si pasa de `max_build_gb` y no hay una compilación en
+marcha, las imágenes en caché de más de 30 días o por encima de 200 MB, las
+copias automáticas de `config.toml` salvo las 5 últimas y el registro si pasa
+de 1 MB. Nunca toca la base de datos, la configuración ni tus respaldos. Tras
+borrar `target/`, la siguiente compilación empieza de cero y tarda más.
+
 ## Desinstalar
 
 ```sh
