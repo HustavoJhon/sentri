@@ -150,6 +150,7 @@ mod tests {
             category: None,
             tags: vec![],
             max_items: 30,
+            max_age_days: None,
             token: None,
             content: sentri_core::ContentKind::News,
             stance: None,

@@ -36,6 +36,7 @@ fn spec(config: &SourceConfig) -> SourceSpec {
         category: config.category,
         tags: config.tags.clone(),
         max_items: config.max_items,
+        max_age_days: config.max_age_days,
         token,
         content: config.content,
         stance: config.stance,
@@ -82,6 +83,7 @@ pub fn draft_config(d: &crate::settings::SourceDraft) -> Result<SourceConfig, St
         },
         tags: Vec::new(),
         max_items: 50,
+        max_age_days: None,
         token_env: None,
         content: if d.content == "news" {
             sentri_core::ContentKind::News

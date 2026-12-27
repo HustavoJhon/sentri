@@ -530,6 +530,7 @@ BEGIN:VEVENT\nDTSTART:20270101T000000Z\nSUMMARY:Unsafe\nURL:javascript:alert(1)\
             category: None,
             tags: vec![],
             max_items: 10,
+            max_age_days: None,
             token: None,
             content: sentri_core::ContentKind::Opportunity,
             stance: None,

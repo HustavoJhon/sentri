@@ -427,6 +427,10 @@ pub struct SourceConfig {
     pub tags: Vec<String>,
     #[serde(default = "default_max_items")]
     pub max_items: usize,
+    /// Skip items published more than this many days ago (feeds that mix
+    /// new announcements with old ones).
+    #[serde(default)]
+    pub max_age_days: Option<u32>,
     /// Name of the environment variable holding a token, never the token.
     #[serde(default)]
     pub token_env: Option<String>,
@@ -699,6 +703,11 @@ impl Config {
                     "source {name:?}: max_items must be between 1 and 500"
                 )));
             }
+            if source.max_age_days == Some(0) {
+                return Err(ConfigError::Invalid(format!(
+                    "source {name:?}: max_age_days must be at least 1"
+                )));
+            }
         }
         if !["compact", "comfortable", "detailed"].contains(&self.ui.density.as_str()) {
             return Err(ConfigError::Invalid(
@@ -808,6 +817,7 @@ mod tests {
             "[[sources]]\nname = \"a\"\nkind = \"ical\"\nurl = \"webcal:/nohost\"",
             "[[sources]]\nname = \"a\"\nkind = \"nope\"",
             "[[sources]]\nname = \"a\"\nkind = \"rss\"\nmax_items = 0",
+            "[[sources]]\nname = \"a\"\nkind = \"rss\"\nurl = \"https://a.example/f\"\nmax_age_days = 0",
             "[daemon]\ninterval_minutes = 1",
             "[keys]\nlike = \"s\"",
             "[keys]\nsave = \"j\"",

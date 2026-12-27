@@ -3,7 +3,7 @@
 //! Connectors form a closed set (an enum): adding one means adding a variant,
 //! which keeps dispatch simple and avoids boxed async traits.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 use sentri_core::{Category, ContentKind, Opportunity, SourceKind, Stance, classify};
 use thiserror::Error;
 
@@ -37,6 +37,8 @@ pub struct SourceSpec {
     pub category: Option<Category>,
     pub tags: Vec<String>,
     pub max_items: usize,
+    /// Items published longer ago than this are skipped.
+    pub max_age_days: Option<u32>,
     /// Secret token, already read from the environment. Never logged.
     pub token: Option<String>,
     /// Whether the source publishes opportunities or news.
@@ -154,21 +156,21 @@ impl Connector {
             Self::Peruanos(c) => {
                 let (items, validators) = c.fetch_conditional(http, now, validators).await?;
                 return Ok(Incremental {
-                    items: Some(self.finish_all(items)),
+                    items: Some(self.finish_all(items, now)),
                     validators,
                 });
             }
             Self::Hack0(c) => {
                 let (items, validators) = c.fetch_conditional(http, now, validators).await?;
                 return Ok(Incremental {
-                    items: Some(self.finish_all(items)),
+                    items: Some(self.finish_all(items, now)),
                     validators,
                 });
             }
             Self::DevEvents(c) => {
                 let (items, validators) = c.fetch_conditional(http, now, validators).await?;
                 return Ok(Incremental {
-                    items: Some(self.finish_all(items)),
+                    items: Some(self.finish_all(items, now)),
                     validators,
                 });
             }
@@ -181,7 +183,7 @@ impl Connector {
         };
         match fetched {
             Ok((items, validators)) => Ok(Incremental {
-                items: Some(self.finish_all(items)),
+                items: Some(self.finish_all(items, now)),
                 validators,
             }),
             Err(SourceError::Fetch(FetchError::NotModified)) => Ok(Incremental {
@@ -192,10 +194,11 @@ impl Connector {
         }
     }
 
-    fn finish_all(&self, items: Vec<Opportunity>) -> Vec<Opportunity> {
+    fn finish_all(&self, items: Vec<Opportunity>, now: DateTime<Utc>) -> Vec<Opportunity> {
         let spec = self.spec();
         items
             .into_iter()
+            .filter(|o| recent(o, spec.max_age_days, now))
             .take(spec.max_items)
             .map(|o| finish(o, spec))
             .collect()
@@ -223,7 +226,15 @@ impl Connector {
             Self::Remotive(c) => c.fetch(http, now).await?,
             Self::Himalayas(c) => c.fetch(http, now).await?,
         };
-        Ok(self.finish_all(items))
+        Ok(self.finish_all(items, now))
+    }
+}
+
+/// Whether an item is within `max_age_days`. Undated items are kept.
+fn recent(o: &Opportunity, max_age_days: Option<u32>, now: DateTime<Utc>) -> bool {
+    match (max_age_days, o.dates.published_at) {
+        (Some(days), Some(published)) => now - published <= Duration::days(days.into()),
+        _ => true,
     }
 }
 
@@ -246,6 +257,7 @@ fn finish(mut o: Opportunity, spec: &SourceSpec) -> Opportunity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sentri_core::CanonicalUrl;
 
     fn spec(kind: SourceKind) -> SourceSpec {
         SourceSpec {
@@ -257,10 +269,23 @@ mod tests {
             category: None,
             tags: Vec::new(),
             max_items: 10,
+            max_age_days: None,
             token: None,
             content: ContentKind::Opportunity,
             stance: None,
         }
+    }
+
+    #[test]
+    fn old_items_are_skipped_only_when_asked() {
+        let now = Utc::now();
+        let url = CanonicalUrl::parse("https://a.example/x").unwrap();
+        let mut o = Opportunity::new(SourceKind::Rss, "a", "https://a.example/x", &url, "x", now);
+        assert!(recent(&o, Some(30), now), "undated");
+        o.dates.published_at = Some(now - Duration::days(31));
+        assert!(!recent(&o, Some(30), now));
+        assert!(recent(&o, Some(31), now));
+        assert!(recent(&o, None, now));
     }
 
     #[test]
