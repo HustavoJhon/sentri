@@ -127,9 +127,10 @@ impl FeedView {
     }
 
     /// Whether the language of the profile applies: discovery views and news.
-    /// Personal lists show everything you put in them.
+    /// Personal lists show everything you put in them, and projects are
+    /// described in English whatever language you read.
     pub const fn follows_language(self) -> bool {
-        self.content().is_some() || matches!(self, Self::All)
+        (self.content().is_some() && !matches!(self, Self::OpenSource)) || matches!(self, Self::All)
     }
 
     /// Whether only items matching your projects or interests are shown.
