@@ -65,6 +65,8 @@ The first published release is `v0.10.0`.
 
 ### Changed
 
+- The sidebar groups its sections under headings, colors each icon like its
+  category, marks the current section with a bar and dims the empty ones.
 - Events in your city weigh three times more (`scoring.home_city` 15 → 45),
   "Cuzco" and "Cusco" are the same city, and in-person events outside your
   region of the world lose points unless travel is covered.
@@ -88,6 +90,8 @@ The first published release is `v0.10.0`.
 
 ### Fixed
 
+- Clicking the sidebar while it is scrolled (short terminals) opens the
+  section under the pointer.
 - `sentri.exe` built from source no longer needs the Visual C++
   Redistributable: the C runtime is linked in (`.cargo/config.toml`). The
   v0.10.0 Windows download was already built this way.

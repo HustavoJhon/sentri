@@ -103,6 +103,21 @@ impl Section {
         }
     }
 
+    /// Heading the section is listed under; the first ones need none.
+    pub const fn group(self) -> Option<&'static str> {
+        match self {
+            Self::Dashboard | Self::Feed(FeedView::Discover | FeedView::News) => None,
+            Self::Calendar
+            | Self::Feed(
+                FeedView::Recommended | FeedView::Saved | FeedView::Liked | FeedView::Applied,
+            ) => Some("For you"),
+            Self::GitHub | Self::Feed(FeedView::History) | Self::Sources | Self::Settings => {
+                Some("Workspace")
+            }
+            Self::Feed(_) => Some("Opportunities"),
+        }
+    }
+
     /// Single-width Unicode icon (no Nerd Fonts required).
     pub const fn icon(self) -> &'static str {
         match self {
@@ -712,9 +727,11 @@ impl Msg {
 }
 
 /// Screen areas from the last frame, used for mouse hit-testing.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HitAreas {
     pub sidebar: Rect,
+    /// Section on each row inside the sidebar; `None` for headings.
+    pub sidebar_rows: Vec<Option<usize>>,
     pub list: Rect,
     /// Rows each list item occupies.
     pub item_height: u16,
@@ -1945,7 +1962,8 @@ impl State {
             MouseEventKind::Down(_) if self.hit.sidebar.contains(at) => {
                 let row = usize::from(at.y.saturating_sub(self.hit.sidebar.y + 1));
                 self.focus = Focus::Sidebar;
-                return self.go_to(row);
+                let section = self.hit.sidebar_rows.get(row).copied().flatten();
+                return section.map_or_else(Vec::new, |i| self.go_to(i));
             }
             MouseEventKind::Down(_) if self.hit.list.contains(at) => {
                 let height = self.hit.item_height.max(1);

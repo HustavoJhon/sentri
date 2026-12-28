@@ -20,6 +20,7 @@ mod github_oss;
 mod highlight;
 mod history;
 pub mod image;
+mod nav;
 mod onboarding;
 mod popups;
 mod profile;
@@ -30,24 +31,22 @@ mod widgets;
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Paragraph};
 use sentri_core::{PriceFilter, SortOrder};
 
 use sentri_app::keys::KeyAction;
 
-use crate::state::{Focus, Level, Section, State};
+use crate::state::{Level, Section, State};
 use crate::theme::Theme;
-use widgets::panel;
+use nav::{RAIL_WIDTH, SIDEBAR_WIDTH};
 
-const SIDEBAR_WIDTH: u16 = 24;
 const WIDE: u16 = 110;
 const MEDIUM: u16 = 80;
 /// Below `MEDIUM`, a rail of section keys and icons keeps navigation
 /// visible down to this width.
 const NARROW: u16 = 60;
-const RAIL_WIDTH: u16 = 7;
 
 /// Draws the whole interface.
 pub fn draw(frame: &mut Frame, state: &mut State, theme: &Theme) {
@@ -93,7 +92,9 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
     let s = &state.overview.stats;
     let mut spans = vec![
         Span::styled(" ◉ SENTRI ", theme.badge(theme.p.orange)),
-        Span::styled(format!("  {}", state.current().label()), theme.title()),
+        Span::raw("  "),
+        nav::icon(theme, state.current()),
+        Span::styled(format!(" {}", state.current().label()), theme.title()),
     ];
     if let Some(text) = &state.query.text {
         spans.push(Span::styled(format!("  /{text}"), theme.accent()));
@@ -119,7 +120,8 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &State, theme: &Theme) {
         ),
     ])
     .right_aligned();
-    frame.render_widget(Paragraph::new(Line::from(spans)), area);
+    let style = Style::new().bg(theme.p.bg0_h);
+    frame.render_widget(Paragraph::new(Line::from(spans)).style(style), area);
     if area.width >= MEDIUM {
         frame.render_widget(Paragraph::new(right), area);
     }
@@ -232,12 +234,12 @@ fn draw_body(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme) {
     let main = if area.width >= MEDIUM && state.ui.show_sidebar {
         let [sidebar, main] =
             Layout::horizontal([Constraint::Length(SIDEBAR_WIDTH), Constraint::Min(0)]).areas(area);
-        draw_sidebar(frame, sidebar, state, theme);
+        nav::draw_sidebar(frame, sidebar, state, theme);
         main
     } else if area.width >= NARROW && state.ui.show_sidebar {
         let [rail, main] =
             Layout::horizontal([Constraint::Length(RAIL_WIDTH), Constraint::Min(0)]).areas(area);
-        draw_rail(frame, rail, state, theme);
+        nav::draw_rail(frame, rail, state, theme);
         main
     } else {
         state.hit.sidebar = Rect::default();
@@ -284,123 +286,6 @@ fn fit(text: &str, width: usize) -> String {
     let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
     out.push('…');
     out
-}
-
-/// Key shown next to section `i` (1…9, then 0).
-fn section_key(i: usize) -> String {
-    match i {
-        0..=8 => format!("{}", i + 1),
-        9 => "0".into(),
-        _ => " ".into(),
-    }
-}
-
-/// Narrow sidebar: section key and icon only, current section highlighted.
-fn draw_rail(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme) {
-    let items: Vec<ListItem> = Section::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, section)| {
-            let unsaved = *section == Section::Settings && state.settings.is_dirty();
-            let icon_style = if unsaved {
-                theme.warn()
-            } else {
-                Style::new().fg(theme.p.aqua)
-            };
-            ListItem::new(Line::from(vec![
-                Span::styled(section_key(i), theme.muted()),
-                Span::styled(section.icon(), icon_style),
-            ]))
-        })
-        .collect();
-    let list = List::new(items)
-        .block(panel(theme, "", state.focus == Focus::Sidebar))
-        .highlight_style(
-            Style::new()
-                .fg(theme.p.yellow)
-                .bg(theme.p.bg1)
-                .add_modifier(Modifier::BOLD),
-        );
-    let mut list_state = ListState::default().with_selected(Some(state.section));
-    frame.render_stateful_widget(list, area, &mut list_state);
-    state.hit.sidebar = area;
-}
-
-fn draw_sidebar(frame: &mut Frame, area: Rect, state: &mut State, theme: &Theme) {
-    let items: Vec<ListItem> = Section::ALL
-        .iter()
-        .enumerate()
-        .map(|(i, section)| {
-            let key = section_key(i);
-            let count = match section {
-                Section::Feed(view) => state
-                    .overview
-                    .counts
-                    .iter()
-                    .find(|(v, _)| v == view)
-                    .map(|(_, n)| *n)
-                    .filter(|n| *n > 0),
-                _ => None,
-            };
-            let mut count = count.map(|n| {
-                if n > 999 {
-                    "999+".to_owned()
-                } else {
-                    n.to_string()
-                }
-            });
-            // Unsaved settings stay marked wherever you are.
-            let unsaved = *section == Section::Settings && state.settings.is_dirty();
-            if unsaved {
-                count = Some("●".to_owned());
-            }
-            // Room after "1 ◆ " inside the bordered, padded panel; some
-            // icons (⚡) take two columns.
-            let icon_width = Span::raw(section.icon()).width();
-            let room = usize::from(SIDEBAR_WIDTH.saturating_sub(4 + 3)).saturating_sub(icon_width);
-            let count_width = count.as_ref().map_or(0, |c| c.chars().count() + 1);
-            let label = fit(section.label(), room.saturating_sub(count_width));
-            let gap = room.saturating_sub(label.chars().count() + count_width);
-            let mut spans = vec![
-                Span::styled(format!("{key} "), theme.muted()),
-                Span::styled(
-                    format!("{} ", section.icon()),
-                    Style::new().fg(theme.p.aqua),
-                ),
-                Span::raw(label),
-            ];
-            if let Some(count) = count {
-                spans.push(Span::raw(" ".repeat(gap + 1)));
-                spans.push(Span::styled(
-                    count,
-                    if unsaved { theme.warn() } else { theme.muted() },
-                ));
-            }
-            ListItem::new(Line::from(spans))
-        })
-        .collect();
-    let list = List::new(items)
-        .block(panel(theme, "", state.focus == Focus::Sidebar))
-        .highlight_style(
-            Style::new()
-                .fg(theme.p.yellow)
-                .bg(theme.p.bg1)
-                .add_modifier(Modifier::BOLD),
-        );
-    // Sections need 23 rows; the profile card takes what is left.
-    let profile_height = match area.height {
-        34.. => profile::FULL_HEIGHT,
-        28.. => profile::COMPACT_HEIGHT,
-        _ => 0,
-    };
-    let [nav, profile] =
-        Layout::vertical([Constraint::Min(0), Constraint::Length(profile_height)]).areas(area);
-    let mut list_state = ListState::default().with_selected(Some(state.section));
-    frame.render_stateful_widget(list, nav, &mut list_state);
-    state.hit.sidebar = nav;
-    if profile_height > 0 {
-        profile::render(frame, profile, state, theme);
-    }
 }
 
 /// Key currently bound to `action` (custom shortcuts included).
@@ -995,16 +880,43 @@ mod tests {
         let rows: Vec<&str> = screen.lines().collect();
         let row = |label: &str| rows.iter().find(|r| r.contains(label)).copied().unwrap();
         assert!(
-            row("Jobs").contains("Jobs          49 │"),
+            row("Jobs").contains("Jobs           49 │"),
             "{}",
             row("Jobs")
         );
         assert!(row("Hackathons").contains(" 7 │"), "{}", row("Hackathons"));
         assert!(
-            row("Call for").contains("Call for Spea… 3 │"),
+            row("Call for").contains("Call for Speak… 3 │"),
             "{}",
             row("Call for")
         );
+    }
+
+    #[test]
+    fn clicks_reach_the_section_under_the_pointer() {
+        use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+        // Tall enough for headings; then so short that the menu scrolls.
+        for (height, label) in [(60, "GitHub"), (12, "Calendar")] {
+            let mut state = State {
+                section: Section::ALL.len() - 1,
+                ..State::default()
+            };
+            let screen = render(140, height, &mut state);
+            assert_eq!(screen.contains("Opportunities ─"), height == 60, "{screen}");
+            let click = |row: usize| MouseEvent {
+                kind: MouseEventKind::Down(MouseButton::Left),
+                column: 5,
+                row: u16::try_from(row).unwrap(),
+                modifiers: KeyModifiers::NONE,
+            };
+            let row_of = |text: &str| screen.lines().position(|l| l.contains(text)).unwrap();
+            if height == 60 {
+                state.on_mouse(click(row_of("Opportunities ─")));
+                assert_eq!(state.current(), Section::Settings, "headings do nothing");
+            }
+            state.on_mouse(click(row_of(label)));
+            assert_eq!(state.current().label(), label, "{screen}");
+        }
     }
 
     #[test]
@@ -1031,7 +943,7 @@ mod tests {
 
         let screen = render(140, 32, &mut state);
         assert!(
-            screen.contains("Settings       ● │"),
+            screen.contains("Settings        ● │"),
             "sidebar marker\n{screen}"
         );
         state.on_key(key('q'));
@@ -1370,9 +1282,9 @@ mod tests {
         let screen = render(64, 24, &mut state);
         assert_eq!(state.hit.sidebar.width, RAIL_WIDTH);
         let rows: Vec<&str> = screen.lines().collect();
-        assert!(rows.iter().any(|r| r.starts_with("│ 1◆")), "{screen}");
+        assert!(rows.iter().any(|r| r.starts_with("│ 1 ◆")), "{screen}");
         assert!(
-            rows.iter().any(|r| r.starts_with("│ 7⚡")),
+            rows.iter().any(|r| r.starts_with("│ 7 ⚡")),
             "wide icons fit: {screen}"
         );
         let screen = render(58, 24, &mut state);

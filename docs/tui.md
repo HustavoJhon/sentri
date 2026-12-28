@@ -77,8 +77,10 @@ Ratón: rueda para desplazarse, clic para seleccionar, segundo clic abre detalle
 
 ## Secciones
 
-La barra lateral muestra cuántos elementos tiene cada sección, y la barra de
-estado los atajos de la sección actual (con tus atajos personalizados).
+La barra lateral agrupa las secciones (*Opportunities*, *For you* y *Workspace*)
+y muestra cuántos elementos tiene cada una; las vacías salen atenuadas. Los
+títulos de grupo aparecen cuando caben junto a todas las secciones. La barra de
+estado muestra los atajos de la sección actual (con tus atajos personalizados).
 
 | Sección | Contenido |
 |---|---|
