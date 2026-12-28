@@ -184,7 +184,8 @@ tags = ["programming"]
 max_items = 30
 
 # Open source projects that gained most stars on GitHub this week. `query` is
-# "weekly" or "monthly", optionally with a language ("weekly rust"). GitHub ›
+# "weekly" (with the main languages of your repositories too), "monthly", or
+# one language ("weekly rust"). GitHub ›
 # Explore has the full lists and the projects similar to yours.
 [[sources]]
 name = "github-trending"
@@ -192,7 +193,7 @@ kind = "github"
 target = "trending"
 query = "weekly"
 category = "open_source"
-max_items = 25
+max_items = 100
 
 [[sources]]
 name = "github-good-first-issues"

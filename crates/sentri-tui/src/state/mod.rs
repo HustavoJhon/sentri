@@ -898,27 +898,36 @@ impl State {
         self.message = Some((text.into(), level));
     }
 
+    fn natural_order(&self) -> Option<SortOrder> {
+        match self.current() {
+            Section::Feed(view) => SortOrder::natural(view),
+            _ => None,
+        }
+    }
+
     fn go_to(&mut self, index: usize) -> Vec<Effect> {
         if index >= Section::ALL.len() || index == self.section {
             return Vec::new();
         }
+        let applied = self.natural_order();
         self.section = index;
         self.selected = 0;
         self.detail_open = false;
         self.detail_scroll = 0;
         self.loading = true;
-        // Call for Speakers is a deadline list unless the user sorted it;
-        // the automatic order does not follow you to other sections.
+        // Some sections have their own order (Call for Speakers: deadline;
+        // Open Source: stars this week) unless the user sorted; it does not
+        // follow you to other sections.
         if let Some(previous) = self.auto_sort.take()
-            && self.query.sort == SortOrder::Deadline
+            && Some(self.query.sort) == applied
         {
             self.query.sort = previous;
         }
-        if self.current() == Section::Feed(FeedView::CallForSpeakers)
+        if let Some(order) = self.natural_order()
             && self.query.sort == SortOrder::Relevance
         {
             self.auto_sort = Some(SortOrder::Relevance);
-            self.query.sort = SortOrder::Deadline;
+            self.query.sort = order;
         }
         if self.current() == Section::GitHub {
             // Reads SQLite only; a sync runs in the background if due.
@@ -1192,6 +1201,7 @@ impl State {
                 self.items = vec![Ranked {
                     item: *item,
                     relevance: sentri_core::Relevance::default(),
+                    stars_week: None,
                 }];
                 self.selected = 0;
                 self.detail_open = true;
@@ -2486,6 +2496,7 @@ mod tests {
     fn ranked(id: i64) -> Ranked {
         let url = CanonicalUrl::parse(&format!("https://x.example/{id}")).unwrap();
         Ranked {
+            stars_week: None,
             item: FeedItem {
                 id: OpportunityId(id),
                 opportunity: Opportunity::new(
@@ -3086,6 +3097,19 @@ mod tests {
         s.go_to(cfs);
         assert_eq!(s.query.sort, SortOrder::Deadline);
         assert_eq!(s.filters_to_remember().sort, SortOrder::Relevance);
+        // Open Source starts with the week's most starred, also on its own.
+        let open_source = Section::ALL
+            .iter()
+            .position(|x| *x == Section::Feed(FeedView::OpenSource))
+            .unwrap();
+        s.go_to(open_source);
+        assert_eq!(s.query.sort, SortOrder::Trending);
+        assert_eq!(s.filters_to_remember().sort, SortOrder::Relevance);
+        s.go_to(1);
+        assert_eq!(s.query.sort, SortOrder::Relevance);
+        s.query.sort = SortOrder::Newest;
+        s.go_to(open_source);
+        assert_eq!(s.query.sort, SortOrder::Newest, "your choice wins");
 
         let mut quiet = State::default();
         quiet.restore_filters(FeedQuery::default());

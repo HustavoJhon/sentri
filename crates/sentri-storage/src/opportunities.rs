@@ -852,7 +852,8 @@ fn push_order(qb: &mut QueryBuilder<Sqlite>, q: &FeedQuery, now: DateTime<Utc>) 
             | SortOrder::Relevance
             | SortOrder::Interests
             | SortOrder::Location
-            | SortOrder::Technology,
+            | SortOrder::Technology
+            | SortOrder::Trending,
         ) => " ORDER BY o.discovered_at DESC, o.id DESC",
     };
     qb.push(order);

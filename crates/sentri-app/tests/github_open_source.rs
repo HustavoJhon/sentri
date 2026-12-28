@@ -440,7 +440,7 @@ fn trending(items: &[(&str, &str, &str)]) -> String {
         .map(|(name, language, gained)| {
             format!(
                 r#"{{"url": "https://github.com/{name}", "language": "{language}",
-                "description": "A tool", "stars": "9,000", "addStars": "{gained}"}}"#
+                "description": "A fast tool for the terminal that works with all of your files", "stars": "9,000", "addStars": "{gained}"}}"#
             )
         })
         .collect();
@@ -628,4 +628,53 @@ async fn explore_stops_before_spending_the_search_quota() {
         view.picks.iter().any(|p| p.similar.is_some()),
         "results of the previous searches are kept"
     );
+}
+
+#[tokio::test]
+async fn the_open_source_view_shows_the_week_of_explore_in_the_same_order() {
+    use sentri_core::{FeedQuery, FeedView, SortOrder};
+    let server = MockServer::start().await;
+    mount_trending(&server).await;
+    Mock::given(path("/search/repositories"))
+        .respond_with(json(&search_result(), 9))
+        .mount(&server)
+        .await;
+    let config = Config::parse(
+        "[profile]\nlanguage = \"spanish\"\n[github]\nusername = \"me\"\n[[sources]]\nname = \"week\"\nkind = \"github\"\n\
+         target = \"trending\"\nquery = \"weekly\"\n",
+        Path::new("test"),
+    )
+    .unwrap();
+    let app = Sentri::with_store(config, Store::in_memory().await.unwrap(), true).unwrap();
+    seed_radar(&app).await;
+    app.sync_open_source_with(&api(&app, &server), OssScope::Explore)
+        .await
+        .unwrap();
+    let query = FeedQuery {
+        sort: SortOrder::Trending,
+        ..FeedQuery::view(FeedView::OpenSource)
+    };
+    let week = |items: Vec<sentri_app::Ranked>| -> Vec<(String, Option<u64>)> {
+        items
+            .into_iter()
+            .map(|r| (r.item.opportunity.title, r.stars_week))
+            .collect()
+    };
+    let expected = [
+        ("a/hot".to_owned(), Some(7_764)),
+        ("a/crab".to_owned(), Some(120)),
+    ];
+    // Projects are described in English: the language to read does not hide them.
+    let first = app.feed(&query).await.unwrap().remove(0).item.opportunity;
+    assert_eq!(
+        sentri_core::Language::detect(&first.title, first.summary.as_deref()),
+        Some(sentri_core::Language::English)
+    );
+    assert_eq!(week(app.feed(&query).await.unwrap()), expected);
+    // Collecting soon after reuses the lists instead of downloading them.
+    let requests = server.received_requests().await.unwrap().len();
+    let report = app.collect(Some("week")).await.remove(0);
+    assert_eq!(report.result, Ok((2, 0)));
+    assert_eq!(server.received_requests().await.unwrap().len(), requests);
+    assert_eq!(week(app.feed(&query).await.unwrap()), expected);
 }

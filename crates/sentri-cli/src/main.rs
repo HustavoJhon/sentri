@@ -567,6 +567,10 @@ async fn list(app: &Sentri, view: FeedView, filters: &FeedArgs) -> Result<()> {
     if view == FeedView::Discover && !query.kinds.is_empty() {
         query.view = FeedView::All;
     }
+    // Open Source starts with the projects of the week, as in the interface.
+    if view == FeedView::OpenSource && query.sort == sentri_core::SortOrder::Relevance {
+        query.sort = sentri_core::SortOrder::Trending;
+    }
     let items = app.feed(&query).await?;
     print!("{}", output::feed(&items));
     Ok(())

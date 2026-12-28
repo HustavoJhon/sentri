@@ -211,6 +211,7 @@ fn header<'a>(theme: &Theme, r: &'a Ranked, width: usize) -> Vec<Line<'a>> {
             Style::new().fg(theme.p.yellow).add_modifier(Modifier::BOLD),
         )),
     ];
+    out.extend(card::week_stars(theme, r).map(Line::from));
     let author = &o.author;
     if !author.is_empty() {
         let mut spans = vec![Span::styled("by ", theme.muted())];

@@ -711,6 +711,8 @@ pub enum SortArg {
     Category,
     /// Grouped by source name, newest first in each.
     Source,
+    /// Most stars gained on GitHub this week first.
+    Trending,
 }
 
 /// `--source`: a connector kind or a configured source name.
@@ -753,6 +755,7 @@ impl From<SortArg> for SortOrder {
             SortArg::Location => Self::Location,
             SortArg::Category => Self::Category,
             SortArg::Source => Self::Source,
+            SortArg::Trending => Self::Trending,
         }
     }
 }

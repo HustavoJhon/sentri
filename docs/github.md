@@ -389,6 +389,11 @@ GitHub: es lo que más ayuda.
 La popularidad suma, pero sola no basta: sin nada en común contigo un proyecto
 no sale en For you. Hay como mucho 3 proyectos por repositorio tuyo.
 
+**En la vista Open Source del menú** aparece la misma lista de la semana, con
+las estrellas ganadas en cada tarjeta y en el mismo orden; debajo siguen los
+demás proyectos por relevancia. `S` cambia el orden. La llena la fuente
+`github-trending`, y también cada actualización de Explore.
+
 **De dónde salen las estrellas ganadas.** La API de GitHub solo da el total, y
 su `robots.txt` cierra a los programas las páginas semanal y mensual de
 Trending. SENTRI lee los ficheros JSON que publica a diario
