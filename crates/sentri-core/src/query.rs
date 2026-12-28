@@ -127,9 +127,10 @@ impl FeedView {
     }
 
     /// Whether the language of the profile applies: discovery views and news.
-    /// Personal lists show everything you put in them.
+    /// Personal lists show everything you put in them, and projects are
+    /// described in English whatever language you read.
     pub const fn follows_language(self) -> bool {
-        self.content().is_some() || matches!(self, Self::All)
+        (self.content().is_some() && !matches!(self, Self::OpenSource)) || matches!(self, Self::All)
     }
 
     /// Whether only items matching your projects or interests are shown.
@@ -373,11 +374,14 @@ pub enum SortOrder {
     Category,
     /// Grouped by source name (A–Z), newest first in each.
     Source,
+    /// Projects that gained most stars on GitHub this week first; the rest
+    /// follows by relevance.
+    Trending,
 }
 
 impl SortOrder {
     /// Order the sort cycles through.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Relevance,
         Self::Newest,
         Self::Soonest,
@@ -387,6 +391,7 @@ impl SortOrder {
         Self::Location,
         Self::Category,
         Self::Source,
+        Self::Trending,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -400,6 +405,7 @@ impl SortOrder {
             Self::Technology => "technology",
             Self::Category => "category",
             Self::Source => "source",
+            Self::Trending => "stars this week",
         }
     }
 
@@ -408,8 +414,17 @@ impl SortOrder {
     pub const fn by_score(self) -> bool {
         matches!(
             self,
-            Self::Relevance | Self::Interests | Self::Location | Self::Technology
+            Self::Relevance | Self::Interests | Self::Location | Self::Technology | Self::Trending
         )
+    }
+
+    /// The order a view starts with instead of relevance.
+    pub const fn natural(view: FeedView) -> Option<Self> {
+        match view {
+            FeedView::CallForSpeakers => Some(Self::Deadline),
+            FeedView::OpenSource => Some(Self::Trending),
+            _ => None,
+        }
     }
 
     #[must_use]

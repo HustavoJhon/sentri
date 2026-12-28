@@ -33,7 +33,7 @@ sin tocar tus respuestas. Detalle en [onboarding.md](onboarding.md).
 | `country_code` | Código ISO 3166-1 alfa-2 (`PE`, `MX`, `ES`…). Añade el nombre en inglés y el local del país a la comparación de lugares. |
 | `region` | Región o estado (opcional); cuenta como tu país. |
 | `level` | Tu nivel como desarrollador: `any` (por defecto), `trainee`, `junior`, `mid`, `senior` o `lead`. Los empleos de tu nivel suben, los de un nivel contiguo no cambian y los más lejanos bajan. También con `sentri level junior`. |
-| `language` | Idioma que quieres leer: `any` (por defecto), `spanish` o `english`. Las listas y sus contadores dejan fuera lo escrito claramente en el otro idioma. Lo que no se puede determinar (un nombre propio, un número de versión) y todo lo que guardaste se muestra siempre. También con `sentri language spanish`. |
+| `language` | Idioma que quieres leer: `any` (por defecto), `spanish` o `english`. Las listas y sus contadores dejan fuera lo escrito claramente en el otro idioma. Lo que no se puede determinar (un nombre propio, un número de versión) y todo lo que guardaste se muestra siempre, igual que la sección Open Source, donde casi todo se describe en inglés. También con `sentri language spanish`. |
 | `timezone` | Zona IANA (`America/Lima`). Vacío: la del sistema. Hoy se guarda y se muestra; las fechas siguen la hora local del sistema. |
 | `location_aliases` | Otros nombres que cuentan como "tu país/región". |
 | `preferred_modalities` | `online`, `in_person`, `hybrid`. |

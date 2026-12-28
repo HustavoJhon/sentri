@@ -486,6 +486,20 @@ impl Store {
         self.save_explore(account, "found", &found, now).await
     }
 
+    /// When the trending lists of `account` were read.
+    pub async fn github_trends_at(
+        &self,
+        account: &str,
+    ) -> Result<Option<DateTime<Utc>>, StorageError> {
+        let at: Option<i64> = sqlx::query_scalar(
+            "SELECT fetched_at FROM github_explore WHERE account = ? AND list = 'trending'",
+        )
+        .bind(account.to_ascii_lowercase())
+        .fetch_optional(&self.pool)
+        .await?;
+        opt_from_db(at, "github_explore.fetched_at")
+    }
+
     pub async fn github_trends(&self, account: &str) -> Result<Vec<Trend>, StorageError> {
         self.explore(account, "trending").await
     }

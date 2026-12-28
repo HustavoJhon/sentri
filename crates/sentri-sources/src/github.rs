@@ -137,8 +137,9 @@ fn trending_query(query: &str) -> Option<(Period, Option<&str>)> {
     Some((period, language))
 }
 
-/// A trending project as an opportunity.
-fn trend(t: &Trend, source_name: &str, now: DateTime<Utc>) -> Option<Opportunity> {
+/// A trending project as an opportunity. The stars gained are left out: they
+/// change every day, and what is stored does not.
+pub fn trend(t: &Trend, source_name: &str, now: DateTime<Utc>) -> Option<Opportunity> {
     let repo = &t.repo;
     let canonical = CanonicalUrl::parse(&repo.html_url).ok()?;
     let mut o = Opportunity::new(
@@ -150,10 +151,7 @@ fn trend(t: &Trend, source_name: &str, now: DateTime<Utc>) -> Option<Opportunity
         now,
     );
     o.category = Category::OpenSource;
-    let mut facts = vec![
-        format!("+{} stars {}", t.gained, t.period.label()),
-        format!("★ {}", repo.stars),
-    ];
+    let mut facts = vec![format!("★ {}", repo.stars)];
     facts.extend(repo.language.clone());
     o.summary = Some(format!(
         "{} — {}",
@@ -315,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn trending_projects_say_the_stars_they_gained() {
+    fn trending_projects_become_opportunities() {
         assert_eq!(trending_query("weekly"), Some((Period::Week, None)));
         assert_eq!(
             trending_query(" monthly  rust "),
@@ -338,10 +336,7 @@ mod tests {
         let o = trend(&t, "gh", Utc::now()).unwrap();
         assert_eq!(o.title, "a/tool");
         assert_eq!(o.category, Category::OpenSource);
-        assert_eq!(
-            o.summary.as_deref(),
-            Some("A tool — +300 stars this week · ★ 900 · Rust")
-        );
+        assert_eq!(o.summary.as_deref(), Some("A tool — ★ 900 · Rust"));
         assert_eq!(o.tags, ["trending", "rust"]);
     }
 

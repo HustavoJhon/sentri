@@ -51,9 +51,13 @@ pub fn feed(items: &[Ranked]) -> String {
             .deadline
             .map(|d| format!("  ⏳ {}", d.format("%Y-%m-%d")))
             .unwrap_or_default();
+        let gained = r
+            .stars_week
+            .map(|n| format!("  +{n} stars this week"))
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "{:>5}  {:>4}  {:<3}  {:<18}  {}{}  {}",
+            "{:>5}  {:>4}  {:<3}  {:<18}  {}{gained}{}  {}",
             r.item.id,
             r.relevance.score,
             o.source.badge(),

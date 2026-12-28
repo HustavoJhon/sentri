@@ -18,7 +18,10 @@ The first published release is `v0.10.0`.
   reasons), most stars gained this week or this month (GitHub Trending, also
   for your main languages) and similar to each of your repositories. Also
   `sentri github explore`. New configurations include the weekly list in the
-  Open Source view (`github` source, `target = "trending"`).
+  Open Source view (`github` source, `target = "trending"`), which starts
+  with the projects that gained most stars this week and says how many
+  (order "stars this week", `--sort trending`). That view ignores the language
+  preference, since most projects are described in English.
 - Automatic updates for installations built from a checkout
   (`[updates] auto = true`, off by default): opening SENTRI fetches the
   branch, installs new commits in the background and uses them from the next

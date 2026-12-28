@@ -28,6 +28,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chrono::{DateTime, Duration, Utc};
+use sentri_core::Opportunity;
 use sentri_core::github::contrib::{self, Match, MatchProfile, Relation};
 use sentri_core::github::explore::{self, Found, Period, Pick, Trend};
 use sentri_core::github::oss::{self, OssContext, RECENT_DAYS};
@@ -45,6 +46,11 @@ pub const STARS_REFRESH_HOURS: i64 = 12;
 pub const ISSUES_REFRESH_HOURS: i64 = 6;
 /// Trending and similar projects are read again after this many hours.
 pub const EXPLORE_REFRESH_HOURS: i64 = 12;
+/// Collecting reads the trending lists again after this many hours (they
+/// are published once a day).
+pub const TRENDS_REFRESH_HOURS: i64 = 6;
+/// Stars gained "this week" are not shown from lists older than this.
+pub const TRENDS_MAX_AGE_DAYS: i64 = 7;
 /// How long a sync waits for the search quota, which renews every minute.
 pub const SEARCH_WAIT_SECONDS: i64 = 65;
 /// Followed projects: activity checked again after this many hours.
@@ -590,7 +596,8 @@ impl Sentri {
         // A problem with one source does not stop the other.
         self.sync_similar(api, account, &explore::seeds(&projects, now), now, report)
             .await?;
-        trending
+        trending?;
+        self.share_trending(account, now).await
     }
 
     /// The lists of every language decide the result; the ones of your main
@@ -624,6 +631,101 @@ impl Sentri {
             .store()
             .save_github_trends(account, &trends, now)
             .await?)
+    }
+
+    /// The opportunities of a trending source: this week's list as Explore
+    /// shows it, read again when it is old. Both sections thus agree.
+    pub(crate) async fn collect_trending(
+        &self,
+        source: &str,
+        max_items: usize,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Opportunity>, AppError> {
+        let account = self.github_account().unwrap_or_default();
+        let fresh = self
+            .store()
+            .github_trends_at(&account)
+            .await?
+            .is_some_and(|t| now - t < Duration::hours(TRENDS_REFRESH_HOURS));
+        if !fresh {
+            let exclusions = self.store().github_exclusions(&account).await?;
+            let (projects, stack) = crate::github::analysis_input(
+                self.store().github_projects(&account).await?,
+                &exclusions,
+                now,
+            );
+            let profile = MatchProfile::build(&stack, &projects);
+            let mut report = OssSyncReport::default();
+            self.sync_trending(
+                &self.github_api().await,
+                &account,
+                &profile,
+                now,
+                &mut report,
+            )
+            .await?;
+        }
+        self.week_opportunities(&account, source, max_items, now)
+            .await
+    }
+
+    /// This week's trending projects as opportunities, most stars gained
+    /// first.
+    async fn week_opportunities(
+        &self,
+        account: &str,
+        source: &str,
+        max_items: usize,
+        now: DateTime<Utc>,
+    ) -> Result<Vec<Opportunity>, AppError> {
+        let mut week: Vec<Trend> = self.store().github_trends(account).await?;
+        week.retain(|t| t.period == Period::Week);
+        week.sort_by_key(|t| std::cmp::Reverse(t.gained));
+        let mut seen = BTreeSet::new();
+        Ok(week
+            .iter()
+            .filter(|t| seen.insert(t.repo.full_name.to_lowercase()))
+            .filter_map(|t| sentri_sources::github::trend(t, source, now))
+            .take(max_items)
+            .collect())
+    }
+
+    /// After an Explore sync, the Open Source view gets the same projects.
+    async fn share_trending(&self, account: &str, now: DateTime<Utc>) -> Result<(), AppError> {
+        let config = self.config();
+        let sources = config
+            .sources
+            .iter()
+            .filter(|s| s.enabled && crate::collect::follows_week(s));
+        for source in sources {
+            for item in self
+                .week_opportunities(account, &source.name, source.max_items, now)
+                .await?
+            {
+                self.store().upsert_opportunity(&item).await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stars gained this week by project URL; empty when the lists are old.
+    pub(crate) async fn week_stars(&self) -> Result<crate::ranking::WeekStars, AppError> {
+        let account = self.github_account().unwrap_or_default();
+        let current = self
+            .store()
+            .github_trends_at(&account)
+            .await?
+            .is_some_and(|t| Utc::now() - t <= Duration::days(TRENDS_MAX_AGE_DAYS));
+        let mut week = crate::ranking::WeekStars::new();
+        if current {
+            for t in self.store().github_trends(&account).await? {
+                if t.period == Period::Week {
+                    let gained = week.entry(t.repo.html_url.to_lowercase()).or_default();
+                    *gained = t.gained.max(*gained);
+                }
+            }
+        }
+        Ok(week)
     }
 
     async fn sync_similar(

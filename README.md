@@ -269,7 +269,7 @@ sentri backup ~/backups/sentri.db
 | `sentri edit ID` | Corrects or completes fields; `--set field=value` and `--reset field`. |
 | `sentri feed --view …` | Feed filtered by section: `discover`, `news`, `jobs`, `courses`, `events`, `hackathons`, `scholarships`, `volunteering`, `open-source`, `travel`… |
 | `sentri search …` | Searches as in the TUI (`org:`, `place:`, `tag:`, `tech:`, phrases) with the same filters as the feed. |
-| `sentri feed …` filters | `--search`, `--technology`, `--country`, `--region`, `--city`, `--remote`, `--global`, `--modality remote\|hybrid\|onsite\|global`, `--language spanish\|english\|any`, `--category`, `--kind`, `--status new\|read\|saved\|…\|upcoming`, `--source <kind or name>`, `--date`, `--from/--to YYYY-MM-DD`, `--sort relevance\|newest\|soonest\|deadline\|interests\|technology\|location\|category\|source`. They combine; invalid values list the valid ones. |
+| `sentri feed …` filters | `--search`, `--technology`, `--country`, `--region`, `--city`, `--remote`, `--global`, `--modality remote\|hybrid\|onsite\|global`, `--language spanish\|english\|any`, `--category`, `--kind`, `--status new\|read\|saved\|…\|upcoming`, `--source <kind or name>`, `--date`, `--from/--to YYYY-MM-DD`, `--sort relevance\|newest\|soonest\|deadline\|interests\|technology\|location\|category\|source\|trending`. They combine; invalid values list the valid ones. |
 | `sentri show ID` | Details and relevance explanation. |
 | `sentri like/save/dismiss ID` | Toggles an interaction. |
 | `sentri mark/unmark ID FLAG` | Status: `applied`, `enrolled`, `completed`, `interesting`… |

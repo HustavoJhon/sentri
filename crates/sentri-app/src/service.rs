@@ -187,6 +187,13 @@ impl Sentri {
         }
         let stack = self.feed_stack().await;
         let profile = self.personal_profile(&config, stack.is_some());
+        let week = if query.sort == sentri_core::SortOrder::Trending
+            || query.view == sentri_core::FeedView::OpenSource
+        {
+            self.week_stars().await?
+        } else {
+            crate::ranking::WeekStars::new()
+        };
         let mut ranker = Ranker::new(
             query,
             &Scorer {
@@ -197,7 +204,8 @@ impl Sentri {
                 stack: stack.as_ref(),
                 now,
             },
-        );
+        )
+        .with_week_stars(week);
         // Scored while read: only the items the result keeps stay in memory.
         self.store
             .for_each_item(&storage_query, now, |item| ranker.push(item))
@@ -289,7 +297,16 @@ impl Sentri {
             now: Utc::now(),
         };
         let relevance = scorer.score(&item.opportunity);
-        Ok(Ranked { item, relevance })
+        let stars_week = self
+            .week_stars()
+            .await?
+            .get(&item.opportunity.canonical_url.as_str().to_lowercase())
+            .copied();
+        Ok(Ranked {
+            item,
+            relevance,
+            stars_week,
+        })
     }
 
     async fn affinity(&self) -> Result<Affinity, AppError> {

@@ -596,6 +596,7 @@ mod tests {
         o.dates.deadline = Some(Utc::now() + Duration::days(5));
         o.perks.travel_covered = Some(true);
         Ranked {
+            stars_week: None,
             item: FeedItem {
                 id: OpportunityId(1),
                 opportunity: o,

@@ -50,6 +50,15 @@ pub const GITHUB_QUERY: &str = "@github";
 
 const NO_GITHUB: &str = "waiting for your GitHub technologies (run `sentri github sync`)";
 
+/// A source with the week's GitHub Trending (`query = "weekly"`). It reads the
+/// lists Explore uses, with your main languages; other queries go through
+/// the connector.
+pub(crate) fn follows_week(source: &SourceConfig) -> bool {
+    source.kind == SourceKind::GitHub
+        && source.target.as_deref() == Some("trending")
+        && source.query.as_deref().map(str::trim) == Some("weekly")
+}
+
 /// Himalayas seniority levels worth reading for someone at `level`.
 const fn himalayas_levels(level: Level) -> Option<&'static str> {
     match level {
@@ -310,6 +319,17 @@ impl Sentri {
         source: &SourceConfig,
         state: &sentri_storage::SourceState,
     ) -> Result<((i64, i64), Option<String>), String> {
+        if follows_week(source) {
+            let items = self
+                .collect_trending(&source.name, source.max_items, Utc::now())
+                .await
+                .map_err(|e| e.to_string())?;
+            self.store()
+                .record_source_success(&source.name, None, None, Utc::now())
+                .await
+                .map_err(|e| e.to_string())?;
+            return self.store_items(&items).await;
+        }
         let Some(spec) = self.personal_spec(source).await else {
             return Ok(((0, 0), Some(NO_GITHUB.into())));
         };
@@ -341,8 +361,15 @@ impl Sentri {
         let Some(items) = fetched.items else {
             return Ok(((0, 0), Some("not modified".into())));
         };
+        self.store_items(&items).await
+    }
+
+    async fn store_items(
+        &self,
+        items: &[sentri_core::Opportunity],
+    ) -> Result<((i64, i64), Option<String>), String> {
         let mut new = 0;
-        for item in &items {
+        for item in items {
             let outcome = self
                 .store()
                 .upsert_opportunity(item)

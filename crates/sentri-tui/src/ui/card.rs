@@ -838,6 +838,15 @@ pub fn facts<'a>(
     out
 }
 
+/// "+7764 ★ this week", for projects in GitHub Trending.
+pub fn week_stars(theme: &Theme, r: &Ranked) -> Option<Span<'static>> {
+    let gained = r.stars_week?;
+    Some(Span::styled(
+        format!("+{gained} ★ this week"),
+        Style::new().fg(theme.p.green).add_modifier(Modifier::BOLD),
+    ))
+}
+
 /// Spans cut to `width` display columns, ending in `…` when cut.
 pub fn truncate(spans: Vec<Span<'_>>, width: usize) -> Vec<Span<'_>> {
     let total: usize = spans.iter().map(Span::width).sum();
@@ -1078,7 +1087,11 @@ pub fn lines<'a>(theme: &Theme, r: &'a Ranked, at: Layout<'_>) -> Vec<Line<'a>> 
             left.push(Span::raw(" "));
         }
         left.extend(title);
-        let mut right: Vec<Span> = facts(theme, o, at.now, prefs).into_iter().take(1).collect();
+        let mut right: Vec<Span> = week_stars(theme, r)
+            .into_iter()
+            .chain(facts(theme, o, at.now, prefs))
+            .take(1)
+            .collect();
         let status = status(false);
         if !right.is_empty() && !status.is_empty() {
             right.push(Span::raw("  "));
@@ -1105,7 +1118,13 @@ pub fn lines<'a>(theme: &Theme, r: &'a Ranked, at: Layout<'_>) -> Vec<Line<'a>> 
         }
     }
     out.push(row(truncate(
-        joined(theme, facts(theme, o, at.now, prefs)),
+        joined(
+            theme,
+            week_stars(theme, r)
+                .into_iter()
+                .chain(facts(theme, o, at.now, prefs))
+                .collect(),
+        ),
         width,
     )));
     out.push(Line::default());
@@ -1129,6 +1148,7 @@ mod tests {
         );
         o.category = category;
         Ranked {
+            stars_week: None,
             item: FeedItem {
                 id: OpportunityId(1),
                 opportunity: o,

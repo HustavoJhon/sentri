@@ -13,7 +13,12 @@ use sentri_core::{
 pub struct Ranked {
     pub item: FeedItem,
     pub relevance: Relevance,
+    /// Stars gained this week, for projects in GitHub Trending.
+    pub stars_week: Option<u64>,
 }
+
+/// Stars gained this week by lowercase repository URL.
+pub type WeekStars = std::collections::HashMap<String, u64>;
 
 /// Scores every item, applies `min_score`, sorts (when the query asks for
 /// relevance) and truncates to `limit`.
@@ -66,6 +71,7 @@ pub struct Ranker<'a> {
     best: BinaryHeap<Reverse<Kept>>,
     /// Otherwise, items in arrival order.
     all: Vec<Kept>,
+    week: WeekStars,
 }
 
 impl<'a> Ranker<'a> {
@@ -80,7 +86,14 @@ impl<'a> Ranker<'a> {
             seq: 0,
             best: BinaryHeap::new(),
             all: Vec::new(),
+            week: WeekStars::new(),
         }
+    }
+
+    #[must_use]
+    pub fn with_week_stars(mut self, week: WeekStars) -> Self {
+        self.week = week;
+        self
     }
 
     pub fn push(&mut self, item: FeedItem) {
@@ -90,7 +103,15 @@ impl<'a> Ranker<'a> {
         {
             return;
         }
+        let stars_week = if self.week.is_empty() {
+            None
+        } else {
+            let url = item.opportunity.canonical_url.as_str().to_lowercase();
+            self.week.get(&url).copied()
+        };
         let key = match self.sort {
+            // Not trending goes after any gain, even zero.
+            SortOrder::Trending => stars_week.map_or(-1, |n| i32::try_from(n).unwrap_or(i32::MAX)),
             SortOrder::Interests => parts.interests,
             SortOrder::Location => parts.location,
             SortOrder::Technology => parts.technology,
@@ -99,7 +120,11 @@ impl<'a> Ranker<'a> {
         let kept = Kept {
             key,
             seq: self.seq,
-            ranked: Ranked { item, relevance },
+            ranked: Ranked {
+                item,
+                relevance,
+                stars_week,
+            },
         };
         self.seq += 1;
         match self.limit {
